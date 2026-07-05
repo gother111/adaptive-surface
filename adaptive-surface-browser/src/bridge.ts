@@ -1,6 +1,8 @@
 /// <reference path="./chrome.d.ts" />
 
 import type { BrowserContextObject } from "./normalize";
+import type { BookmarkConnectorEntry } from "./bookmarks-connector";
+import type { HistoryConnectorEntry } from "./history-connector";
 import {
   queueAfterDeliveryAttempt,
   readCaptureQueue,
@@ -10,11 +12,27 @@ import {
 
 export const NATIVE_BRIDGE_HOST = "com.adaptivesurface.bridge";
 export const PAIRING_TOKEN_STORAGE_KEY = "pairingToken";
+export const CONNECTOR_SNAPSHOT_CHUNK_SIZE = 500;
+
+export type BrowserConnectorName = "history" | "bookmarks";
+export type ConnectorSnapshotEntry = HistoryConnectorEntry | BookmarkConnectorEntry;
 
 export interface CaptureFlushResult {
   deliveredCount: number;
   failedReason: string | null;
   remainingCount: number;
+}
+
+export interface ConnectorSnapshotFlushResult {
+  entriesSent: number;
+  chunksDelivered: number;
+  failedReason: string | null;
+  remainingCount: number;
+}
+
+export interface ConnectorDisabledResult {
+  delivered: boolean;
+  failedReason: string | null;
 }
 
 export interface NativeBridgeReceipt {
@@ -127,6 +145,99 @@ export async function flushCaptureQueue(
   };
 }
 
+export async function sendConnectorSnapshot(
+  connector: BrowserConnectorName,
+  entries: readonly ConnectorSnapshotEntry[],
+  storageArea: CaptureStorageArea = chrome.storage.local,
+  transport: NativeBridgeTransport = chrome.runtime,
+): Promise<ConnectorSnapshotFlushResult> {
+  const token = await loadPairingToken(storageArea);
+  if (!token) {
+    return {
+      entriesSent: 0,
+      chunksDelivered: 0,
+      failedReason: "missingPairingToken",
+      remainingCount: entries.length,
+    };
+  }
+
+  const chunks = entries.length === 0 ? [[]] : chunkConnectorEntries(entries);
+  let entriesSent = 0;
+  let chunksDelivered = 0;
+  let failedReason: string | null = null;
+
+  for (const chunk of chunks) {
+    try {
+      const response = await transport.sendNativeMessage(
+        NATIVE_BRIDGE_HOST,
+        createConnectorSnapshotMessage(token, connector, chunk),
+      );
+      if (!isReceiptResponse(response)) {
+        failedReason = nativeResponseError(response, "Connector snapshot delivery failed.");
+        break;
+      }
+
+      entriesSent += chunk.length;
+      chunksDelivered += 1;
+    } catch (error) {
+      failedReason = error instanceof Error ? error.message : "Connector snapshot delivery failed.";
+      break;
+    }
+  }
+
+  return {
+    entriesSent,
+    chunksDelivered,
+    failedReason,
+    remainingCount: entries.length - entriesSent,
+  };
+}
+
+export async function sendConnectorDisabled(
+  connector: BrowserConnectorName,
+  storageArea: CaptureStorageArea = chrome.storage.local,
+  transport: NativeBridgeTransport = chrome.runtime,
+): Promise<ConnectorDisabledResult> {
+  const token = await loadPairingToken(storageArea);
+  if (!token) {
+    return { delivered: false, failedReason: "missingPairingToken" };
+  }
+
+  try {
+    const response = await transport.sendNativeMessage(
+      NATIVE_BRIDGE_HOST,
+      createConnectorDisabledMessage(token, connector),
+    );
+    if (!isReceiptResponse(response)) {
+      return {
+        delivered: false,
+        failedReason: nativeResponseError(response, "Connector disable delivery failed."),
+      };
+    }
+    return { delivered: true, failedReason: null };
+  } catch (error) {
+    return {
+      delivered: false,
+      failedReason: error instanceof Error ? error.message : "Connector disable delivery failed.",
+    };
+  }
+}
+
+export function chunkConnectorEntries<T>(
+  entries: readonly T[],
+  chunkSize = CONNECTOR_SNAPSHOT_CHUNK_SIZE,
+): T[][] {
+  if (chunkSize <= 0) {
+    throw new Error("Connector snapshot chunk size must be greater than zero.");
+  }
+
+  const chunks: T[][] = [];
+  for (let index = 0; index < entries.length; index += chunkSize) {
+    chunks.push(entries.slice(index, index + chunkSize));
+  }
+  return chunks;
+}
+
 function isReceiptResponse(value: unknown): value is NativeBridgeReceipt {
   return isRecord(value) && value.type === "receipt" && typeof value.objectId === "string";
 }
@@ -151,5 +262,26 @@ export function createCaptureMessage(token: string, payload: BrowserContextObjec
     type: "capture",
     token,
     payload,
+  };
+}
+
+export function createConnectorSnapshotMessage(
+  token: string,
+  connector: BrowserConnectorName,
+  entries: readonly ConnectorSnapshotEntry[],
+) {
+  return {
+    type: "connector_snapshot",
+    token,
+    connector,
+    entries: [...entries],
+  };
+}
+
+export function createConnectorDisabledMessage(token: string, connector: BrowserConnectorName) {
+  return {
+    type: "connector_disabled",
+    token,
+    connector,
   };
 }

@@ -1,15 +1,18 @@
 use super::audit_log::{self, AuditEventInput};
 use super::context_index::{
-    get_context_setting, upsert_context_object, upsert_context_setting, ContextObject,
-    ContextObjectFreshness, ContextObjectPrivacy, ContextObjectProvenance,
+    get_context_setting, json_error, sqlite_error, upsert_context_object,
+    upsert_context_setting, ContextEvidence, ContextObject, ContextObjectFreshness,
+    ContextObjectPrivacy, ContextObjectProvenance,
     ContextObjectRetrieval, ContextObjectSource, ContextObjectTime,
     ContextObjectUpsertStatus,
 };
 use super::permission_ledger::{self, PermissionLevel};
 use super::source_registry::{self, SourceInput, SourceRecord};
 use super::{epoch_ms, ContextdError, ContextdResult, ContextdService};
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
@@ -19,6 +22,7 @@ const CHROME_DETECTED_SOURCE_ID: &str = "app:com.google.Chrome";
 const CHROME_FALLBACK_SOURCE_ID: &str = "browser:chrome";
 const CHROME_BUNDLE_ID: &str = "com.google.Chrome";
 const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
+const CONNECTOR_EXTRACTOR_VERSION: &str = "adaptive-surface-browser-connectors@0.1.0";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +42,47 @@ pub struct BrowserCapturePayload {
     pub freshness: ContextObjectFreshness,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserConnector {
+    History,
+    Bookmarks,
+}
+
+impl BrowserConnector {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::History => "history",
+            Self::Bookmarks => "bookmarks",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorSnapshotEntry {
+    pub canonical_url: String,
+    pub title: String,
+    pub last_visit_time: Option<u64>,
+    pub visit_count: Option<u64>,
+    pub typed_count: Option<u64>,
+    pub folder_path: Option<String>,
+    pub date_added: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorSnapshotPayload {
+    pub connector: BrowserConnector,
+    pub entries: Vec<ConnectorSnapshotEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorDisabledPayload {
+    pub connector: BrowserConnector,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct IngestReceipt {
@@ -45,6 +90,15 @@ pub struct IngestReceipt {
     pub source_id: String,
     pub external_id: String,
     pub status: String,
+    pub indexed_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorSnapshotReceipt {
+    pub source_id: String,
+    pub connector: BrowserConnector,
+    pub indexed_count: usize,
     pub indexed_at: u64,
 }
 
@@ -173,6 +227,89 @@ pub fn ingest_capture(
     })
 }
 
+pub fn ingest_connector_snapshot(
+    service: &ContextdService,
+    payload: ConnectorSnapshotPayload,
+    token: Option<&str>,
+) -> ContextdResult<ConnectorSnapshotReceipt> {
+    validate_connector_pairing_token(service, token, payload.connector)?;
+
+    let source = resolve_or_create_browser_source(service)?;
+    service.ensure_level(&source.id, PermissionLevel::Preview)?;
+
+    let indexed_at = epoch_ms();
+    let mut indexed_count = 0_usize;
+    {
+        let index = service.index()?;
+        for entry in &payload.entries {
+            let Some(object) = connector_entry_to_context_object(
+                index.connection(),
+                &source.id,
+                payload.connector,
+                entry,
+                indexed_at,
+            )? else {
+                continue;
+            };
+            let fts_tokens = fts_tokens_for_payload(&object);
+            upsert_context_object(index.connection(), object, &fts_tokens)?;
+            indexed_count += 1;
+        }
+
+        audit_log::append(
+            index.connection(),
+            AuditEventInput {
+                actor: "contextd".to_string(),
+                action: "browser.connector_snapshot".to_string(),
+                object_id: None,
+                source_id: Some(source.id.clone()),
+                details: json!({
+                    "connector": payload.connector.as_str(),
+                    "count": indexed_count,
+                }),
+            },
+        )?;
+    }
+
+    Ok(ConnectorSnapshotReceipt {
+        source_id: source.id,
+        connector: payload.connector,
+        indexed_count,
+        indexed_at,
+    })
+}
+
+pub fn handle_connector_disabled(
+    service: &ContextdService,
+    payload: ConnectorDisabledPayload,
+    token: Option<&str>,
+) -> ContextdResult<ConnectorSnapshotReceipt> {
+    validate_connector_pairing_token(service, token, payload.connector)?;
+
+    let source = resolve_or_create_browser_source(service)?;
+    let indexed_at = epoch_ms();
+    let index = service.index()?;
+    audit_log::append(
+        index.connection(),
+        AuditEventInput {
+            actor: "contextd".to_string(),
+            action: "browser.connector_disabled".to_string(),
+            object_id: None,
+            source_id: Some(source.id.clone()),
+            details: json!({
+                "connector": payload.connector.as_str(),
+            }),
+        },
+    )?;
+
+    Ok(ConnectorSnapshotReceipt {
+        source_id: source.id,
+        connector: payload.connector,
+        indexed_count: 0,
+        indexed_at,
+    })
+}
+
 pub fn handle_native_message(
     service: &ContextdService,
     message: Value,
@@ -209,6 +346,52 @@ pub fn handle_native_message(
                 },
             }
         }
+        Some("connector_snapshot") => {
+            let token = message.get("token").and_then(Value::as_str);
+            let payload = match serde_json::from_value::<ConnectorSnapshotPayload>(message.clone()) {
+                Ok(payload) => payload,
+                Err(_) => {
+                    return NativeHostResponse::Error {
+                        reason: "invalid connector snapshot payload".to_string(),
+                    };
+                }
+            };
+            match ingest_connector_snapshot(service, payload, token) {
+                Ok(receipt) => NativeHostResponse::Receipt {
+                    object_id: format!("browser:connector_snapshot:{}", receipt.connector.as_str()),
+                    source_id: receipt.source_id,
+                    external_id: receipt.connector.as_str().to_string(),
+                    status: "indexed".to_string(),
+                    indexed_at: receipt.indexed_at,
+                },
+                Err(error) => NativeHostResponse::Error {
+                    reason: error.message,
+                },
+            }
+        }
+        Some("connector_disabled") => {
+            let token = message.get("token").and_then(Value::as_str);
+            let payload = match serde_json::from_value::<ConnectorDisabledPayload>(message.clone()) {
+                Ok(payload) => payload,
+                Err(_) => {
+                    return NativeHostResponse::Error {
+                        reason: "invalid connector disabled payload".to_string(),
+                    };
+                }
+            };
+            match handle_connector_disabled(service, payload, token) {
+                Ok(receipt) => NativeHostResponse::Receipt {
+                    object_id: format!("browser:connector_disabled:{}", receipt.connector.as_str()),
+                    source_id: receipt.source_id,
+                    external_id: receipt.connector.as_str().to_string(),
+                    status: "disabled".to_string(),
+                    indexed_at: receipt.indexed_at,
+                },
+                Err(error) => NativeHostResponse::Error {
+                    reason: error.message,
+                },
+            }
+        }
         Some(_) => NativeHostResponse::Error {
             reason: "unsupported message type".to_string(),
         },
@@ -223,18 +406,38 @@ fn validate_pairing_token(
     presented_token: Option<&str>,
     payload: &BrowserCapturePayload,
 ) -> ContextdResult<()> {
-    let stored_token = read_pairing_token(service)?;
-    let rejected_reason = match (stored_token.as_deref(), presented_token) {
-        (Some(stored), Some(presented)) if constant_time_eq(stored.as_bytes(), presented.as_bytes()) => {
-            return Ok(());
-        }
-        (None, _) => "missing_stored_token",
-        (_, None) => "missing_presented_token",
-        _ => "mismatched_token",
+    let Some(rejected_reason) = pairing_token_rejection_reason(service, presented_token)? else {
+        return Ok(());
     };
 
     audit_pairing_rejected(service, rejected_reason, payload)?;
     Err(ContextdError::new("browser pairing rejected"))
+}
+
+fn validate_connector_pairing_token(
+    service: &ContextdService,
+    presented_token: Option<&str>,
+    connector: BrowserConnector,
+) -> ContextdResult<()> {
+    let Some(rejected_reason) = pairing_token_rejection_reason(service, presented_token)? else {
+        return Ok(());
+    };
+
+    audit_connector_pairing_rejected(service, rejected_reason, connector)?;
+    Err(ContextdError::new("browser pairing rejected"))
+}
+
+fn pairing_token_rejection_reason(
+    service: &ContextdService,
+    presented_token: Option<&str>,
+) -> ContextdResult<Option<&'static str>> {
+    let stored_token = read_pairing_token(service)?;
+    Ok(match (stored_token.as_deref(), presented_token) {
+        (Some(stored), Some(presented)) if constant_time_eq(stored.as_bytes(), presented.as_bytes()) => None,
+        (None, _) => Some("missing_stored_token"),
+        (_, None) => Some("missing_presented_token"),
+        _ => Some("mismatched_token"),
+    })
 }
 
 fn read_pairing_token(service: &ContextdService) -> ContextdResult<Option<String>> {
@@ -260,6 +463,28 @@ fn audit_pairing_rejected(
                 "reason": reason,
                 "host": host,
                 "title": payload.title,
+            }),
+        },
+    )?;
+    Ok(())
+}
+
+fn audit_connector_pairing_rejected(
+    service: &ContextdService,
+    reason: &str,
+    connector: BrowserConnector,
+) -> ContextdResult<()> {
+    let index = service.index()?;
+    audit_log::append(
+        index.connection(),
+        AuditEventInput {
+            actor: "contextd".to_string(),
+            action: "browser.pairing_rejected".to_string(),
+            object_id: None,
+            source_id: None,
+            details: json!({
+                "reason": reason,
+                "connector": connector.as_str(),
             }),
         },
     )?;
@@ -393,6 +618,386 @@ fn host_from_web_url(value: &str) -> Option<String> {
         .trim()
         .to_ascii_lowercase();
     (!host.is_empty()).then_some(host)
+}
+
+fn connector_entry_to_context_object(
+    connection: &rusqlite::Connection,
+    source_id: &str,
+    connector: BrowserConnector,
+    entry: &ConnectorSnapshotEntry,
+    indexed_at: u64,
+) -> ContextdResult<Option<ContextObject>> {
+    let Some(canonical_url) = canonicalize_capture_url(&entry.canonical_url) else {
+        return Ok(None);
+    };
+
+    let title = normalize_connector_title(&entry.title, &canonical_url);
+    let existing = get_chrome_context_object_by_external_id(connection, &canonical_url)?;
+    let mut object = existing.unwrap_or_else(|| empty_connector_context_object(source_id, &canonical_url, &title, indexed_at));
+    merge_connector_metadata(&mut object, source_id, connector, entry, &canonical_url, &title, indexed_at);
+    Ok(Some(object))
+}
+
+fn empty_connector_context_object(
+    source_id: &str,
+    canonical_url: &str,
+    title: &str,
+    indexed_at: u64,
+) -> ContextObject {
+    ContextObject {
+        id: format!("chrome:web_page:{canonical_url}"),
+        kind: "web_page".to_string(),
+        source: ContextObjectSource {
+            adapter: "chrome".to_string(),
+            external_id: canonical_url.to_string(),
+            uri: Some(canonical_url.to_string()),
+            permission_scope: json!({
+                "browser": "chrome",
+                "sourceId": source_id,
+                "level": "preview",
+                "connectors": {},
+            }),
+        },
+        title: title.to_string(),
+        text_preview: None,
+        summary: None,
+        time: ContextObjectTime {
+            created_at: None,
+            modified_at: None,
+            last_used_at: None,
+            event_start: None,
+            event_end: None,
+        },
+        entities: json!({}),
+        media: json!({}),
+        retrieval: ContextObjectRetrieval {
+            lexical_tokens: Vec::new(),
+            embedding_ids: Vec::new(),
+            rank_hints: json!({}),
+            confidence: 0.72,
+        },
+        privacy: ContextObjectPrivacy {
+            sensitivity: "medium".to_string(),
+            local_only: true,
+            redaction_policy: "local-only-browser-metadata".to_string(),
+        },
+        provenance: ContextObjectProvenance {
+            indexed_at,
+            extractor_version: CONNECTOR_EXTRACTOR_VERSION.to_string(),
+            evidence: Vec::new(),
+        },
+        freshness: ContextObjectFreshness {
+            source_updated_at: None,
+            indexed_at,
+            extraction_version: CONNECTOR_EXTRACTOR_VERSION.to_string(),
+            embedding_version: None,
+            stale_after: None,
+            last_verified_at: Some(indexed_at),
+        },
+    }
+}
+
+fn merge_connector_metadata(
+    object: &mut ContextObject,
+    source_id: &str,
+    connector: BrowserConnector,
+    entry: &ConnectorSnapshotEntry,
+    canonical_url: &str,
+    title: &str,
+    indexed_at: u64,
+) {
+    object.kind = "web_page".to_string();
+    object.source.adapter = "chrome".to_string();
+    object.source.external_id = canonical_url.to_string();
+    object.source.uri = Some(canonical_url.to_string());
+    apply_connector_permission_scope(&mut object.source.permission_scope, source_id, connector);
+
+    if object.title.trim().is_empty() || object.title == canonical_url || title != canonical_url {
+        object.title = title.to_string();
+    }
+
+    match connector {
+        BrowserConnector::History => {
+            object.time.last_used_at = max_optional_u64(object.time.last_used_at, entry.last_visit_time);
+        }
+        BrowserConnector::Bookmarks => {
+            object.time.created_at = object.time.created_at.or(entry.date_added);
+        }
+    }
+
+    object.provenance.indexed_at = indexed_at;
+    object.provenance.extractor_version = CONNECTOR_EXTRACTOR_VERSION.to_string();
+    push_unique_evidence(
+        &mut object.provenance.evidence,
+        connector_evidence(connector, entry, canonical_url),
+    );
+
+    let source_updated_at = match connector {
+        BrowserConnector::History => entry.last_visit_time,
+        BrowserConnector::Bookmarks => entry.date_added,
+    };
+    object.freshness.source_updated_at =
+        max_optional_u64(object.freshness.source_updated_at, source_updated_at);
+    object.freshness.indexed_at = indexed_at;
+    object.freshness.extraction_version = CONNECTOR_EXTRACTOR_VERSION.to_string();
+    object.freshness.last_verified_at = Some(indexed_at);
+
+    merge_lexical_tokens(
+        &mut object.retrieval.lexical_tokens,
+        lexical_tokens_for_connector_entry(title, canonical_url, entry.folder_path.as_deref()),
+    );
+    apply_connector_rank_hints(&mut object.retrieval.rank_hints, source_id, connector, entry, canonical_url);
+    object.retrieval.confidence = object.retrieval.confidence.max(0.72_f32);
+}
+
+fn apply_connector_permission_scope(
+    permission_scope: &mut Value,
+    source_id: &str,
+    connector: BrowserConnector,
+) {
+    let scope = ensure_json_object(permission_scope);
+    scope.insert("browser".to_string(), json!("chrome"));
+    scope.insert("sourceId".to_string(), json!(source_id));
+    scope.entry("level".to_string()).or_insert_with(|| json!("preview"));
+    let connectors = ensure_nested_json_object(scope, "connectors");
+    connectors.insert(connector.as_str().to_string(), json!("preview"));
+}
+
+fn apply_connector_rank_hints(
+    rank_hints: &mut Value,
+    source_id: &str,
+    connector: BrowserConnector,
+    entry: &ConnectorSnapshotEntry,
+    canonical_url: &str,
+) {
+    let hints = ensure_json_object(rank_hints);
+    hints.insert("sourceId".to_string(), json!(source_id));
+    if let Some(host) = host_from_web_url(canonical_url) {
+        hints.insert("host".to_string(), json!(host));
+    }
+    if let Some(path) = path_from_web_url(canonical_url) {
+        hints.insert("path".to_string(), json!(path));
+    }
+
+    match connector {
+        BrowserConnector::History => {
+            let visit_count = entry.visit_count.unwrap_or(0);
+            let typed_count = entry.typed_count.unwrap_or(0);
+            hints.insert("visitCount".to_string(), json!(visit_count));
+            hints.insert("typedCount".to_string(), json!(typed_count));
+            let browser_connectors = ensure_nested_json_object(hints, "browserConnectors");
+            browser_connectors.insert(
+                "history".to_string(),
+                json!({
+                    "lastVisitTime": entry.last_visit_time,
+                    "visitCount": visit_count,
+                    "typedCount": typed_count,
+                }),
+            );
+        }
+        BrowserConnector::Bookmarks => {
+            let bookmark = json!({
+                "folderPath": normalize_folder_path(entry.folder_path.as_deref()),
+                "dateAdded": entry.date_added,
+            });
+            let browser_connectors = ensure_nested_json_object(hints, "browserConnectors");
+            let bookmarks = browser_connectors
+                .entry("bookmarks".to_string())
+                .or_insert_with(|| json!([]));
+            if !bookmarks.is_array() {
+                *bookmarks = json!([]);
+            }
+            let list = bookmarks.as_array_mut().expect("bookmarks rank hint should be an array");
+            if !list.iter().any(|existing| existing == &bookmark) {
+                list.push(bookmark);
+            }
+        }
+    }
+}
+
+fn get_chrome_context_object_by_external_id(
+    connection: &rusqlite::Connection,
+    canonical_url: &str,
+) -> ContextdResult<Option<ContextObject>> {
+    let payload = connection
+        .query_row(
+            "select json_payload
+             from context_objects
+             where adapter = 'chrome'
+               and external_id = ?1",
+            params![canonical_url],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(sqlite_error("could not read existing browser context object"))?;
+
+    payload
+        .map(|value| {
+            serde_json::from_str(&value)
+                .map_err(json_error("could not deserialize existing browser context object"))
+        })
+        .transpose()
+}
+
+fn ensure_json_object(value: &mut Value) -> &mut serde_json::Map<String, Value> {
+    if !value.is_object() {
+        *value = json!({});
+    }
+    value.as_object_mut().expect("value should be an object")
+}
+
+fn ensure_nested_json_object<'a>(
+    object: &'a mut serde_json::Map<String, Value>,
+    key: &str,
+) -> &'a mut serde_json::Map<String, Value> {
+    let value = object.entry(key.to_string()).or_insert_with(|| json!({}));
+    ensure_json_object(value)
+}
+
+fn normalize_connector_title(title: &str, fallback: &str) -> String {
+    let normalized = normalize_whitespace(title);
+    if normalized.is_empty() {
+        fallback.to_string()
+    } else {
+        normalized
+    }
+}
+
+fn normalize_folder_path(value: Option<&str>) -> String {
+    let normalized = normalize_whitespace(value.unwrap_or_default());
+    if normalized.is_empty() {
+        "root".to_string()
+    } else {
+        normalized
+    }
+}
+
+fn normalize_whitespace(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn connector_evidence(
+    connector: BrowserConnector,
+    entry: &ConnectorSnapshotEntry,
+    canonical_url: &str,
+) -> ContextEvidence {
+    match connector {
+        BrowserConnector::History => ContextEvidence {
+            kind: "browser_history_snapshot".to_string(),
+            label: "history snapshot".to_string(),
+            uri: Some(canonical_url.to_string()),
+            snippet: None,
+        },
+        BrowserConnector::Bookmarks => ContextEvidence {
+            kind: "browser_bookmark".to_string(),
+            label: format!("bookmark: {}", normalize_folder_path(entry.folder_path.as_deref())),
+            uri: Some(canonical_url.to_string()),
+            snippet: None,
+        },
+    }
+}
+
+fn push_unique_evidence(evidence: &mut Vec<ContextEvidence>, next: ContextEvidence) {
+    if !evidence.iter().any(|existing| existing == &next) {
+        evidence.push(next);
+    }
+}
+
+fn merge_lexical_tokens(existing: &mut Vec<String>, next: Vec<String>) {
+    let mut seen = existing.iter().cloned().collect::<HashSet<_>>();
+    for token in next {
+        if seen.insert(token.clone()) {
+            existing.push(token);
+        }
+    }
+}
+
+fn lexical_tokens_for_connector_entry(
+    title: &str,
+    canonical_url: &str,
+    folder_path: Option<&str>,
+) -> Vec<String> {
+    let mut source = String::new();
+    source.push_str(title);
+    source.push(' ');
+    if let Some(host) = host_from_web_url(canonical_url) {
+        source.push_str(&replace_separators(&host, &['.', '-']));
+        source.push(' ');
+    }
+    if let Some(path) = path_from_web_url(canonical_url) {
+        source.push_str(&replace_separators(&path, &['/', '_', '.', '-']));
+        source.push(' ');
+    }
+    if let Some(folder_path) = folder_path {
+        source.push_str(folder_path);
+    }
+
+    tokenize_text(&source, 100)
+}
+
+fn replace_separators(value: &str, separators: &[char]) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if separators.contains(&character) {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
+fn tokenize_text(value: &str, max_tokens: usize) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut seen = HashSet::new();
+    let mut current = String::new();
+
+    for character in value.chars() {
+        if character.is_alphanumeric() {
+            current.extend(character.to_lowercase());
+            continue;
+        }
+
+        push_token(&mut tokens, &mut seen, &mut current, max_tokens);
+        if tokens.len() >= max_tokens {
+            return tokens;
+        }
+    }
+    push_token(&mut tokens, &mut seen, &mut current, max_tokens);
+    tokens
+}
+
+fn push_token(
+    tokens: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+    current: &mut String,
+    max_tokens: usize,
+) {
+    if current.len() >= 2 && tokens.len() < max_tokens && seen.insert(current.clone()) {
+        tokens.push(current.clone());
+    }
+    current.clear();
+}
+
+fn max_optional_u64(left: Option<u64>, right: Option<u64>) -> Option<u64> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.max(right)),
+        (Some(value), None) | (None, Some(value)) => Some(value),
+        (None, None) => None,
+    }
+}
+
+fn path_from_web_url(value: &str) -> Option<String> {
+    let without_scheme = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))?;
+    let path_start = without_scheme.find('/')?;
+    let path = without_scheme[path_start..]
+        .split(&['?', '#'][..])
+        .next()
+        .unwrap_or_default();
+    (!path.is_empty()).then_some(path.to_string())
 }
 
 impl BrowserCapturePayload {
@@ -723,6 +1328,246 @@ mod tests {
         assert_eq!(objects[0].freshness.indexed_at, 20_000);
         assert_eq!(objects[0].freshness.last_verified_at, Some(20_000));
         assert_eq!(objects[0].time.last_used_at, Some(20_000));
+    }
+
+    #[test]
+    fn connector_snapshot_happy_path_requires_preview_and_indexes_metadata_only() {
+        let service = ContextdService::in_memory();
+        let token = get_or_create_pairing_token(&service).expect("token should create");
+        let source = grant_browser_source(&service, PermissionLevel::Preview);
+
+        let receipt = ingest_connector_snapshot(
+            &service,
+            ConnectorSnapshotPayload {
+                connector: BrowserConnector::History,
+                entries: vec![
+                    fixture_history_entry("https://example.com/a?utm_source=x&ref=planner#top", 4, 1),
+                    fixture_history_entry("https://example.com/b", 2, 0),
+                ],
+            },
+            Some(&token),
+        )
+        .expect("history snapshot should ingest");
+
+        assert_eq!(receipt.source_id, source.id);
+        assert_eq!(receipt.indexed_count, 2);
+
+        let index = service.index().expect("index should lock");
+        assert_eq!(
+            count_context_objects(index.connection()).expect("objects should count"),
+            2
+        );
+        let fts_count: i64 = index
+            .connection()
+            .query_row("select count(*) from context_fts", [], |row| row.get(0))
+            .expect("fts rows should count");
+        assert_eq!(fts_count, 2);
+
+        let objects = list_context_objects(index.connection()).expect("objects should load");
+        assert!(objects.iter().all(|object| object.text_preview.is_none()));
+        assert!(objects.iter().any(|object| object.source.external_id == "https://example.com/a?ref=planner"));
+
+        let audit_events = audit_log::query_recent(index.connection(), 10).expect("audit should query");
+        let snapshot = audit_events
+            .iter()
+            .find(|event| event.action == "browser.connector_snapshot")
+            .expect("snapshot audit should exist");
+        assert_eq!(snapshot.details["connector"].as_str(), Some("history"));
+        assert_eq!(snapshot.details["count"].as_i64(), Some(2));
+        assert!(!snapshot.details.to_string().contains("example.com"));
+    }
+
+    #[test]
+    fn connector_snapshot_denies_level_one_grant() {
+        let service = ContextdService::in_memory();
+        let token = get_or_create_pairing_token(&service).expect("token should create");
+        let source = grant_browser_source(&service, PermissionLevel::Metadata);
+
+        ingest_connector_snapshot(
+            &service,
+            ConnectorSnapshotPayload {
+                connector: BrowserConnector::History,
+                entries: vec![fixture_history_entry("https://example.com/denied", 3, 1)],
+            },
+            Some(&token),
+        )
+        .expect_err("metadata grant should not satisfy preview connector snapshot");
+
+        let index = service.index().expect("index should lock");
+        let audit_events = audit_log::query_recent(index.connection(), 10).expect("audit should query");
+        let denial = audit_events
+            .iter()
+            .find(|event| event.action == "permission.denied")
+            .expect("permission denial should be audited");
+        assert_eq!(denial.source_id.as_deref(), Some(source.id.as_str()));
+        assert_eq!(denial.details["requiredLevel"].as_i64(), Some(2));
+        assert_eq!(denial.details["effectiveLevel"].as_i64(), Some(1));
+    }
+
+    #[test]
+    fn connector_snapshot_merges_history_and_bookmark_facets_for_same_url() {
+        let service = ContextdService::in_memory();
+        let token = get_or_create_pairing_token(&service).expect("token should create");
+        grant_browser_source(&service, PermissionLevel::Preview);
+
+        ingest_connector_snapshot(
+            &service,
+            ConnectorSnapshotPayload {
+                connector: BrowserConnector::History,
+                entries: vec![fixture_history_entry("https://example.com/same?utm_campaign=x", 9, 2)],
+            },
+            Some(&token),
+        )
+        .expect("history snapshot should ingest");
+        ingest_connector_snapshot(
+            &service,
+            ConnectorSnapshotPayload {
+                connector: BrowserConnector::Bookmarks,
+                entries: vec![fixture_bookmark_entry(
+                    "https://example.com/same",
+                    "Bookmarks Bar / Work",
+                )],
+            },
+            Some(&token),
+        )
+        .expect("bookmark snapshot should merge");
+
+        let index = service.index().expect("index should lock");
+        assert_eq!(
+            count_context_objects(index.connection()).expect("objects should count"),
+            1
+        );
+        let objects = list_context_objects(index.connection()).expect("objects should load");
+        let object = &objects[0];
+        assert_eq!(object.source.external_id, "https://example.com/same");
+        assert_eq!(
+            object.retrieval.rank_hints["browserConnectors"]["history"]["visitCount"].as_i64(),
+            Some(9)
+        );
+        assert_eq!(
+            object.retrieval.rank_hints["browserConnectors"]["history"]["typedCount"].as_i64(),
+            Some(2)
+        );
+        assert_eq!(
+            object.retrieval.rank_hints["browserConnectors"]["bookmarks"][0]["folderPath"].as_str(),
+            Some("Bookmarks Bar / Work")
+        );
+        assert!(object
+            .provenance
+            .evidence
+            .iter()
+            .any(|evidence| evidence.label == "history snapshot"));
+        assert!(object
+            .provenance
+            .evidence
+            .iter()
+            .any(|evidence| evidence.label == "bookmark: Bookmarks Bar / Work"));
+    }
+
+    #[test]
+    fn connector_snapshot_writes_one_count_only_audit_per_chunk() {
+        let service = ContextdService::in_memory();
+        let token = get_or_create_pairing_token(&service).expect("token should create");
+        grant_browser_source(&service, PermissionLevel::Preview);
+
+        ingest_connector_snapshot(
+            &service,
+            ConnectorSnapshotPayload {
+                connector: BrowserConnector::History,
+                entries: vec![fixture_history_entry("https://example.com/chunk-a", 1, 0)],
+            },
+            Some(&token),
+        )
+        .expect("first chunk should ingest");
+        ingest_connector_snapshot(
+            &service,
+            ConnectorSnapshotPayload {
+                connector: BrowserConnector::History,
+                entries: vec![fixture_history_entry("https://example.com/chunk-b", 1, 0)],
+            },
+            Some(&token),
+        )
+        .expect("second chunk should ingest");
+
+        let index = service.index().expect("index should lock");
+        let audit_events = audit_log::query_recent(index.connection(), 20).expect("audit should query");
+        let snapshot_events = audit_events
+            .iter()
+            .filter(|event| event.action == "browser.connector_snapshot")
+            .collect::<Vec<_>>();
+        assert_eq!(snapshot_events.len(), 2);
+        for event in snapshot_events {
+            let details = event.details.as_object().expect("details should be an object");
+            assert_eq!(details.len(), 2);
+            assert_eq!(event.details["connector"].as_str(), Some("history"));
+            assert_eq!(event.details["count"].as_i64(), Some(1));
+            assert!(!event.details.to_string().contains("example.com"));
+        }
+    }
+
+    #[test]
+    fn connector_disabled_writes_audit_only() {
+        let service = ContextdService::in_memory();
+        let token = get_or_create_pairing_token(&service).expect("token should create");
+
+        let receipt = handle_connector_disabled(
+            &service,
+            ConnectorDisabledPayload {
+                connector: BrowserConnector::Bookmarks,
+            },
+            Some(&token),
+        )
+        .expect("disabled connector should audit");
+
+        let index = service.index().expect("index should lock");
+        assert_eq!(receipt.indexed_count, 0);
+        assert_eq!(
+            count_context_objects(index.connection()).expect("objects should count"),
+            0
+        );
+        let audit_events = audit_log::query_recent(index.connection(), 10).expect("audit should query");
+        let disabled = audit_events
+            .iter()
+            .find(|event| event.action == "browser.connector_disabled")
+            .expect("disabled audit should exist");
+        assert_eq!(disabled.details["connector"].as_str(), Some("bookmarks"));
+    }
+
+    fn grant_browser_source(service: &ContextdService, level: PermissionLevel) -> SourceRecord {
+        let source = resolve_or_create_browser_source(service).expect("source should resolve");
+        service
+            .grant_permission(PermissionGrantRequest {
+                source_id: source.id.clone(),
+                level,
+                scope: json!({ "browser": "chrome" }),
+                granted_via: Some("unit-test".to_string()),
+            })
+            .expect("browser grant should insert");
+        source
+    }
+
+    fn fixture_history_entry(url: &str, visit_count: u64, typed_count: u64) -> ConnectorSnapshotEntry {
+        ConnectorSnapshotEntry {
+            canonical_url: url.to_string(),
+            title: "Fixture history page".to_string(),
+            last_visit_time: Some(1_789_000_000_000),
+            visit_count: Some(visit_count),
+            typed_count: Some(typed_count),
+            folder_path: None,
+            date_added: None,
+        }
+    }
+
+    fn fixture_bookmark_entry(url: &str, folder_path: &str) -> ConnectorSnapshotEntry {
+        ConnectorSnapshotEntry {
+            canonical_url: url.to_string(),
+            title: "Fixture bookmark page".to_string(),
+            last_visit_time: None,
+            visit_count: None,
+            typed_count: None,
+            folder_path: Some(folder_path.to_string()),
+            date_added: Some(1_788_000_000_000),
+        }
     }
 
     fn fixture_payload(url: &str, captured_at: u64) -> BrowserCapturePayload {

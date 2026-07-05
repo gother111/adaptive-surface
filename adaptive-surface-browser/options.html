@@ -26,7 +26,8 @@
         font-weight: 600;
       }
 
-      input {
+      input[type="text"],
+      input:not([type]) {
         box-sizing: border-box;
         width: 100%;
         border: 1px solid #c9ced8;
@@ -62,6 +63,30 @@
         color: #1e2633;
       }
 
+      .connector-list {
+        margin-top: 28px;
+        display: grid;
+        gap: 14px;
+      }
+
+      .connector-row {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 10px;
+        align-items: start;
+        margin: 0;
+        font-size: 14px;
+      }
+
+      .connector-row input {
+        margin-top: 3px;
+      }
+
+      .connector-row strong {
+        display: block;
+        color: #1e2633;
+      }
+
       p {
         max-width: 56ch;
         color: #4b5565;
@@ -87,6 +112,24 @@
       </div>
 
       <p id="bridge-status" role="status">No token loaded.</p>
+
+      <section class="connector-list" aria-label="Optional connectors">
+        <label class="connector-row" for="history-connector">
+          <input id="history-connector" type="checkbox" />
+          <span>
+            <strong>History metadata</strong>
+            <span id="history-status">History connector is off.</span>
+          </span>
+        </label>
+
+        <label class="connector-row" for="bookmarks-connector">
+          <input id="bookmarks-connector" type="checkbox" />
+          <span>
+            <strong>Bookmarks metadata</strong>
+            <span id="bookmarks-status">Bookmarks connector is off.</span>
+          </span>
+        </label>
+      </section>
     </main>
     <script type="module" src="./dist/options.js"></script>
   </body>

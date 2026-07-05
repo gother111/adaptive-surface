@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "Captures the active Chrome tab for Adaptive Surface only after explicit user invocation.",
   "permissions": ["activeTab", "scripting", "storage", "nativeMessaging"],
+  "optional_permissions": ["history", "bookmarks"],
   "background": {
     "service_worker": "dist/background.js",
     "type": "module"

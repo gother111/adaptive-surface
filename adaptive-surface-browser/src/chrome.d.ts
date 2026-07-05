@@ -47,6 +47,55 @@ declare namespace chrome {
     }): Promise<Array<InjectionResult<Result>>>;
   }
 
+  namespace permissions {
+    interface Permissions {
+      permissions?: string[];
+      origins?: string[];
+    }
+
+    function contains(permissions: Permissions): Promise<boolean>;
+
+    function request(permissions: Permissions): Promise<boolean>;
+
+    function remove(permissions: Permissions): Promise<boolean>;
+  }
+
+  namespace history {
+    interface HistoryItem {
+      id: string;
+      url?: string;
+      title?: string;
+      lastVisitTime?: number;
+      visitCount?: number;
+      typedCount?: number;
+    }
+
+    interface HistoryQuery {
+      text: string;
+      startTime?: number;
+      endTime?: number;
+      maxResults?: number;
+    }
+
+    function search(query: HistoryQuery): Promise<HistoryItem[]>;
+  }
+
+  namespace bookmarks {
+    interface BookmarkTreeNode {
+      id: string;
+      parentId?: string;
+      index?: number;
+      url?: string;
+      title: string;
+      dateAdded?: number;
+      dateGroupModified?: number;
+      children?: BookmarkTreeNode[];
+      type?: "bookmark" | "folder" | "separator";
+    }
+
+    function getTree(): Promise<BookmarkTreeNode[]>;
+  }
+
   namespace runtime {
     interface OnInstalledEvent {
       addListener(callback: () => void): void;
