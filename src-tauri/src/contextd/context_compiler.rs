@@ -1,0 +1,879 @@
+use super::audit_log::{self, AuditEventInput};
+use super::context_index::ContextEvidence;
+use super::retrieval::{self, ContextQuery, RankedResult};
+use super::{epoch_ms, ContextdResult, ContextdService};
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::HashMap;
+
+const MAX_COMPILED_RESULTS: usize = 50;
+const IMAGE_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "heic", "heif", "gif", "tiff", "tif", "webp",
+];
+const PRESENTATION_EXTENSIONS: &[&str] = &["ppt", "pptx", "key", "odp"];
+const SPREADSHEET_EXTENSIONS: &[&str] = &["xls", "xlsx", "csv", "numbers"];
+const DOCUMENT_EXTENSIONS: &[&str] = &["doc", "docx", "pages", "txt", "md", "rtf"];
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetrievalIntent {
+    #[serde(default = "default_retrieve_action")]
+    pub action: String,
+    #[serde(default)]
+    pub target_kinds: Vec<RetrieveTargetKind>,
+    #[serde(default)]
+    pub qualifiers: Vec<String>,
+    #[serde(default)]
+    pub time_constraint: RetrievalTimeConstraint,
+    #[serde(default)]
+    pub surface_hint: RetrievalSurfaceHint,
+    #[serde(default)]
+    pub confidence: f64,
+    #[serde(default)]
+    pub raw_utterance: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RetrieveTargetKind {
+    File,
+    Photo,
+    Document,
+    Presentation,
+    Spreadsheet,
+    Pdf,
+    Screenshot,
+    Any,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetrievalTimeConstraint {
+    pub kind: RetrievalTimeConstraintKind,
+    #[serde(default)]
+    pub start: Option<u64>,
+    #[serde(default)]
+    pub end: Option<u64>,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+impl Default for RetrievalTimeConstraint {
+    fn default() -> Self {
+        Self {
+            kind: RetrievalTimeConstraintKind::None,
+            start: None,
+            end: None,
+            label: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RetrievalTimeConstraintKind {
+    Range,
+    Relative,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RetrievalSurfaceHint {
+    AssetBrowser,
+    SearchWorkspace,
+    None,
+}
+
+impl Default for RetrievalSurfaceHint {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RetrievalPlan {
+    pub intent: RetrievalIntent,
+    pub steps: Vec<PlanStep>,
+    pub compiled_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanStep {
+    pub index: usize,
+    pub channel: String,
+    pub rationale: String,
+    pub query: ContextQuery,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CompiledRetrieval {
+    pub plan: RetrievalPlan,
+    pub results: Vec<RankedResult>,
+    pub per_step_counts: Vec<usize>,
+}
+
+pub fn compile(intent: RetrievalIntent) -> RetrievalPlan {
+    compile_at(intent, epoch_ms())
+}
+
+pub(crate) fn compile_at(intent: RetrievalIntent, compiled_at: u64) -> RetrievalPlan {
+    let target_filters = target_filters(&intent.target_kinds);
+    let has_time = intent.time_constraint.kind != RetrievalTimeConstraintKind::None;
+    let qualifier_text = qualifier_text(&intent.qualifiers);
+    let has_qualifiers = qualifier_text.is_some();
+    let has_target_kinds = !intent.target_kinds.is_empty();
+    let mut steps = Vec::new();
+
+    if has_time {
+        let mut query = base_query(&target_filters);
+        apply_time_filter(&mut query, &intent.time_constraint);
+        push_step(
+            &mut steps,
+            "time-window",
+            format!(
+                "files of requested kinds modified {}",
+                describe_time_constraint(&intent.time_constraint)
+            ),
+            query,
+        );
+    }
+
+    if let Some(text) = qualifier_text.clone() {
+        let mut query = base_query(&target_filters);
+        query.text = Some(text.clone());
+        apply_time_filter(&mut query, &intent.time_constraint);
+        push_step(
+            &mut steps,
+            "lexical",
+            lexical_rationale(&text, has_target_kinds),
+            query,
+        );
+
+        if has_target_kinds {
+            let mut query = ContextQuery {
+                text: Some(text.clone()),
+                limit: MAX_COMPILED_RESULTS,
+                ..ContextQuery::default()
+            };
+            apply_time_filter(&mut query, &intent.time_constraint);
+            push_step(
+                &mut steps,
+                "lexical-broad",
+                format!("matches qualifiers '{text}' without target filters to catch miskinds"),
+                query,
+            );
+        }
+    }
+
+    if steps.is_empty() && !has_time && !has_qualifiers {
+        let query = base_query(&target_filters);
+        push_step(
+            &mut steps,
+            "metadata-recent",
+            "recent files of requested kinds".to_string(),
+            query,
+        );
+    }
+
+    RetrievalPlan {
+        intent,
+        steps,
+        compiled_at,
+    }
+}
+
+pub fn execute(connection: &Connection, plan: RetrievalPlan) -> ContextdResult<CompiledRetrieval> {
+    let mut per_step_counts = Vec::with_capacity(plan.steps.len());
+    let mut first_step_rationale_by_id: HashMap<String, String> = HashMap::new();
+    let mut best_result_by_id: HashMap<String, RankedResult> = HashMap::new();
+
+    for step in &plan.steps {
+        let step_results = retrieval::search(connection, step.query.clone())?;
+        per_step_counts.push(step_results.len());
+
+        for result in step_results {
+            let object_id = result.object.id.clone();
+            first_step_rationale_by_id
+                .entry(object_id.clone())
+                .or_insert_with(|| step.rationale.clone());
+            let should_replace = best_result_by_id
+                .get(&object_id)
+                .map(|current| result.score > current.score)
+                .unwrap_or(true);
+            if should_replace {
+                best_result_by_id.insert(object_id, result);
+            }
+        }
+    }
+
+    let mut results = best_result_by_id
+        .into_iter()
+        .map(|(object_id, mut result)| {
+            let label = first_step_rationale_by_id
+                .get(&object_id)
+                .cloned()
+                .unwrap_or_else(|| "returned by retrieval plan".to_string());
+            result.evidence.push(ContextEvidence {
+                kind: "plan-step".to_string(),
+                label,
+                uri: result.object.source.uri.clone(),
+                snippet: None,
+            });
+            result
+        })
+        .collect::<Vec<_>>();
+
+    results.sort_by(|left, right| {
+        right
+            .score
+            .total_cmp(&left.score)
+            .then_with(|| {
+                right
+                    .object
+                    .time
+                    .modified_at
+                    .unwrap_or(0)
+                    .cmp(&left.object.time.modified_at.unwrap_or(0))
+            })
+            .then_with(|| left.object.title.cmp(&right.object.title))
+            .then_with(|| left.object.id.cmp(&right.object.id))
+    });
+    results.truncate(MAX_COMPILED_RESULTS);
+
+    audit_log::append(
+        connection,
+        AuditEventInput {
+            actor: "contextd".to_string(),
+            action: "compiler.run".to_string(),
+            object_id: None,
+            source_id: None,
+            details: json!({
+                "intentSummary": intent_summary(&plan.intent),
+                "stepChannels": plan.steps.iter().map(|step| step.channel.as_str()).collect::<Vec<_>>(),
+                "perStepCounts": per_step_counts.clone(),
+                "totalResults": results.len(),
+            }),
+        },
+    )?;
+
+    Ok(CompiledRetrieval {
+        plan,
+        results,
+        per_step_counts,
+    })
+}
+
+impl ContextdService {
+    pub fn retrieve(&self, intent: RetrievalIntent) -> ContextdResult<CompiledRetrieval> {
+        let plan = compile(intent);
+        let index = self.index()?;
+        execute(index.connection(), plan)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TargetFilters {
+    kinds: Vec<String>,
+    extensions: Vec<String>,
+}
+
+fn target_filters(target_kinds: &[RetrieveTargetKind]) -> TargetFilters {
+    let mut filters = TargetFilters {
+        kinds: Vec::new(),
+        extensions: Vec::new(),
+    };
+
+    for kind in target_kinds {
+        match kind {
+            RetrieveTargetKind::Photo => {
+                push_unique(&mut filters.kinds, "photo");
+                push_unique(&mut filters.kinds, "file");
+                push_extensions(&mut filters.extensions, IMAGE_EXTENSIONS);
+            }
+            RetrieveTargetKind::Screenshot => {
+                push_unique(&mut filters.kinds, "photo");
+                push_unique(&mut filters.kinds, "file");
+                push_extensions(&mut filters.extensions, IMAGE_EXTENSIONS);
+            }
+            RetrieveTargetKind::Presentation => {
+                push_unique(&mut filters.kinds, "file");
+                push_extensions(&mut filters.extensions, PRESENTATION_EXTENSIONS);
+            }
+            RetrieveTargetKind::Spreadsheet => {
+                push_unique(&mut filters.kinds, "file");
+                push_extensions(&mut filters.extensions, SPREADSHEET_EXTENSIONS);
+            }
+            RetrieveTargetKind::Pdf => {
+                push_unique(&mut filters.kinds, "file");
+                push_unique(&mut filters.extensions, "pdf");
+            }
+            RetrieveTargetKind::Document => {
+                push_unique(&mut filters.kinds, "file");
+                push_extensions(&mut filters.extensions, DOCUMENT_EXTENSIONS);
+            }
+            RetrieveTargetKind::File | RetrieveTargetKind::Any => {
+                push_unique(&mut filters.kinds, "file");
+            }
+        }
+    }
+
+    filters
+}
+
+fn base_query(filters: &TargetFilters) -> ContextQuery {
+    ContextQuery {
+        kinds: filters.kinds.clone(),
+        extensions: filters.extensions.clone(),
+        limit: MAX_COMPILED_RESULTS,
+        ..ContextQuery::default()
+    }
+}
+
+fn apply_time_filter(query: &mut ContextQuery, time_constraint: &RetrievalTimeConstraint) {
+    if time_constraint.kind == RetrievalTimeConstraintKind::None {
+        return;
+    }
+    query.modified_after = time_constraint.start;
+    query.modified_before = time_constraint.end;
+}
+
+fn qualifier_text(qualifiers: &[String]) -> Option<String> {
+    let text = qualifiers
+        .iter()
+        .map(|qualifier| qualifier.trim())
+        .filter(|qualifier| !qualifier.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!text.is_empty()).then_some(text)
+}
+
+fn lexical_rationale(text: &str, has_target_kinds: bool) -> String {
+    if has_target_kinds {
+        format!("matches qualifiers '{text}' within requested kinds")
+    } else {
+        format!("matches qualifiers '{text}'")
+    }
+}
+
+fn push_step(
+    steps: &mut Vec<PlanStep>,
+    channel: impl Into<String>,
+    rationale: String,
+    query: ContextQuery,
+) {
+    steps.push(PlanStep {
+        index: steps.len(),
+        channel: channel.into(),
+        rationale,
+        query,
+    });
+}
+
+fn push_extensions(target: &mut Vec<String>, extensions: &[&str]) {
+    for extension in extensions {
+        push_unique(target, extension);
+    }
+}
+
+fn push_unique(target: &mut Vec<String>, value: &str) {
+    if !target.iter().any(|existing| existing == value) {
+        target.push(value.to_string());
+    }
+}
+
+fn intent_summary(intent: &RetrievalIntent) -> serde_json::Value {
+    json!({
+        "rawUtterance": &intent.raw_utterance,
+        "targetKinds": &intent.target_kinds,
+        "qualifiers": &intent.qualifiers,
+        "timeConstraint": &intent.time_constraint,
+        "surfaceHint": intent.surface_hint,
+        "confidence": intent.confidence,
+    })
+}
+
+fn describe_time_constraint(time_constraint: &RetrievalTimeConstraint) -> String {
+    if let Some(label) = time_constraint.label.as_deref() {
+        if let Some(month_range) = month_label_range(label) {
+            return month_range;
+        }
+        return label.to_string();
+    }
+
+    match (time_constraint.start, time_constraint.end) {
+        (Some(start), Some(end)) => format_epoch_range(start, end),
+        (Some(start), None) => format!("after {}", format_epoch_date(start)),
+        (None, Some(end)) => format!("before {}", format_epoch_date(end)),
+        (None, None) => "requested time window".to_string(),
+    }
+}
+
+fn month_label_range(label: &str) -> Option<String> {
+    let mut parts = label.split_whitespace();
+    let month = parts.next()?.to_ascii_lowercase();
+    let year = parts.next()?.parse::<i32>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let (short, month_number) = month_short_name(&month)?;
+    Some(format!(
+        "{short} 1-{}, {year}",
+        days_in_month(year, month_number)
+    ))
+}
+
+fn month_short_name(month: &str) -> Option<(&'static str, u32)> {
+    match month {
+        "january" => Some(("Jan", 1)),
+        "february" => Some(("Feb", 2)),
+        "march" => Some(("Mar", 3)),
+        "april" => Some(("Apr", 4)),
+        "may" => Some(("May", 5)),
+        "june" => Some(("Jun", 6)),
+        "july" => Some(("Jul", 7)),
+        "august" => Some(("Aug", 8)),
+        "september" => Some(("Sep", 9)),
+        "october" => Some(("Oct", 10)),
+        "november" => Some(("Nov", 11)),
+        "december" => Some(("Dec", 12)),
+        _ => None,
+    }
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 30,
+    }
+}
+
+fn is_leap_year(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn format_epoch_range(start: u64, end: u64) -> String {
+    let inclusive_end = end.saturating_sub(1);
+    let (start_year, start_month, start_day) = civil_from_epoch_ms(start);
+    let (end_year, end_month, end_day) = civil_from_epoch_ms(inclusive_end);
+    let start_month_name = month_name(start_month);
+    let end_month_name = month_name(end_month);
+
+    if start_year == end_year && start_month == end_month {
+        format!("{start_month_name} {start_day}-{end_day}, {start_year}")
+    } else if start_year == end_year {
+        format!("{start_month_name} {start_day}-{end_month_name} {end_day}, {start_year}")
+    } else {
+        format!(
+            "{start_month_name} {start_day}, {start_year}-{end_month_name} {end_day}, {end_year}"
+        )
+    }
+}
+
+fn format_epoch_date(epoch_ms: u64) -> String {
+    let (year, month, day) = civil_from_epoch_ms(epoch_ms);
+    format!("{} {day}, {year}", month_name(month))
+}
+
+fn civil_from_epoch_ms(epoch_ms: u64) -> (i32, u32, u32) {
+    civil_from_days((epoch_ms / 86_400_000) as i64)
+}
+
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let days = days + 719_468;
+    let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
+    let day_of_era = days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
+    let year = year + if month <= 2 { 1 } else { 0 };
+    (year as i32, month as u32, day as u32)
+}
+
+fn month_name(month: u32) -> &'static str {
+    match month {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        _ => "Dec",
+    }
+}
+
+fn default_retrieve_action() -> String {
+    "retrieve".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contextd::context_index::{
+        upsert_context_object, ContextIndex, ContextObject, ContextObjectFreshness,
+        ContextObjectPrivacy, ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource,
+        ContextObjectTime,
+    };
+
+    const COMPILED_AT: u64 = 1_788_000_000_000;
+    const OCT_2025_START: u64 = 1_759_276_800_000;
+    const OCT_2025_END: u64 = 1_761_955_200_000;
+    const DAY_MS: u64 = 86_400_000;
+
+    #[test]
+    fn compile_builds_expected_october_conference_steps() {
+        let plan = compile_at(october_conference_intent(), COMPILED_AT);
+
+        assert_eq!(plan.compiled_at, COMPILED_AT);
+        assert_eq!(
+            plan.steps
+                .iter()
+                .map(|step| step.channel.as_str())
+                .collect::<Vec<_>>(),
+            vec!["time-window", "lexical", "lexical-broad"]
+        );
+        assert_eq!(
+            plan.steps
+                .iter()
+                .map(|step| step.index)
+                .collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        assert_eq!(
+            plan.steps[0].rationale,
+            "files of requested kinds modified Oct 1-31, 2025"
+        );
+        assert_eq!(
+            plan.steps[0].query,
+            ContextQuery {
+                text: None,
+                kinds: vec!["photo".to_string(), "file".to_string()],
+                extensions: expected_photo_document_extensions(),
+                modified_after: Some(OCT_2025_START),
+                modified_before: Some(OCT_2025_END),
+                limit: MAX_COMPILED_RESULTS,
+                ..ContextQuery::default()
+            }
+        );
+        assert_eq!(
+            plan.steps[1].query,
+            ContextQuery {
+                text: Some("conference".to_string()),
+                kinds: vec!["photo".to_string(), "file".to_string()],
+                extensions: expected_photo_document_extensions(),
+                modified_after: Some(OCT_2025_START),
+                modified_before: Some(OCT_2025_END),
+                limit: MAX_COMPILED_RESULTS,
+                ..ContextQuery::default()
+            }
+        );
+        assert_eq!(
+            plan.steps[2].query,
+            ContextQuery {
+                text: Some("conference".to_string()),
+                modified_after: Some(OCT_2025_START),
+                modified_before: Some(OCT_2025_END),
+                limit: MAX_COMPILED_RESULTS,
+                ..ContextQuery::default()
+            }
+        );
+    }
+
+    #[test]
+    fn execute_deduplicates_by_highest_score_and_keeps_first_plan_evidence() {
+        let index = fixture_index();
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-duplicate",
+                title: "Conference Notes.docx",
+                body: "conference agenda and travel notes",
+                extension: "docx",
+                modified_at: OCT_2025_START + DAY_MS,
+                ..FixtureObject::default()
+            },
+        );
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-broad-only",
+                kind: "event",
+                title: "Conference Schedule",
+                body: "conference schedule",
+                extension: "",
+                modified_at: OCT_2025_START + DAY_MS,
+                ..FixtureObject::default()
+            },
+        );
+
+        let retrieval = execute(index.connection(), compile_at(document_conference_intent(), COMPILED_AT))
+            .expect("compiled retrieval should execute");
+
+        assert_eq!(retrieval.per_step_counts, vec![1, 1, 2]);
+        assert_eq!(result_ids(&retrieval.results), vec!["ctx-duplicate", "ctx-broad-only"]);
+        let duplicate = retrieval
+            .results
+            .iter()
+            .find(|result| result.object.id == "ctx-duplicate")
+            .expect("duplicate result should be retained");
+        assert!(duplicate
+            .evidence
+            .iter()
+            .any(|evidence| evidence.kind == "lexical-match"));
+        assert_eq!(
+            duplicate.evidence.last(),
+            Some(&ContextEvidence {
+                kind: "plan-step".to_string(),
+                label: "files of requested kinds modified Oct 1-31, 2025".to_string(),
+                uri: Some("file:///fixture/ctx-duplicate-Conference Notes.docx".to_string()),
+                snippet: None,
+            })
+        );
+    }
+
+    #[test]
+    fn fallback_builds_metadata_recent_for_kinds_only() {
+        let plan = compile_at(
+            RetrievalIntent {
+                target_kinds: vec![RetrieveTargetKind::Pdf],
+                qualifiers: Vec::new(),
+                time_constraint: RetrievalTimeConstraint::default(),
+                surface_hint: RetrievalSurfaceHint::SearchWorkspace,
+                confidence: 0.3,
+                raw_utterance: "show pdf files".to_string(),
+                ..default_intent()
+            },
+            COMPILED_AT,
+        );
+
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].channel, "metadata-recent");
+        assert_eq!(plan.steps[0].rationale, "recent files of requested kinds");
+        assert_eq!(
+            plan.steps[0].query,
+            ContextQuery {
+                kinds: vec!["file".to_string()],
+                extensions: vec!["pdf".to_string()],
+                limit: MAX_COMPILED_RESULTS,
+                ..ContextQuery::default()
+            }
+        );
+    }
+
+    #[test]
+    fn execute_writes_compiler_run_audit_row_with_channels() {
+        let index = fixture_index();
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-audit",
+                title: "Conference Audit.docx",
+                body: "conference",
+                extension: "docx",
+                modified_at: OCT_2025_START + DAY_MS,
+                ..FixtureObject::default()
+            },
+        );
+
+        let retrieval = execute(index.connection(), compile_at(document_conference_intent(), COMPILED_AT))
+            .expect("compiled retrieval should execute");
+        assert_eq!(retrieval.per_step_counts, vec![1, 1, 1]);
+
+        let audit_events = audit_log::query_recent(index.connection(), 10).expect("audit should query");
+        let compiler_run = audit_events
+            .iter()
+            .find(|event| event.action == "compiler.run")
+            .expect("compiler run audit should be written");
+        assert_eq!(compiler_run.actor, "contextd");
+        assert_eq!(
+            compiler_run.details["stepChannels"],
+            json!(["time-window", "lexical", "lexical-broad"])
+        );
+        assert_eq!(compiler_run.details["perStepCounts"], json!([1, 1, 1]));
+        assert_eq!(compiler_run.details["totalResults"].as_u64(), Some(1));
+        assert_eq!(
+            compiler_run.details["intentSummary"]["rawUtterance"].as_str(),
+            Some("my October conference documents")
+        );
+    }
+
+    #[test]
+    fn compile_at_is_deterministic_for_same_intent_and_timestamp() {
+        let first = compile_at(october_conference_intent(), COMPILED_AT);
+        let second = compile_at(october_conference_intent(), COMPILED_AT);
+
+        assert_eq!(first, second);
+    }
+
+    fn fixture_index() -> ContextIndex {
+        ContextIndex::open_in_memory().expect("in-memory index should initialize")
+    }
+
+    fn insert_object(index: &ContextIndex, fixture: FixtureObject) {
+        let body = fixture.body.to_string();
+        upsert_context_object(index.connection(), fixture.to_context_object(), &[body])
+            .expect("fixture object should upsert");
+    }
+
+    fn result_ids(results: &[RankedResult]) -> Vec<&str> {
+        results
+            .iter()
+            .map(|result| result.object.id.as_str())
+            .collect()
+    }
+
+    fn october_conference_intent() -> RetrievalIntent {
+        RetrievalIntent {
+            target_kinds: vec![RetrieveTargetKind::Photo, RetrieveTargetKind::Document],
+            qualifiers: vec!["conference".to_string()],
+            time_constraint: october_2025_constraint(),
+            surface_hint: RetrievalSurfaceHint::AssetBrowser,
+            confidence: 0.85,
+            raw_utterance: "show me my October conference pictures and documents".to_string(),
+            ..default_intent()
+        }
+    }
+
+    fn document_conference_intent() -> RetrievalIntent {
+        RetrievalIntent {
+            target_kinds: vec![RetrieveTargetKind::Document],
+            qualifiers: vec!["conference".to_string()],
+            time_constraint: october_2025_constraint(),
+            surface_hint: RetrievalSurfaceHint::SearchWorkspace,
+            confidence: 0.65,
+            raw_utterance: "my October conference documents".to_string(),
+            ..default_intent()
+        }
+    }
+
+    fn october_2025_constraint() -> RetrievalTimeConstraint {
+        RetrievalTimeConstraint {
+            kind: RetrievalTimeConstraintKind::Range,
+            start: Some(OCT_2025_START),
+            end: Some(OCT_2025_END),
+            label: Some("october 2025".to_string()),
+        }
+    }
+
+    fn default_intent() -> RetrievalIntent {
+        RetrievalIntent {
+            action: "retrieve".to_string(),
+            target_kinds: Vec::new(),
+            qualifiers: Vec::new(),
+            time_constraint: RetrievalTimeConstraint::default(),
+            surface_hint: RetrievalSurfaceHint::None,
+            confidence: 0.0,
+            raw_utterance: String::new(),
+        }
+    }
+
+    fn expected_photo_document_extensions() -> Vec<String> {
+        IMAGE_EXTENSIONS
+            .iter()
+            .chain(DOCUMENT_EXTENSIONS.iter())
+            .map(|extension| (*extension).to_string())
+            .collect()
+    }
+
+    struct FixtureObject {
+        id: &'static str,
+        kind: &'static str,
+        title: &'static str,
+        body: &'static str,
+        extension: &'static str,
+        source_id: &'static str,
+        modified_at: u64,
+    }
+
+    impl Default for FixtureObject {
+        fn default() -> Self {
+            Self {
+                id: "ctx-fixture",
+                kind: "file",
+                title: "Fixture.txt",
+                body: "fixture",
+                extension: "txt",
+                source_id: "source-a",
+                modified_at: OCT_2025_START,
+            }
+        }
+    }
+
+    impl FixtureObject {
+        fn to_context_object(&self) -> ContextObject {
+            ContextObject {
+                id: self.id.to_string(),
+                kind: self.kind.to_string(),
+                source: ContextObjectSource {
+                    adapter: "finder".to_string(),
+                    external_id: format!("/fixture/{}-{}", self.id, self.title),
+                    uri: Some(format!("file:///fixture/{}-{}", self.id, self.title)),
+                    permission_scope: json!({
+                        "sourceId": self.source_id,
+                        "level": "content",
+                    }),
+                },
+                title: self.title.to_string(),
+                text_preview: Some(self.body.to_string()),
+                summary: None,
+                time: ContextObjectTime {
+                    created_at: None,
+                    modified_at: Some(self.modified_at),
+                    last_used_at: None,
+                    event_start: None,
+                    event_end: None,
+                },
+                entities: json!({}),
+                media: json!({}),
+                retrieval: ContextObjectRetrieval {
+                    lexical_tokens: vec![self.title.to_ascii_lowercase()],
+                    embedding_ids: Vec::new(),
+                    rank_hints: json!({
+                        "extension": self.extension,
+                        "sourceId": self.source_id,
+                    }),
+                    confidence: 1.0,
+                },
+                privacy: ContextObjectPrivacy {
+                    sensitivity: "low".to_string(),
+                    local_only: true,
+                    redaction_policy: "metadata-only".to_string(),
+                },
+                provenance: ContextObjectProvenance {
+                    indexed_at: COMPILED_AT,
+                    extractor_version: "fixture".to_string(),
+                    evidence: vec![ContextEvidence {
+                        kind: "fixture-provenance".to_string(),
+                        label: "indexed by fixture".to_string(),
+                        uri: None,
+                        snippet: None,
+                    }],
+                },
+                freshness: ContextObjectFreshness {
+                    source_updated_at: Some(self.modified_at),
+                    indexed_at: COMPILED_AT,
+                    extraction_version: "fixture".to_string(),
+                    embedding_version: None,
+                    stale_after: None,
+                    last_verified_at: Some(COMPILED_AT),
+                },
+            }
+        }
+    }
+}

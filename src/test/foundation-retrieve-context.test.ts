@@ -2,14 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { runFoundationCommand } from "@/local-context/work-command-runner";
 import { routeFoundationCommand } from "@/local-context/work-command-router";
 import { applyWorkspacePatches, createInitialWorkspaceSession } from "@/workspace/workspace-reducer";
-import type { ContextObject, RankedResult } from "@/context-fabric/types";
+import type { CompiledRetrieval, ContextObject, RankedResult } from "@/context-fabric/types";
 
 const fabricMocks = vi.hoisted(() => ({
-  contextSearch: vi.fn(),
+  contextRetrieve: vi.fn(),
 }));
 
 vi.mock("@/context-fabric/fabric-api", () => ({
-  contextSearch: fabricMocks.contextSearch,
+  contextRetrieve: fabricMocks.contextRetrieve,
 }));
 
 const NOW = new Date(2026, 6, 5, 12, 0, 0, 0);
@@ -19,7 +19,7 @@ describe("foundation retrieve context command", () => {
     const retrieve = routeFoundationCommand("the PDF about pricing", NOW);
     expect(retrieve?.kind).toBe("retrieve_context");
     expect(retrieve?.surfaceKind).toBe("search_results");
-    expect(retrieve?.adapter).toBe("context_search");
+    expect(retrieve?.adapter).toBe("context_retrieve");
 
     expect(routeFoundationCommand("draft an email to Sam", NOW)).toBeNull();
     expect(routeFoundationCommand("Show recent emails", NOW)?.kind).toBe("show_recent_emails");
@@ -28,15 +28,15 @@ describe("foundation retrieve context command", () => {
     expect(routeFoundationCommand("Search my Documents for PDF files", NOW)?.kind).toBe("search_files");
   });
 
-  it("runs context_search and renders evidence-backed result items", async () => {
-    fabricMocks.contextSearch.mockResolvedValueOnce([
+  it("runs context_retrieve and renders evidence-backed result items", async () => {
+    fabricMocks.contextRetrieve.mockResolvedValueOnce(compiledRetrieval([
       rankedResult({
         id: "ctx-1",
         title: "Pricing deck.pdf",
         extension: "pdf",
         modifiedAt: new Date(2026, 6, 1).getTime(),
       }),
-    ]);
+    ]));
 
     const command = routeFoundationCommand("find the PDF about pricing", NOW);
     expect(command?.kind).toBe("retrieve_context");
@@ -45,15 +45,24 @@ describe("foundation retrieve context command", () => {
     const next = applyWorkspacePatches(createInitialWorkspaceSession(), result.patches);
     const props = next.surfaces[0]?.props;
 
-    expect(fabricMocks.contextSearch).toHaveBeenCalledWith({
-      text: "pricing",
-      kinds: ["file"],
-      extensions: ["pdf"],
-      limit: 50,
-    });
+    expect(fabricMocks.contextRetrieve).toHaveBeenCalledWith(expect.objectContaining({
+      action: "retrieve",
+      targetKinds: ["pdf"],
+      qualifiers: ["pricing"],
+    }));
     expect(next.primarySurfaceId).toBe("foundation-search_results");
     expect(props.title).toBe("Context search");
     expect(props.status).toBe("available");
+    expect(props.detail).toMatchObject({
+      planSteps: [
+        expect.objectContaining({
+          channel: "lexical",
+          rationale: "matches qualifiers 'pricing' within requested kinds",
+        }),
+      ],
+      perStepCounts: [1],
+      resultCount: 1,
+    });
     expect(props.items).toEqual([
       expect.objectContaining({
         id: "ctx-1",
@@ -64,7 +73,7 @@ describe("foundation retrieve context command", () => {
   });
 
   it("degrades to an informational surface outside the Tauri runtime", async () => {
-    fabricMocks.contextSearch.mockRejectedValueOnce(new Error("Context Fabric search is available only inside the Tauri desktop runtime."));
+    fabricMocks.contextRetrieve.mockRejectedValueOnce(new Error("Context Fabric retrieval is available only inside the Tauri desktop runtime."));
     const command = routeFoundationCommand("screenshots from yesterday", NOW);
 
     const result = await runFoundationCommand(command!, createInitialWorkspaceSession(), {});
@@ -76,6 +85,38 @@ describe("foundation retrieve context command", () => {
     expect(props.suggestedNextAction).toContain("desktop app");
   });
 });
+
+function compiledRetrieval(results: RankedResult[]): CompiledRetrieval {
+  return {
+    plan: {
+      intent: {
+        action: "retrieve",
+        targetKinds: ["pdf"],
+        qualifiers: ["pricing"],
+        timeConstraint: { kind: "none" },
+        surfaceHint: "search_workspace",
+        confidence: 0.8,
+        rawUtterance: "find the PDF about pricing",
+      },
+      steps: [
+        {
+          index: 0,
+          channel: "lexical",
+          rationale: "matches qualifiers 'pricing' within requested kinds",
+          query: {
+            text: "pricing",
+            kinds: ["file"],
+            extensions: ["pdf"],
+            limit: 50,
+          },
+        },
+      ],
+      compiledAt: NOW.getTime(),
+    },
+    results,
+    perStepCounts: [results.length],
+  };
+}
 
 function rankedResult(input: { id: string; title: string; extension: string; modifiedAt: number }): RankedResult {
   return {

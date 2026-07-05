@@ -16,13 +16,12 @@ import {
 } from "@/lib/context-api";
 import { analyzeEmailMessage } from "@/local-context/email-analysis";
 import { mergeCapabilityDiagnostics } from "@/local-context/capability-registry";
-import { contextSearch } from "@/context-fabric/fabric-api";
-import { intentToContextQuery } from "@/context-fabric/retrieve-intent";
+import { contextRetrieve } from "@/context-fabric/fabric-api";
 import type { RetrieveContextIntent } from "@/context-fabric/retrieve-intent";
 import type { FoundationCommand, FoundationCommandMemory, PendingApproval } from "@/local-context/work-command-types";
 import { assignWorkspaceLayout, shouldCommandBecomePrimary } from "@/workspace/layout/workspace-layout-engine";
 import type { AppleCalendarEvent, AppleMailMessage, AppleNotePreview, AppleReminder, FileSearchQuery } from "@/types/context";
-import type { ContextQuery, RankedResult } from "@/context-fabric/types";
+import type { CompiledRetrieval, RankedResult } from "@/context-fabric/types";
 import type { FoundationSurfaceProps, SurfaceInstance, WorkspacePatch, WorkspaceSession } from "@/workspace/types";
 
 export interface FoundationCommandRunResult {
@@ -384,30 +383,30 @@ export async function runFoundationCommand(
       }
       case "retrieve_context": {
         const intent = retrieveIntentFromPayload(command.payload);
-        const query = intentToContextQuery(intent);
         try {
-          const results = await withTimeout(contextSearch(query), command.adapter);
+          const retrieval = await withTimeout(contextRetrieve(intent), command.adapter);
+          const results = retrieval.results;
           return result(session, command, memory, {
             title: intent.surfaceHint === "asset_browser" ? "Context assets" : "Context search",
             status: results.length ? "available" : "empty",
             command: command.utterance,
             adapter: command.adapter,
             summary: results.length
-              ? `${results.length} Context Fabric results returned with evidence.`
+              ? `${results.length} Context Fabric results returned from ${retrieval.plan.steps.length} planned steps.`
               : "Context Fabric returned no matching indexed results.",
-            detail: contextSearchDetail(intent, query, results.length),
+            detail: contextRetrievalDetail(intent, retrieval),
             items: results.map(contextSearchResultItem),
           });
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           if (message.includes("Tauri desktop runtime")) {
             return result(session, command, memory, {
-              title: "Context search unavailable",
+              title: "Context retrieval unavailable",
               status: "not_implemented",
               command: command.utterance,
               adapter: command.adapter,
-              summary: "Context Fabric search is available only inside the Adaptive Surface desktop runtime.",
-              detail: contextSearchDetail(intent, query, 0),
+              summary: "Context Fabric retrieval is available only inside the Adaptive Surface desktop runtime.",
+              detail: contextRetrievalDetail(intent),
               suggestedNextAction: "Run this retrieval command in the desktop app after Context Fabric sources are indexed.",
             });
           }
@@ -463,18 +462,22 @@ function retrieveIntentFromPayload(payload: Record<string, unknown>): RetrieveCo
   return intent as RetrieveContextIntent;
 }
 
-function contextSearchDetail(intent: RetrieveContextIntent, query: ContextQuery, resultCount: number): Record<string, unknown> {
+function contextRetrievalDetail(intent: RetrieveContextIntent, retrieval?: CompiledRetrieval): Record<string, unknown> {
   return {
     targetKinds: intent.targetKinds.join(", "),
     qualifiers: intent.qualifiers.join(", ") || "none",
-    timeConstraint: intent.timeConstraint.label ?? "none",
+    timeConstraint: intent.timeConstraint.label ?? intent.timeConstraint.kind,
     surfaceHint: intent.surfaceHint,
     confidence: intent.confidence,
-    queryText: query.text ?? "none",
-    extensions: query.extensions?.join(", ") ?? "all",
-    modifiedAfter: query.modifiedAfter ?? "none",
-    modifiedBefore: query.modifiedBefore ?? "none",
-    resultCount,
+    compiledAt: retrieval?.plan.compiledAt ?? null,
+    planSteps: retrieval?.plan.steps.map((step) => ({
+      index: step.index,
+      channel: step.channel,
+      rationale: step.rationale,
+      query: step.query,
+    })) ?? [],
+    perStepCounts: retrieval?.perStepCounts ?? [],
+    resultCount: retrieval?.results.length ?? 0,
     writesToDisk: false,
     externalWrite: false,
   };

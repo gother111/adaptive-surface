@@ -10,8 +10,10 @@ import type {
   IndexRunState,
   PermissionGrantRecord,
   PermissionGrantRequest,
+  CompiledRetrieval,
   RankedResult,
   ReadinessMap,
+  RetrievalIntent,
   WatchStatus,
 } from "@/context-fabric/types";
 
@@ -100,6 +102,11 @@ export async function contextGetWatchStatus(sourceId: string): Promise<WatchStat
 export async function contextSearch(query: ContextQuery): Promise<RankedResult[]> {
   ensureTauri("Context Fabric search is available only inside the Tauri desktop runtime.");
   return invoke<RankedResult[]>("context_search", { query });
+}
+
+export async function contextRetrieve(intent: RetrievalIntent): Promise<CompiledRetrieval> {
+  ensureTauri("Context Fabric retrieval is available only inside the Tauri desktop runtime.");
+  return invoke<CompiledRetrieval>("context_retrieve", { intent });
 }
 
 /** @deprecated Use contextSearch with ContextQuery instead. */

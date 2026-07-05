@@ -64,7 +64,7 @@ export function routeFoundationCommand(utterance: string, now: Date = new Date()
   const intent = classifyFoundationIntent(utterance);
   const retrieveIntent = shouldTryRetrieveIntent(intent?.intent) ? parseRetrieveIntent(utterance, now) : null;
   if (retrieveIntent) {
-    return command("retrieve_context", utterance, "search_results", "context_search", false, {
+    return command("retrieve_context", utterance, "search_results", "context_retrieve", false, {
       intent: retrieveIntent,
     });
   }

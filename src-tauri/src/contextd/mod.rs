@@ -1,4 +1,5 @@
 pub mod audit_log;
+pub mod context_compiler;
 pub mod context_index;
 pub mod extractors;
 pub mod file_indexer;
@@ -12,6 +13,10 @@ pub mod source_registry;
 pub use context_index::{
     ContextEvidence, ContextObject, ContextObjectFreshness, ContextObjectPrivacy,
     ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource, ContextObjectTime,
+};
+pub use context_compiler::{
+    CompiledRetrieval, PlanStep, RetrievalIntent, RetrievalPlan, RetrievalSurfaceHint,
+    RetrievalTimeConstraint, RetrievalTimeConstraintKind, RetrieveTargetKind,
 };
 pub use extractors::{ExtractRunState, ExtractRunStatus, ExtractRunSummary};
 pub use file_indexer::{IndexRunState, IndexRunStatus, IndexRunSummary};

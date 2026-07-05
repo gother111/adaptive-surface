@@ -554,6 +554,14 @@ fn context_search(
     state.search(query).map_err(|error| error.message)
 }
 
+#[tauri::command]
+fn context_retrieve(
+    state: tauri::State<'_, contextd::ContextdService>,
+    intent: contextd::RetrievalIntent,
+) -> Result<contextd::CompiledRetrieval, String> {
+    state.retrieve(intent).map_err(|error| error.message)
+}
+
 // Deprecated: use context_search with ContextQuery instead.
 #[tauri::command]
 fn context_search_files(
@@ -638,6 +646,7 @@ pub fn run() {
             context_start_watch,
             context_stop_watch,
             context_get_watch_status,
+            context_retrieve,
             context_search,
             context_search_files
         ])

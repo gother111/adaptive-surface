@@ -1,3 +1,5 @@
+import type { RetrieveContextIntent } from "@/context-fabric/retrieve-intent";
+
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
@@ -41,6 +43,27 @@ export interface RankedResult {
   object: ContextObject;
   score: number;
   evidence: ContextEvidence[];
+}
+
+export type RetrievalIntent = RetrieveContextIntent;
+
+export interface RetrievalPlan {
+  intent: RetrievalIntent;
+  steps: PlanStep[];
+  compiledAt: number;
+}
+
+export interface PlanStep {
+  index: number;
+  channel: string;
+  rationale: string;
+  query: ContextQuery;
+}
+
+export interface CompiledRetrieval {
+  plan: RetrievalPlan;
+  results: RankedResult[];
+  perStepCounts: number[];
 }
 
 export interface ContextObjectSource {
