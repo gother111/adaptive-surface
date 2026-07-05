@@ -6,6 +6,7 @@ import { ApprovalSurface } from "@/surfaces/approval/ApprovalSurface";
 import { BriefSurface } from "@/surfaces/brief/BriefSurface";
 import { CanvasSurface } from "@/surfaces/canvas/CanvasSurface";
 import { DecisionSurface } from "@/surfaces/decision/DecisionSurface";
+import { OnboardingContextMap } from "@/surfaces/onboarding/OnboardingContextMap";
 import { SettingsSurface } from "@/surfaces/settings/SettingsSurface";
 
 interface SurfaceRendererProps {
@@ -38,6 +39,8 @@ export function SurfaceRenderer({ config }: SurfaceRendererProps) {
       return <ApprovalSurface config={config} />;
     case "settings":
       return <SettingsSurface config={config} />;
+    case "context_onboarding":
+      return <OnboardingContextMap config={config} />;
     case "summary":
     case "note":
     case "research":

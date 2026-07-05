@@ -7,11 +7,13 @@ import {
   FolderCog,
   KeyRound,
   Mail,
+  Map as MapIcon,
   Mic2,
   Network,
   NotebookPen,
   RefreshCw,
   ScrollText,
+  ShieldCheck,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,10 +21,21 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
+  contextListGrants,
+  contextListSources,
+  contextRevokePermission,
+} from "@/context-fabric/fabric-api";
+import {
+  PermissionLevel,
+  type ContextSourceWithGrantLevel,
+  type PermissionGrantRecord,
+} from "@/context-fabric/types";
+import {
   loadAppleContextBundle,
   loadExternalAuthRequirements,
   loadLocalContextPreview,
 } from "@/lib/context-api";
+import { isTauriRuntime } from "@/lib/tauri";
 import { SurfaceHeader } from "@/surfaces/shared/SurfaceHeader";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 import type {
@@ -45,11 +58,13 @@ type LoadState = "idle" | "loading" | "success" | "error";
 export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const settings = useSurfaceStore((state) => state.settings);
   const updateSettings = useSurfaceStore((state) => state.updateSettings);
+  const setActiveSurface = useSurfaceStore((state) => state.setActiveSurface);
   const setAppleContextBundle = useSurfaceStore((state) => state.setAppleContextBundle);
   const modelRouting = useSurfaceStore((state) => state.modelRouting);
   const refreshLocalModelStatus = useSurfaceStore((state) => state.refreshLocalModelStatus);
   const voiceProvider = useSurfaceStore((state) => state.voiceProvider);
   const voiceError = useSurfaceStore((state) => state.voiceError);
+  const desktopRuntime = isTauriRuntime();
 
   const [localPreview, setLocalPreview] = useState<LocalContextPreview | null>(null);
   const [localState, setLocalState] = useState<LoadState>("idle");
@@ -63,6 +78,12 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const [authState, setAuthState] = useState<LoadState>("idle");
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const [fabricSources, setFabricSources] = useState<ContextSourceWithGrantLevel[]>([]);
+  const [fabricGrants, setFabricGrants] = useState<Record<string, PermissionGrantRecord[]>>({});
+  const [fabricState, setFabricState] = useState<LoadState>("idle");
+  const [fabricError, setFabricError] = useState<string | null>(null);
+  const [revokingGrantId, setRevokingGrantId] = useState<string | null>(null);
+
   useEffect(() => {
     void refreshLocalPreview();
     void refreshAuthRequirements();
@@ -70,6 +91,12 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     // We want this to refresh only when the configured roots or index path change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.personalFileIndexPath, settings.trustedFileRoots.join("|")]);
+
+  useEffect(() => {
+    void refreshContextFabricSources();
+    // The desktop runtime flag is fixed for the lifetime of the app session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function refreshLocalPreview() {
     setLocalState("loading");
@@ -114,6 +141,48 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     } catch (error) {
       setAuthState("error");
       setAuthError(error instanceof Error ? error.message : "Failed to load OAuth requirements.");
+    }
+  }
+
+  async function refreshContextFabricSources() {
+    if (!desktopRuntime) {
+      setFabricState("idle");
+      setFabricError(null);
+      return;
+    }
+
+    setFabricState("loading");
+    setFabricError(null);
+
+    try {
+      const sources = await contextListSources();
+      const grantsBySource = await Promise.all(
+        sources.map(async (item) => {
+          const grants = await contextListGrants(item.source.id);
+          return [item.source.id, grants] as const;
+        }),
+      );
+
+      setFabricSources(sources);
+      setFabricGrants(Object.fromEntries(grantsBySource));
+      setFabricState("success");
+    } catch (error) {
+      setFabricState("error");
+      setFabricError(error instanceof Error ? error.message : "Failed to load Context Fabric sources.");
+    }
+  }
+
+  async function revokeContextGrant(grantId: string) {
+    setRevokingGrantId(grantId);
+    setFabricError(null);
+
+    try {
+      await contextRevokePermission(grantId);
+      await refreshContextFabricSources();
+    } catch (error) {
+      setFabricError(error instanceof Error ? error.message : "Failed to revoke Context Fabric grant.");
+    } finally {
+      setRevokingGrantId(null);
     }
   }
 
@@ -280,6 +349,63 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
           </div>
         </section>
       </div>
+
+      <section className="surface-panel p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <ShieldCheck className="mt-0.5 size-5 text-primary" />
+            <div>
+              <h4 className="text-sm font-semibold">Context sources</h4>
+              <p className="text-sm text-muted-foreground">
+                Metadata grants for Context Fabric sources detected on this Mac.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" variant="secondary" size="sm" onClick={() => setActiveSurface("context-map")}>
+              <MapIcon />
+              Open Context Map
+            </Button>
+            {desktopRuntime ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void refreshContextFabricSources()}
+                disabled={fabricState === "loading"}
+              >
+                <RefreshCw className={fabricState === "loading" ? "animate-spin" : undefined} />
+                Refresh sources
+              </Button>
+            ) : null}
+            {desktopRuntime ? <StatusBadge state={fabricState} /> : null}
+          </div>
+        </div>
+
+        {desktopRuntime ? (
+          <>
+            {fabricError ? <p className="mt-4 text-sm text-destructive">{fabricError}</p> : null}
+
+            {fabricSources.length ? (
+              <div className="mt-5 grid gap-4 xl:grid-cols-2">
+                {fabricSources.map((item) => (
+                  <FabricSourceCard
+                    key={item.source.id}
+                    item={item}
+                    grants={fabricGrants[item.source.id] ?? []}
+                    revokingGrantId={revokingGrantId}
+                    onRevoke={(grantId) => void revokeContextGrant(grantId)}
+                  />
+                ))}
+              </div>
+            ) : (
+              <EmptyState body="No Context Fabric sources are registered yet. Open the Context Map and scan this Mac." />
+            )}
+          </>
+        ) : (
+          <EmptyState body="Context Fabric source controls are available inside the Tauri desktop app. Browser dev mode does not call native source or grant commands." />
+        )}
+      </section>
 
       <section className="surface-panel p-5">
         <div className="flex items-center gap-3">
@@ -547,6 +673,71 @@ function ContextSourceCard({ source }: { source: ContextSourceConfig }) {
   );
 }
 
+function FabricSourceCard({
+  item,
+  grants,
+  revokingGrantId,
+  onRevoke,
+}: {
+  item: ContextSourceWithGrantLevel;
+  grants: PermissionGrantRecord[];
+  revokingGrantId: string | null;
+  onRevoke: (grantId: string) => void;
+}) {
+  const activeGrants = grants.filter(
+    (grant) => grant.revokedAt === null && grant.level > PermissionLevel.Detected,
+  );
+
+  return (
+    <article className="surface-subpanel p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-medium">{item.source.label}</p>
+          <p className="mt-1 text-sm leading-5 text-muted-foreground">
+            {shortenPath(item.source.rootUri ?? item.source.id)}
+          </p>
+        </div>
+        <Badge variant={item.effectiveLevel >= PermissionLevel.Metadata ? "secondary" : "outline"}>
+          {labelForPermissionLevel(item.effectiveLevel)}
+        </Badge>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2 text-xs">
+        <Badge variant="outline">Kind: {item.source.kind}</Badge>
+        <Badge variant="outline">Adapter: {item.source.adapter}</Badge>
+        <Badge variant="outline">Health: {item.source.health}</Badge>
+      </div>
+
+      <div className="mt-4 space-y-3">
+        {activeGrants.length ? (
+          activeGrants.map((grant) => (
+            <div key={grant.id} className="surface-row flex flex-wrap items-center justify-between gap-3 p-3">
+              <div>
+                <p className="text-sm font-medium text-foreground">{labelForPermissionLevel(grant.level)}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {grant.grantedVia ?? "manual grant"} | {new Date(grant.grantedAt).toLocaleString()}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() => onRevoke(grant.id)}
+                disabled={revokingGrantId === grant.id}
+              >
+                {revokingGrantId === grant.id ? <RefreshCw className="animate-spin" /> : null}
+                Revoke
+              </Button>
+            </div>
+          ))
+        ) : (
+          <p className="text-sm text-muted-foreground">No active grants.</p>
+        )}
+      </div>
+    </article>
+  );
+}
+
 function MetricCard({ label, value }: { label: string; value: string }) {
   return (
     <div className="surface-subpanel p-4">
@@ -697,6 +888,23 @@ function labelForStatus(status: ContextSourceConfig["status"]) {
       return "Needs path";
     case "planned":
       return "Planned";
+  }
+}
+
+function labelForPermissionLevel(level: PermissionLevel) {
+  switch (level) {
+    case PermissionLevel.Detected:
+      return "Detected";
+    case PermissionLevel.Metadata:
+      return "Metadata";
+    case PermissionLevel.Preview:
+      return "Preview";
+    case PermissionLevel.Content:
+      return "Content";
+    case PermissionLevel.LiveContext:
+      return "Live context";
+    case PermissionLevel.Action:
+      return "Action";
   }
 }
 

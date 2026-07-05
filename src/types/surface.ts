@@ -7,6 +7,7 @@ export type SurfaceKind =
   | "decision"
   | "approval"
   | "settings"
+  | "context_onboarding"
   | "summary"
   | "note"
   | "research"

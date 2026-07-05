@@ -4,6 +4,7 @@ import {
   BrainCircuit,
   ClipboardCheck,
   FileText,
+  Map as MapIcon,
   Network,
 } from "lucide-react";
 
@@ -35,6 +36,13 @@ export const surfaceMetas: SurfaceMeta[] = [
     title: "Approval Card",
     description: "Explicit human approval before external actions.",
     icon: ClipboardCheck,
+  },
+  {
+    id: "context-map",
+    kind: "context_onboarding",
+    title: "Context Map",
+    description: "Review detected context sources and enable metadata packs.",
+    icon: MapIcon,
   },
   {
     id: "settings",
@@ -133,6 +141,13 @@ export const initialSurfaces: SurfaceConfig[] = [
         risk: "high",
       },
     ],
+  },
+  {
+    id: "context-map",
+    kind: "context_onboarding",
+    title: "Context Readiness Map",
+    subtitle: "Choose metadata-first context packs for detected local sources.",
+    streamStatus: "idle",
   },
   {
     id: "settings",
