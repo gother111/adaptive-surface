@@ -2,6 +2,7 @@ import type {
   CompiledRetrieval,
   ContextEvidence,
   ContextObject,
+  EventGroup,
   JsonValue,
   PlanStep,
   RankedResult,
@@ -13,6 +14,7 @@ export type EvidenceCategory = "match" | "freshness" | "provenance" | "other";
 
 export interface SearchResultViewModel {
   id: string;
+  kind: string;
   title: string;
   path: string;
   pathLabel: string;
@@ -38,6 +40,24 @@ export interface SearchPlanStepViewModel {
   resultCount: number;
 }
 
+export interface SearchEventGroupMemberKindViewModel {
+  kind: string;
+  label: string;
+  count: number;
+  results: SearchResultViewModel[];
+}
+
+export interface SearchEventGroupViewModel {
+  id: string;
+  label: string;
+  title: string;
+  dateRangeLabel: string | null;
+  location: string | null;
+  memberCountSummary: string;
+  memberObjectIds: string[];
+  memberGroups: SearchEventGroupMemberKindViewModel[];
+}
+
 export interface SearchEmptyStateViewModel {
   searchedLabel: string;
   planMessages: string[];
@@ -56,6 +76,8 @@ export interface SearchWorkspaceViewModel {
   resultCount: number;
   resultCountLabel: string;
   durationLabel: string | null;
+  eventGroupsLabel: string | null;
+  eventGroups: SearchEventGroupViewModel[];
   groups: SearchResultGroupViewModel[];
   results: SearchResultViewModel[];
   planSteps: SearchPlanStepViewModel[];
@@ -111,6 +133,19 @@ const TARGET_LABELS: Record<string, string> = {
   spreadsheet: "spreadsheets",
   pdf: "PDFs",
 };
+const KIND_LABELS: Record<string, string> = {
+  document: "document",
+  event: "event",
+  file: "file",
+  image: "image",
+  page: "page",
+  pdf: "PDF",
+  photo: "photo",
+  presentation: "presentation",
+  screenshot: "screenshot",
+  spreadsheet: "spreadsheet",
+};
+const KIND_ORDER = ["file", "document", "pdf", "presentation", "spreadsheet", "photo", "image", "screenshot", "page", "event", "other"];
 const RETRIEVE_TARGET_KINDS = new Set(["file", "photo", "document", "presentation", "spreadsheet", "pdf", "screenshot", "any"]);
 
 const EVIDENCE_CATEGORY_ORDER: EvidenceCategory[] = ["match", "freshness", "provenance", "other"];
@@ -139,6 +174,12 @@ export function createSearchWorkspaceViewModel(payload: unknown): SearchWorkspac
   const intent = retrieval?.plan.intent ?? readIntentFromDetail(detail);
   const planSteps = readPlanSteps(retrieval, detail);
   const results = readResults(retrieval, payloadRecord);
+  const eventGroups = createEventGroupViewModels(retrieval?.eventGroups ?? [], results);
+  const groupedResultIds = new Set(eventGroups.flatMap((group) => group.memberObjectIds));
+  const anchorResultIds = new Set(eventGroups.map((group) => group.id));
+  const flatResults = eventGroups.length
+    ? results.filter((result) => !groupedResultIds.has(result.id) && !anchorResultIds.has(result.id))
+    : results;
   const resultCount = results.length;
   const interpretedIntent = formatRetrievalIntent(intent);
 
@@ -153,7 +194,9 @@ export function createSearchWorkspaceViewModel(payload: unknown): SearchWorkspac
     resultCount,
     resultCountLabel: formatCount(resultCount, "result"),
     durationLabel: formatDuration(readDurationMs(payloadRecord, detail, retrieval)),
-    groups: groupSearchResults(results),
+    eventGroupsLabel: formatEventGroupsLabel(eventGroups.length),
+    eventGroups,
+    groups: groupSearchResults(flatResults),
     results,
     planSteps,
     emptyState: createSearchEmptyState(interpretedIntent, planSteps),
@@ -210,6 +253,79 @@ export function groupSearchResults(results: SearchResultViewModel[]): SearchResu
       };
     })
     .filter((group) => group.count > 0);
+}
+
+export function formatEventDateRange(startMs: number | null | undefined, endMs: number | null | undefined): string | null {
+  if (typeof startMs !== "number" || !Number.isFinite(startMs)) {
+    return null;
+  }
+
+  const start = utcDateParts(startMs);
+  const end = utcDateParts(typeof endMs === "number" && Number.isFinite(endMs) ? endMs : startMs);
+
+  if (start.year === end.year && start.month === end.month && start.day === end.day) {
+    return `${start.monthName} ${start.day}`;
+  }
+
+  if (start.year === end.year && start.month === end.month) {
+    return `${start.monthName} ${start.day}\u2013${end.day}`;
+  }
+
+  if (start.year === end.year) {
+    return `${start.monthName} ${start.day}\u2013${end.monthName} ${end.day}`;
+  }
+
+  return `${start.monthName} ${start.day}, ${start.year}\u2013${end.monthName} ${end.day}, ${end.year}`;
+}
+
+function createEventGroupViewModels(
+  eventGroups: EventGroup[],
+  results: SearchResultViewModel[],
+): SearchEventGroupViewModel[] {
+  if (!eventGroups.length) {
+    return [];
+  }
+
+  const resultsById = new Map(results.map((result) => [result.id, result]));
+  const label = formatEventGroupsLabel(eventGroups.length) ?? "Found likely event";
+
+  return eventGroups.flatMap((group) => {
+    const event = group.event.object;
+    const memberResults = group.memberObjectIds
+      .map((objectId) => resultsById.get(objectId))
+      .filter((result): result is SearchResultViewModel => Boolean(result));
+
+    return [{
+      id: event.id,
+      label,
+      title: event.title || "Untitled event",
+      dateRangeLabel: formatEventDateRange(event.time.eventStart, event.time.eventEnd),
+      location: firstEntityString(event.entities, "places"),
+      memberCountSummary: formatMemberCounts(group.memberCountsByKind),
+      memberObjectIds: memberResults.map((result) => result.id),
+      memberGroups: groupEventMembersByKind(memberResults),
+    }];
+  });
+}
+
+function groupEventMembersByKind(results: SearchResultViewModel[]): SearchEventGroupMemberKindViewModel[] {
+  const grouped = new Map<string, SearchResultViewModel[]>();
+
+  for (const result of results) {
+    const kind = normalizeKind(result.kind);
+    const existing = grouped.get(kind) ?? [];
+    existing.push(result);
+    grouped.set(kind, existing);
+  }
+
+  return Array.from(grouped.entries())
+    .map(([kind, kindResults]) => ({
+      kind,
+      label: formatKindLabel(kind, kindResults.length, "title"),
+      count: kindResults.length,
+      results: kindResults,
+    }))
+    .sort((left, right) => kindSort(left.kind, right.kind));
 }
 
 export function groupEvidenceByKind(evidence: unknown): EvidenceKindGroupViewModel[] {
@@ -340,6 +456,7 @@ function resultFromRankedResult(result: RankedResult, index: number): SearchResu
 
   return {
     id: object.id || `result-${index}`,
+    kind: object.kind || "unknown",
     title: object.title || "Untitled result",
     path,
     pathLabel: truncateMiddle(path || "No path available"),
@@ -368,6 +485,7 @@ function legacyResultFromItem(item: unknown, index: number): SearchResultViewMod
   return [
     {
       id: readString(item.id) ?? `legacy-result-${index}`,
+      kind: kind ?? "unknown",
       title,
       path,
       pathLabel: truncateMiddle(path || "No path available"),
@@ -501,8 +619,33 @@ function readCompiledRetrieval(value: unknown): CompiledRetrieval | null {
       compiledAt: readNumber(plan.compiledAt) ?? 0,
     },
     results: value.results.flatMap(readRankedResult),
+    eventGroups: readEventGroups(value.eventGroups),
     perStepCounts: readNumberArray(value.perStepCounts),
   };
+}
+
+function readEventGroups(value: unknown): EventGroup[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.flatMap((group) => {
+    if (!isRecord(group)) {
+      return [];
+    }
+
+    const event = readRankedResult(group.event)[0];
+    if (!event) {
+      return [];
+    }
+
+    return [{
+      event,
+      memberObjectIds: readStringArray(group.memberObjectIds),
+      memberCountsByKind: readCountRecord(group.memberCountsByKind),
+      anchorConfidence: readNumber(group.anchorConfidence) ?? 0,
+    }];
+  });
 }
 
 function readPlanStep(step: unknown, index: number): PlanStep[] {
@@ -722,6 +865,100 @@ function formatCount(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+function formatEventGroupsLabel(count: number): string | null {
+  if (count === 0) {
+    return null;
+  }
+
+  return count === 1 ? "Found likely event" : `Found ${count} likely events`;
+}
+
+function formatMemberCounts(counts: Record<string, number>): string {
+  const entries = Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .sort(([left], [right]) => kindSort(left, right));
+
+  if (!entries.length) {
+    return "No grouped matches";
+  }
+
+  return entries
+    .map(([kind, count]) => formatKindLabel(kind, count, "count"))
+    .join(" · ");
+}
+
+function formatKindLabel(kind: string, count: number, mode: "count" | "title"): string {
+  const normalized = normalizeKind(kind);
+  const singular = KIND_LABELS[normalized] ?? normalized.replace(/[_-]+/g, " ");
+  const plural = count === 1 ? singular : pluralizeKind(singular);
+  const label = mode === "title" ? titleCase(plural) : plural;
+  return mode === "count" ? `${count} ${label}` : label;
+}
+
+function pluralizeKind(kind: string): string {
+  if (kind.endsWith("s")) {
+    return kind;
+  }
+
+  if (kind.endsWith("y")) {
+    return `${kind.slice(0, -1)}ies`;
+  }
+
+  return `${kind}s`;
+}
+
+function normalizeKind(kind: string | null | undefined): string {
+  return kind?.trim().toLowerCase() || "other";
+}
+
+function kindSort(left: string, right: string): number {
+  const leftIndex = KIND_ORDER.indexOf(normalizeKind(left));
+  const rightIndex = KIND_ORDER.indexOf(normalizeKind(right));
+  const leftOrder = leftIndex === -1 ? Number.MAX_SAFE_INTEGER : leftIndex;
+  const rightOrder = rightIndex === -1 ? Number.MAX_SAFE_INTEGER : rightIndex;
+
+  if (leftOrder !== rightOrder) {
+    return leftOrder - rightOrder;
+  }
+
+  return left.localeCompare(right);
+}
+
+function firstEntityString(entities: JsonValue, key: string): string | null {
+  if (!isRecord(entities)) {
+    return null;
+  }
+
+  const values = entities[key];
+  if (!Array.isArray(values)) {
+    return null;
+  }
+
+  return values.find((value): value is string => typeof value === "string" && value.trim().length > 0)?.trim() ?? null;
+}
+
+function titleCase(value: string): string {
+  return value
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
+    .join(" ");
+}
+
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function utcDateParts(epochMs: number): { year: number; month: number; monthName: string; day: number } {
+  const date = new Date(epochMs);
+  const month = date.getUTCMonth();
+
+  return {
+    year: date.getUTCFullYear(),
+    month,
+    monthName: MONTH_NAMES[month] ?? "Dec",
+    day: date.getUTCDate(),
+  };
+}
+
 function readString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
@@ -740,6 +977,17 @@ function readNumberArray(value: unknown): number[] {
   return Array.isArray(value)
     ? value.filter((item): item is number => typeof item === "number" && Number.isFinite(item))
     : [];
+}
+
+function readCountRecord(value: unknown): Record<string, number> {
+  if (!isRecord(value)) {
+    return {};
+  }
+
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] > 0),
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, JsonValue | unknown> {

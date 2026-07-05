@@ -114,6 +114,7 @@ function compiledRetrieval(results: RankedResult[]): CompiledRetrieval {
       compiledAt: NOW.getTime(),
     },
     results,
+    eventGroups: [],
     perStepCounts: [results.length],
   };
 }

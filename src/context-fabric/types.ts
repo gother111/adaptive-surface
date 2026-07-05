@@ -45,6 +45,13 @@ export interface RankedResult {
   evidence: ContextEvidence[];
 }
 
+export interface EventGroup {
+  event: RankedResult;
+  memberObjectIds: string[];
+  memberCountsByKind: Record<string, number>;
+  anchorConfidence: number;
+}
+
 export type RetrievalIntent = RetrieveContextIntent;
 
 export interface RetrievalPlan {
@@ -63,6 +70,7 @@ export interface PlanStep {
 export interface CompiledRetrieval {
   plan: RetrievalPlan;
   results: RankedResult[];
+  eventGroups: EventGroup[];
   perStepCounts: number[];
 }
 

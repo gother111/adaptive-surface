@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
 import {
+  CalendarDays,
   File,
   FileImage,
   FileSpreadsheet,
   FileText,
   Map as MapIcon,
+  MapPin,
   Presentation,
   Search,
 } from "lucide-react";
@@ -15,6 +17,7 @@ import { useSurfaceStore } from "@/stores/useSurfaceStore";
 import { EvidenceDrawer } from "@/surfaces/search/EvidenceDrawer";
 import {
   createSearchWorkspaceViewModel,
+  type SearchEventGroupViewModel,
   type SearchResultGroupId,
   type SearchResultViewModel,
   type SearchWorkspaceViewModel,
@@ -41,6 +44,14 @@ export function SearchWorkspace({ props }: SearchWorkspaceProps) {
         <div className="grid min-h-0 flex-1 gap-4 overflow-hidden p-4 xl:grid-cols-[minmax(0,1fr)_380px]">
           <div className="min-h-0 overflow-auto pr-1">
             <div className="space-y-4">
+              {viewModel.eventGroups.length ? (
+                <EventGroupsSection
+                  groups={viewModel.eventGroups}
+                  selectedResultId={selectedResultId}
+                  onSelectResult={setSelectedResultId}
+                />
+              ) : null}
+              {viewModel.eventGroups.length && viewModel.groups.length ? <OtherMatchesDivider /> : null}
               {viewModel.groups.map((group) => (
                 <section key={group.id} className="surface-subpanel p-3">
                   <div className="mb-3 flex items-center justify-between gap-3">
@@ -70,6 +81,100 @@ export function SearchWorkspace({ props }: SearchWorkspaceProps) {
         <SearchEmptyState viewModel={viewModel} />
       )}
     </section>
+  );
+}
+
+function EventGroupsSection({
+  groups,
+  selectedResultId,
+  onSelectResult,
+}: {
+  groups: SearchEventGroupViewModel[];
+  selectedResultId: string | null;
+  onSelectResult: (resultId: string) => void;
+}) {
+  return (
+    <section className="space-y-3" aria-label={groups[0]?.label ?? "Found likely event"}>
+      {groups.map((group) => (
+        <EventGroupCard
+          key={group.id}
+          group={group}
+          selectedResultId={selectedResultId}
+          onSelectResult={onSelectResult}
+        />
+      ))}
+    </section>
+  );
+}
+
+function EventGroupCard({
+  group,
+  selectedResultId,
+  onSelectResult,
+}: {
+  group: SearchEventGroupViewModel;
+  selectedResultId: string | null;
+  onSelectResult: (resultId: string) => void;
+}) {
+  return (
+    <article className="surface-subpanel p-3">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{group.label}</p>
+          <h3 className="mt-1 min-w-0 truncate text-sm font-semibold text-foreground">{group.title}</h3>
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs leading-5 text-muted-foreground">
+            {group.dateRangeLabel ? (
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarDays className="size-3.5 text-primary" />
+                {group.dateRangeLabel}
+              </span>
+            ) : null}
+            {group.location ? (
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <MapPin className="size-3.5 shrink-0 text-primary" />
+                <span className="truncate">{group.location}</span>
+              </span>
+            ) : null}
+          </div>
+        </div>
+        <Badge variant="secondary">{group.memberCountSummary}</Badge>
+      </div>
+
+      {group.memberGroups.length ? (
+        <div className="space-y-3">
+          {group.memberGroups.map((memberGroup) => (
+            <section key={memberGroup.kind}>
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <p className="text-xs font-semibold text-muted-foreground">{memberGroup.label}</p>
+                <Badge variant="outline">{memberGroup.count}</Badge>
+              </div>
+              <div className="space-y-2">
+                {memberGroup.results.map((result) => (
+                  <ResultRow
+                    key={result.id}
+                    result={result}
+                    selected={selectedResultId === result.id}
+                    onSelect={() => onSelectResult(result.id)}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <p className="text-xs leading-5 text-muted-foreground">No grouped matches for this event.</p>
+      )}
+    </article>
+  );
+}
+
+function OtherMatchesDivider() {
+  return (
+    <div className="flex items-center gap-3 py-1">
+      <div className="h-px flex-1 bg-border-subtle" />
+      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Other matches</p>
+      <div className="h-px flex-1 bg-border-subtle" />
+    </div>
   );
 }
 

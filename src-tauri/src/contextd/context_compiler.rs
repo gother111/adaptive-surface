@@ -6,7 +6,7 @@ use super::{epoch_ms, ContextdResult, ContextdService};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const MAX_COMPILED_RESULTS: usize = 50;
 const IMAGE_EXTENSIONS: &[&str] = &[
@@ -22,6 +22,8 @@ const DOCUMENT_EXTENSIONS: &[&str] = &["doc", "docx", "pages", "txt", "md", "rtf
 const W_GRAPH: f64 = 0.30;
 const GRAPH_EDGE_SCORE_MULTIPLIER: f64 = 2.0 * W_GRAPH;
 const GRAPH_EXPANSION_MIN_CONFIDENCE: f64 = 0.40;
+const EVENT_ANCHOR_MIN_SCORE: f64 = 0.30;
+const EVENT_ANCHOR_COMPETITION_RATIO: f64 = 0.75;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -122,7 +124,17 @@ pub struct PlanStep {
 pub struct CompiledRetrieval {
     pub plan: RetrievalPlan,
     pub results: Vec<RankedResult>,
+    pub event_groups: Vec<EventGroup>,
     pub per_step_counts: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EventGroup {
+    pub event: RankedResult,
+    pub member_object_ids: Vec<String>,
+    pub member_counts_by_kind: BTreeMap<String, usize>,
+    pub anchor_confidence: f64,
 }
 
 pub fn compile(intent: RetrievalIntent) -> RetrievalPlan {
@@ -276,6 +288,18 @@ pub fn execute(connection: &Connection, mut plan: RetrievalPlan) -> ContextdResu
     });
     results.truncate(MAX_COMPILED_RESULTS);
 
+    let event_groups = event_groups(connection, &results)?;
+    let event_anchor_rationale = event_anchor_rationale(&event_groups);
+    if let Some(rationale) = event_anchor_rationale.clone() {
+        push_step(
+            &mut plan.steps,
+            "event-anchoring",
+            rationale,
+            ContextQuery::default(),
+        );
+        per_step_counts.push(0);
+    }
+
     audit_log::append(
         connection,
         AuditEventInput {
@@ -288,6 +312,9 @@ pub fn execute(connection: &Connection, mut plan: RetrievalPlan) -> ContextdResu
                 "stepChannels": plan.steps.iter().map(|step| step.channel.as_str()).collect::<Vec<_>>(),
                 "perStepCounts": per_step_counts.clone(),
                 "totalResults": results.len(),
+                "eventGroupCount": event_groups.len(),
+                "eventAnchorObjectIds": event_groups.iter().map(|group| group.event.object.id.as_str()).collect::<Vec<_>>(),
+                "eventAnchorRationale": event_anchor_rationale,
             }),
         },
     )?;
@@ -295,8 +322,95 @@ pub fn execute(connection: &Connection, mut plan: RetrievalPlan) -> ContextdResu
     Ok(CompiledRetrieval {
         plan,
         results,
+        event_groups,
         per_step_counts,
     })
+}
+
+fn event_groups(connection: &Connection, results: &[RankedResult]) -> ContextdResult<Vec<EventGroup>> {
+    let anchors = event_anchors(results);
+    let mut groups = Vec::with_capacity(anchors.len());
+
+    for anchor in anchors {
+        let related_ids = entity_graph::related_objects(
+            connection,
+            &anchor.object.id,
+            GRAPH_EXPANSION_MIN_CONFIDENCE,
+        )?
+        .into_iter()
+        .map(|edge| edge.object_id)
+        .collect::<HashSet<_>>();
+        let mut member_object_ids = Vec::new();
+        let mut member_counts_by_kind = BTreeMap::new();
+
+        for result in results {
+            if result.object.id == anchor.object.id {
+                continue;
+            }
+
+            if related_ids.contains(&result.object.id)
+                || modified_inside_event_window(result, &anchor)
+            {
+                member_object_ids.push(result.object.id.clone());
+                *member_counts_by_kind
+                    .entry(result.object.kind.clone())
+                    .or_insert(0) += 1;
+            }
+        }
+
+        groups.push(EventGroup {
+            event: anchor.clone(),
+            member_object_ids,
+            member_counts_by_kind,
+            anchor_confidence: anchor.score,
+        });
+    }
+
+    Ok(groups)
+}
+
+fn event_anchors(results: &[RankedResult]) -> Vec<&RankedResult> {
+    let events = results
+        .iter()
+        .filter(|result| result.object.kind == "event" && result.score.is_finite())
+        .collect::<Vec<_>>();
+    let Some(best_score) = events
+        .iter()
+        .map(|result| result.score)
+        .max_by(f64::total_cmp)
+    else {
+        return Vec::new();
+    };
+    let competing_score = best_score * EVENT_ANCHOR_COMPETITION_RATIO;
+
+    events
+        .into_iter()
+        .filter(|result| {
+            result.score >= EVENT_ANCHOR_MIN_SCORE && result.score >= competing_score
+        })
+        .collect()
+}
+
+fn modified_inside_event_window(result: &RankedResult, event: &RankedResult) -> bool {
+    let Some(modified_at) = result.object.time.modified_at else {
+        return false;
+    };
+    let Some(event_start) = event.object.time.event_start else {
+        return false;
+    };
+    let event_end = event.object.time.event_end.unwrap_or(event_start);
+    modified_at >= event_start && modified_at <= event_end
+}
+
+fn event_anchor_rationale(event_groups: &[EventGroup]) -> Option<String> {
+    match event_groups {
+        [] => None,
+        [group] => Some(format!("anchored to event '{}'", group.event.object.title)),
+        groups => Some(format!(
+            "confidence split between {} events \u{2014} grouping by event",
+            groups.len()
+        )),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -750,7 +864,7 @@ mod tests {
         let retrieval = execute(index.connection(), compile_at(document_conference_intent(), COMPILED_AT))
             .expect("compiled retrieval should execute");
 
-        assert_eq!(retrieval.per_step_counts, vec![1, 1, 2, 0]);
+        assert_eq!(retrieval.per_step_counts, vec![1, 1, 2, 0, 0]);
         assert_eq!(result_ids(&retrieval.results), vec!["ctx-duplicate", "ctx-broad-only"]);
         let duplicate = retrieval
             .results
@@ -856,9 +970,14 @@ mod tests {
                 .iter()
                 .map(|step| step.channel.as_str())
                 .collect::<Vec<_>>(),
-            vec!["lexical", "lexical-broad", "graph-expansion"]
+            vec![
+                "lexical",
+                "lexical-broad",
+                "graph-expansion",
+                "event-anchoring"
+            ]
         );
-        assert_eq!(retrieval.per_step_counts, vec![0, 1, 2]);
+        assert_eq!(retrieval.per_step_counts, vec![0, 1, 2, 0]);
         let ids = result_ids(&retrieval.results);
         assert!(ids.contains(&"event-october-conference"));
         assert!(ids.contains(&"file-oct-15"));
@@ -890,6 +1009,211 @@ mod tests {
             evidence.kind == "graph-edge"
                 && evidence.label == "shares tokens [ai, conference, nordic] with event title"
         }));
+    }
+
+    #[test]
+    fn execute_builds_single_event_group_with_members_and_counts() {
+        let service = ContextdService::in_memory();
+        insert_service_event(
+            &service,
+            "event-october-conference",
+            "October Nordic AI Conference",
+            OCT_2025_START + 13 * DAY_MS,
+            OCT_2025_START + 16 * DAY_MS,
+        );
+        insert_service_file(
+            &service,
+            "file-oct-15",
+            "Workshop Notes.md",
+            OCT_2025_START + 14 * DAY_MS,
+        );
+        insert_service_file(
+            &service,
+            "file-agenda",
+            "Nordic AI Conference agenda.md",
+            OCT_2025_START + 61 * DAY_MS,
+        );
+        entity_graph::rebuild_graph(&service).expect("graph should rebuild");
+
+        let retrieval = service
+            .retrieve(RetrievalIntent {
+                target_kinds: vec![RetrieveTargetKind::Document],
+                qualifiers: vec!["october conference".to_string()],
+                time_constraint: RetrievalTimeConstraint::default(),
+                surface_hint: RetrievalSurfaceHint::SearchWorkspace,
+                confidence: 0.8,
+                raw_utterance: "october conference".to_string(),
+                ..default_intent()
+            })
+            .expect("retrieval should run");
+
+        assert_eq!(retrieval.event_groups.len(), 1);
+        let group = &retrieval.event_groups[0];
+        assert_eq!(group.event.object.id, "event-october-conference");
+        assert_eq!(
+            group.member_object_ids,
+            vec!["file-oct-15".to_string(), "file-agenda".to_string()]
+        );
+        assert_eq!(group.member_counts_by_kind.get("file"), Some(&2));
+        assert!(group.anchor_confidence >= EVENT_ANCHOR_MIN_SCORE);
+        assert!(retrieval
+            .plan
+            .steps
+            .iter()
+            .any(|step| step.channel == "event-anchoring"
+                && step.rationale == "anchored to event 'October Nordic AI Conference'"));
+    }
+
+    #[test]
+    fn execute_groups_split_event_confidence_without_blocking_question() {
+        let service = ContextdService::in_memory();
+        insert_service_event(
+            &service,
+            "event-october-conference",
+            "October Nordic AI Conference",
+            OCT_2025_START + 13 * DAY_MS,
+            OCT_2025_START + 16 * DAY_MS,
+        );
+        insert_service_event(
+            &service,
+            "event-saas-summit",
+            "October SaaS Summit Conference",
+            OCT_2025_START + 20 * DAY_MS,
+            OCT_2025_START + 21 * DAY_MS,
+        );
+        insert_service_file(
+            &service,
+            "file-nordic-notes",
+            "Nordic workshop notes.md",
+            OCT_2025_START + 14 * DAY_MS,
+        );
+        insert_service_file(
+            &service,
+            "file-saas-notes",
+            "SaaS launch notes.md",
+            OCT_2025_START + 20 * DAY_MS,
+        );
+        insert_service_file(
+            &service,
+            "file-shared",
+            "October Conference Summit shared.md",
+            OCT_2025_START + 28 * DAY_MS,
+        );
+        entity_graph::rebuild_graph(&service).expect("graph should rebuild");
+
+        let retrieval = service
+            .retrieve(RetrievalIntent {
+                target_kinds: vec![RetrieveTargetKind::Document],
+                qualifiers: vec!["october".to_string()],
+                time_constraint: RetrievalTimeConstraint::default(),
+                surface_hint: RetrievalSurfaceHint::SearchWorkspace,
+                confidence: 0.74,
+                raw_utterance: "show my october event files".to_string(),
+                ..default_intent()
+            })
+            .expect("retrieval should run");
+
+        assert_eq!(retrieval.event_groups.len(), 2);
+        let nordic = event_group(&retrieval.event_groups, "event-october-conference");
+        let saas = event_group(&retrieval.event_groups, "event-saas-summit");
+
+        assert!(nordic.member_object_ids.contains(&"file-nordic-notes".to_string()));
+        assert!(nordic.member_object_ids.contains(&"file-shared".to_string()));
+        assert!(saas.member_object_ids.contains(&"file-saas-notes".to_string()));
+        assert!(saas.member_object_ids.contains(&"file-shared".to_string()));
+        assert_eq!(nordic.member_counts_by_kind.get("file"), Some(&2));
+        assert_eq!(saas.member_counts_by_kind.get("file"), Some(&2));
+        assert!(retrieval
+            .plan
+            .steps
+            .iter()
+            .any(|step| step.channel == "event-anchoring"
+                && step
+                    .rationale
+                    .contains("confidence split between 2 events")));
+
+        let audit_events = audit_log::query_recent(
+            service.index().expect("index should lock").connection(),
+            10,
+        )
+        .expect("audit should query");
+        let compiler_run = audit_events
+            .iter()
+            .find(|event| event.action == "compiler.run")
+            .expect("compiler run audit should be written");
+        assert_eq!(compiler_run.details["eventGroupCount"].as_u64(), Some(2));
+        assert_eq!(
+            compiler_run.details["eventAnchorRationale"].as_str(),
+            Some("confidence split between 2 events \u{2014} grouping by event")
+        );
+    }
+
+    #[test]
+    fn execute_without_event_results_keeps_flat_results_unchanged() {
+        let index = fixture_index();
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-file-only",
+                title: "Conference Audit.docx",
+                body: "conference",
+                extension: "docx",
+                modified_at: OCT_2025_START + DAY_MS,
+                ..FixtureObject::default()
+            },
+        );
+
+        let retrieval = execute(index.connection(), compile_at(document_conference_intent(), COMPILED_AT))
+            .expect("compiled retrieval should execute");
+
+        assert_eq!(retrieval.event_groups, Vec::new());
+        assert_eq!(retrieval.per_step_counts, vec![1, 1, 1]);
+        assert_eq!(result_ids(&retrieval.results), vec!["ctx-file-only"]);
+        assert_eq!(
+            retrieval
+                .plan
+                .steps
+                .iter()
+                .map(|step| step.channel.as_str())
+                .collect::<Vec<_>>(),
+            vec!["time-window", "lexical", "lexical-broad"]
+        );
+    }
+
+    #[test]
+    fn event_anchor_threshold_excludes_distant_second_event() {
+        let results = vec![
+            ranked_fixture(
+                FixtureObject {
+                    id: "event-primary",
+                    kind: "event",
+                    title: "Primary October Conference",
+                    extension: "",
+                    ..FixtureObject::default()
+                },
+                0.80,
+            ),
+            ranked_fixture(
+                FixtureObject {
+                    id: "event-distant",
+                    kind: "event",
+                    title: "Distant October Conference",
+                    extension: "",
+                    ..FixtureObject::default()
+                },
+                0.59,
+            ),
+        ];
+
+        let anchors = event_anchors(&results);
+
+        assert_eq!(
+            anchors
+                .iter()
+                .map(|result| result.object.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["event-primary"]
+        );
     }
 
     #[test]
@@ -1101,6 +1425,21 @@ mod tests {
             .iter()
             .map(|result| result.object.id.as_str())
             .collect()
+    }
+
+    fn event_group<'a>(groups: &'a [EventGroup], event_id: &str) -> &'a EventGroup {
+        groups
+            .iter()
+            .find(|group| group.event.object.id == event_id)
+            .expect("event group should exist")
+    }
+
+    fn ranked_fixture(fixture: FixtureObject, score: f64) -> RankedResult {
+        RankedResult {
+            object: fixture.to_context_object(),
+            score,
+            evidence: Vec::new(),
+        }
     }
 
     fn october_conference_intent() -> RetrievalIntent {
