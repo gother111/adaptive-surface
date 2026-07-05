@@ -5,6 +5,12 @@ use std::os::raw::{c_char, c_int, c_ulong};
 #[link(name = "eventkit_bridge", kind = "static")]
 extern "C" {
     fn adaptive_calendar_events_json(days_ahead: u32, limit: c_ulong, error_out: *mut *mut c_char) -> *mut c_char;
+    fn adaptive_calendar_events_json_v2(
+        days_back: u32,
+        days_ahead: u32,
+        limit: c_ulong,
+        error_out: *mut *mut c_char,
+    ) -> *mut c_char;
     fn adaptive_reminders_json(include_completed: bool, limit: c_ulong, error_out: *mut *mut c_char) -> *mut c_char;
     fn adaptive_eventkit_status_json(reminders: bool, error_out: *mut *mut c_char) -> *mut c_char;
     fn adaptive_calendar_create_event_json(
@@ -34,6 +40,12 @@ extern "C" {
 pub fn calendar_events_json(days_ahead: u32, limit: usize) -> Result<String, ProviderError> {
     call_eventkit_json("EventKitCalendarProvider", |error| unsafe {
         adaptive_calendar_events_json(days_ahead, limit as c_ulong, error)
+    })
+}
+
+pub fn calendar_events_json_window(days_back: u32, days_ahead: u32, limit: usize) -> Result<String, ProviderError> {
+    call_eventkit_json("EventKitCalendarProvider", |error| unsafe {
+        adaptive_calendar_events_json_v2(days_back, days_ahead, limit as c_ulong, error)
     })
 }
 

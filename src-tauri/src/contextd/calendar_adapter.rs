@@ -7,8 +7,7 @@ use super::context_index::{
 use super::permission_ledger::PermissionLevel;
 use super::source_registry::{self, SourceInput, SourceRecord};
 use super::{epoch_ms, new_id, ContextdError, ContextdResult, ContextdService};
-use crate::apple::models::{AppleCalendarEvent, CalendarQuery};
-use crate::providers::calendar_provider;
+use crate::providers::calendar_provider::{self, ProviderCalendarEvent, ProviderCalendarQuery};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -52,22 +51,30 @@ pub struct ProviderCalendarSource;
 
 impl CalendarSource for ProviderCalendarSource {
     fn events(&self, window: EventWindow) -> Result<Vec<CalendarEventRecord>, String> {
-        let now = epoch_ms();
-        let days_ahead = window
-            .end_ms
-            .saturating_sub(now)
-            .saturating_add(DAY_MS - 1)
-            / DAY_MS;
-        let events = calendar_provider::list(CalendarQuery {
-            days_ahead: Some(days_ahead.clamp(1, FUTURE_WINDOW_DAYS) as u32),
-            limit: Some(PROVIDER_EVENT_LIMIT),
-        })
-        .map_err(|error| error.message())?;
+        let events = calendar_provider::list_provider_events(provider_query_for_window(window, epoch_ms()))
+            .map_err(|error| error.message())?;
 
         events
             .into_iter()
             .map(provider_event_to_record)
             .collect::<Result<Vec<_>, _>>()
+    }
+}
+
+fn provider_query_for_window(window: EventWindow, now_ms: u64) -> ProviderCalendarQuery {
+    let days_back = now_ms
+        .saturating_sub(window.start_ms)
+        .saturating_add(DAY_MS - 1)
+        / DAY_MS;
+    let days_ahead = window
+        .end_ms
+        .saturating_sub(now_ms)
+        .saturating_add(DAY_MS - 1)
+        / DAY_MS;
+    ProviderCalendarQuery {
+        days_back: days_back.min(PAST_WINDOW_DAYS) as u32,
+        days_ahead: days_ahead.clamp(1, FUTURE_WINDOW_DAYS) as u32,
+        limit: PROVIDER_EVENT_LIMIT,
     }
 }
 
@@ -215,7 +222,7 @@ fn event_in_window(record: &CalendarEventRecord, window: EventWindow) -> bool {
     record.start_at >= window.start_ms && record.start_at <= window.end_ms
 }
 
-fn provider_event_to_record(event: AppleCalendarEvent) -> Result<CalendarEventRecord, String> {
+fn provider_event_to_record(event: ProviderCalendarEvent) -> Result<CalendarEventRecord, String> {
     let start_at = parse_eventkit_iso_epoch_ms(&event.start_at)
         .map_err(|error| format!("invalid calendar event startAt for {}: {error}", event.id))?;
     let end_at = event
@@ -234,7 +241,7 @@ fn provider_event_to_record(event: AppleCalendarEvent) -> Result<CalendarEventRe
         start_at,
         end_at,
         location: event.location.and_then(non_empty_string),
-        attendees: Vec::new(),
+        attendees: event.attendees,
     })
 }
 
@@ -928,6 +935,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn provider_query_for_window_requests_past_and_future_days() {
+        let query = provider_query_for_window(default_event_window(OCT_2025_START), OCT_2025_START);
+
+        assert_eq!(
+            query,
+            ProviderCalendarQuery {
+                days_back: 365,
+                days_ahead: 90,
+                limit: PROVIDER_EVENT_LIMIT,
+            }
+        );
+    }
+
+    #[test]
+    fn provider_event_to_record_passes_attendees_through() {
+        let mut event = provider_fixture_event("provider-event", "Planning");
+        event.attendees = vec!["Alice Andersson".to_string(), "Bob Berg".to_string()];
+
+        let record = provider_event_to_record(event).expect("provider event should map");
+
+        assert_eq!(
+            record.attendees,
+            vec!["Alice Andersson".to_string(), "Bob Berg".to_string()]
+        );
+        assert_eq!(record.start_at, OCT_10_2025);
+        assert_eq!(record.end_at, Some(OCT_10_2025 + HOUR_MS));
+    }
+
     fn grant_calendar_level(service: &ContextdService, level: PermissionLevel) {
         let source = resolve_or_create_calendar_source(service).expect("source should register");
         let mut index = service.index().expect("index should lock");
@@ -954,6 +990,19 @@ mod tests {
             start_at,
             end_at: Some(start_at + HOUR_MS),
             location: None,
+            attendees: Vec::new(),
+        }
+    }
+
+    fn provider_fixture_event(id: &str, title: &str) -> ProviderCalendarEvent {
+        ProviderCalendarEvent {
+            id: id.to_string(),
+            title: title.to_string(),
+            calendar_name: "Work".to_string(),
+            start_at: "2025-10-10T00:00:00Z".to_string(),
+            end_at: Some("2025-10-10T01:00:00Z".to_string()),
+            location: None,
+            notes: None,
             attendees: Vec::new(),
         }
     }

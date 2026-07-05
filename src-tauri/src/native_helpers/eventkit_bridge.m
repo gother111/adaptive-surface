@@ -149,7 +149,51 @@ static NSString *ASISODate(NSDate *date) {
   return [formatter stringFromDate:date];
 }
 
-char *adaptive_calendar_events_json(unsigned int daysAhead, unsigned long limit, char **errorOut) {
+static bool ASParticipantIsCurrentUser(EKParticipant *participant) {
+  if (participant == nil) {
+    return false;
+  }
+  if (![participant respondsToSelector:@selector(isCurrentUser)]) {
+    return false;
+  }
+  return [participant isCurrentUser];
+}
+
+static NSString *ASParticipantDisplayName(EKParticipant *participant) {
+  if (participant == nil) {
+    return nil;
+  }
+  NSString *name = participant.name;
+  if (name.length == 0) {
+    name = participant.URL.resourceSpecifier;
+  }
+  if (name.length == 0) {
+    return nil;
+  }
+  return name;
+}
+
+static void ASAddParticipantName(NSMutableArray *names, EKParticipant *participant) {
+  if (ASParticipantIsCurrentUser(participant)) {
+    return;
+  }
+  NSString *name = ASParticipantDisplayName(participant);
+  if (name.length == 0 || [names containsObject:name]) {
+    return;
+  }
+  [names addObject:name];
+}
+
+static NSArray *ASAttendeeNamesForEvent(EKEvent *event) {
+  NSMutableArray *names = [NSMutableArray array];
+  ASAddParticipantName(names, event.organizer);
+  for (EKParticipant *participant in event.attendees ?: @[]) {
+    ASAddParticipantName(names, participant);
+  }
+  return names;
+}
+
+static char *ASCalendarEventsJSON(unsigned int daysBack, unsigned int daysAhead, unsigned long limit, char **errorOut) {
   @autoreleasepool {
     EKEventStore *store = [[EKEventStore alloc] init];
     if (!ASEnsureAccess(EKEntityTypeEvent, store, errorOut)) {
@@ -157,8 +201,9 @@ char *adaptive_calendar_events_json(unsigned int daysAhead, unsigned long limit,
     }
 
     NSCalendar *calendar = [NSCalendar currentCalendar];
-    NSDate *start = [calendar startOfDayForDate:[NSDate date]];
-    NSDate *end = [calendar dateByAddingUnit:NSCalendarUnitDay value:daysAhead toDate:start options:0];
+    NSDate *today = [calendar startOfDayForDate:[NSDate date]];
+    NSDate *start = [calendar dateByAddingUnit:NSCalendarUnitDay value:-(NSInteger)daysBack toDate:today options:0];
+    NSDate *end = [calendar dateByAddingUnit:NSCalendarUnitDay value:daysAhead toDate:today options:0];
     NSPredicate *predicate = [store predicateForEventsWithStartDate:start endDate:end calendars:nil];
     NSArray<EKEvent *> *events = [[store eventsMatchingPredicate:predicate] sortedArrayUsingComparator:^NSComparisonResult(EKEvent *left, EKEvent *right) {
       return [left.startDate compare:right.startDate];
@@ -177,12 +222,21 @@ char *adaptive_calendar_events_json(unsigned int daysAhead, unsigned long limit,
         @"startAt": ASISODate(event.startDate) ?: @"",
         @"endAt": ASISODate(event.endDate) ?: [NSNull null],
         @"location": event.location ?: [NSNull null],
-        @"notes": event.notes ?: [NSNull null]
+        @"notes": event.notes ?: [NSNull null],
+        @"attendees": ASAttendeeNamesForEvent(event)
       }];
     }
 
     return ASCopyJSON(rows, errorOut);
   }
+}
+
+char *adaptive_calendar_events_json(unsigned int daysAhead, unsigned long limit, char **errorOut) {
+  return ASCalendarEventsJSON(0, daysAhead, limit, errorOut);
+}
+
+char *adaptive_calendar_events_json_v2(unsigned int daysBack, unsigned int daysAhead, unsigned long limit, char **errorOut) {
+  return ASCalendarEventsJSON(daysBack, daysAhead, limit, errorOut);
 }
 
 char *adaptive_reminders_json(bool includeCompleted, unsigned long limit, char **errorOut) {
