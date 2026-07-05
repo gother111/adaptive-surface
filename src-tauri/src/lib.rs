@@ -451,6 +451,27 @@ fn context_revoke_permission(
 }
 
 #[tauri::command]
+fn context_get_browser_bridge_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<contextd::browser_bridge::BrowserBridgeStatus, String> {
+    contextd::browser_bridge::bridge_status(&*state).map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_rotate_pairing_token(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<String, String> {
+    contextd::browser_bridge::rotate_pairing_token(&*state).map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_reveal_pairing_token(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<String, String> {
+    contextd::browser_bridge::get_or_create_pairing_token(&*state).map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_register_folder_source(
     state: tauri::State<'_, contextd::ContextdService>,
     path: String,
@@ -636,6 +657,9 @@ pub fn run() {
             context_grant_permission,
             context_list_grants,
             context_revoke_permission,
+            context_get_browser_bridge_status,
+            context_rotate_pairing_token,
+            context_reveal_pairing_token,
             context_register_folder_source,
             context_index_source,
             context_get_index_status,

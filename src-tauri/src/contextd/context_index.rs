@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const CURRENT_CONTEXT_SCHEMA_VERSION: u32 = 3;
+pub const CURRENT_CONTEXT_SCHEMA_VERSION: u32 = 4;
 
 pub struct ContextIndex {
     connection: Connection,
@@ -271,6 +271,39 @@ pub fn upsert_context_object(
     sync_context_fts(connection, &object, fts_tokens)?;
 
     Ok(ContextObjectUpsertResult { object, status })
+}
+
+pub(crate) fn get_context_setting(
+    connection: &Connection,
+    key: &str,
+) -> ContextdResult<Option<String>> {
+    connection
+        .query_row(
+            "select value from context_settings where key = ?1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(sqlite_error("could not read context setting"))
+}
+
+pub(crate) fn upsert_context_setting(
+    connection: &Connection,
+    key: &str,
+    value: &str,
+    updated_at: u64,
+) -> ContextdResult<()> {
+    connection
+        .execute(
+            "insert into context_settings (key, value, updated_at)
+             values (?1, ?2, ?3)
+             on conflict(key) do update set
+               value = excluded.value,
+               updated_at = excluded.updated_at",
+            params![key, value, updated_at as i64],
+        )
+        .map_err(sqlite_error("could not upsert context setting"))?;
+    Ok(())
 }
 
 fn extension_for_object(object: &ContextObject) -> Option<String> {
@@ -618,6 +651,10 @@ fn migrations() -> Vec<Migration> {
             version: 3,
             sql: MIGRATION_3,
         },
+        Migration {
+            version: 4,
+            sql: MIGRATION_4,
+        },
     ]
 }
 
@@ -778,6 +815,14 @@ create index if not exists context_objects_extension_idx
   on context_objects(extension);
 ";
 
+const MIGRATION_4: &str = "
+create table if not exists context_settings (
+  key text primary key not null,
+  value text not null,
+  updated_at integer not null
+);
+";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -808,7 +853,8 @@ mod tests {
                   'entity_nodes',
                   'entity_edges',
                   'extraction_queue',
-                  'audit_events'
+                  'audit_events',
+                  'context_settings'
                 )",
                 [],
                 |row| row.get(0),
@@ -816,7 +862,53 @@ mod tests {
             .expect("schema objects should exist");
 
         assert_eq!(version, CURRENT_CONTEXT_SCHEMA_VERSION);
-        assert_eq!(table_count, 8);
+        assert_eq!(table_count, 9);
+    }
+
+    #[test]
+    fn migration_v4_creates_context_settings_idempotently() {
+        let connection = Connection::open_in_memory().expect("fixture database should open");
+        connection
+            .execute_batch(
+                "create table context_schema (
+                   schema_key text primary key not null,
+                   schema_value text not null
+                 );",
+            )
+            .expect("schema table should initialize");
+        connection
+            .execute_batch(MIGRATION_1)
+            .expect("v1 schema should apply");
+        connection
+            .execute_batch(MIGRATION_2)
+            .expect("v2 schema should apply");
+        connection
+            .execute_batch(MIGRATION_3)
+            .expect("v3 schema should apply");
+        connection
+            .execute(
+                "insert into context_schema (schema_key, schema_value) values ('version', '3')",
+                [],
+            )
+            .expect("schema version should insert");
+
+        let mut index = ContextIndex { connection };
+        index.run_migrations().expect("v4 migration should apply");
+        index
+            .run_migrations()
+            .expect("rerunning v4 migration should be safe");
+
+        upsert_context_setting(index.connection(), "browser.pairing_token", "fixture", 123)
+            .expect("setting should upsert");
+
+        let token = get_context_setting(index.connection(), "browser.pairing_token")
+            .expect("setting should read");
+
+        assert_eq!(
+            index.schema_version().expect("schema version should load"),
+            CURRENT_CONTEXT_SCHEMA_VERSION
+        );
+        assert_eq!(token.as_deref(), Some("fixture"));
     }
 
     #[test]

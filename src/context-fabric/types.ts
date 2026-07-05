@@ -132,6 +132,13 @@ export interface ContextSourceWithGrantLevel {
   effectiveLevel: PermissionLevel;
 }
 
+export interface BrowserBridgeStatus {
+  paired: boolean;
+  tokenExists: boolean;
+  source: ContextSource;
+  effectiveLevel: PermissionLevel;
+}
+
 export interface SourceReadiness {
   source: ContextSource;
   effectiveLevel: PermissionLevel;

@@ -4,6 +4,7 @@ import {
   BrainCircuit,
   CalendarDays,
   DatabaseZap,
+  Eye,
   FolderCog,
   KeyRound,
   Mail,
@@ -23,10 +24,14 @@ import { Switch } from "@/components/ui/switch";
 import {
   contextListGrants,
   contextListSources,
+  contextGetBrowserBridgeStatus,
+  contextRevealPairingToken,
   contextRevokePermission,
+  contextRotatePairingToken,
 } from "@/context-fabric/fabric-api";
 import {
   PermissionLevel,
+  type BrowserBridgeStatus,
   type ContextSourceWithGrantLevel,
   type PermissionGrantRecord,
 } from "@/context-fabric/types";
@@ -83,6 +88,11 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const [fabricState, setFabricState] = useState<LoadState>("idle");
   const [fabricError, setFabricError] = useState<string | null>(null);
   const [revokingGrantId, setRevokingGrantId] = useState<string | null>(null);
+  const [browserBridgeStatus, setBrowserBridgeStatus] = useState<BrowserBridgeStatus | null>(null);
+  const [browserBridgeState, setBrowserBridgeState] = useState<LoadState>("idle");
+  const [browserBridgeError, setBrowserBridgeError] = useState<string | null>(null);
+  const [browserBridgeToken, setBrowserBridgeToken] = useState<string | null>(null);
+  const [browserBridgeTokenAction, setBrowserBridgeTokenAction] = useState<"reveal" | "rotate" | null>(null);
 
   useEffect(() => {
     void refreshLocalPreview();
@@ -94,6 +104,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
 
   useEffect(() => {
     void refreshContextFabricSources();
+    void refreshBrowserBridgeStatus();
     // The desktop runtime flag is fixed for the lifetime of the app session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -169,6 +180,56 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     } catch (error) {
       setFabricState("error");
       setFabricError(error instanceof Error ? error.message : "Failed to load Context Fabric sources.");
+    }
+  }
+
+  async function refreshBrowserBridgeStatus() {
+    if (!desktopRuntime) {
+      setBrowserBridgeState("idle");
+      setBrowserBridgeError(null);
+      return;
+    }
+
+    setBrowserBridgeState("loading");
+    setBrowserBridgeError(null);
+
+    try {
+      const status = await contextGetBrowserBridgeStatus();
+      setBrowserBridgeStatus(status);
+      setBrowserBridgeState("success");
+    } catch (error) {
+      setBrowserBridgeState("error");
+      setBrowserBridgeError(error instanceof Error ? error.message : "Failed to load browser bridge status.");
+    }
+  }
+
+  async function revealBrowserBridgeToken() {
+    setBrowserBridgeTokenAction("reveal");
+    setBrowserBridgeError(null);
+
+    try {
+      const token = await contextRevealPairingToken();
+      setBrowserBridgeToken(token);
+      await refreshBrowserBridgeStatus();
+    } catch (error) {
+      setBrowserBridgeError(error instanceof Error ? error.message : "Failed to reveal browser bridge token.");
+    } finally {
+      setBrowserBridgeTokenAction(null);
+    }
+  }
+
+  async function rotateBrowserBridgeToken() {
+    setBrowserBridgeTokenAction("rotate");
+    setBrowserBridgeError(null);
+
+    try {
+      const token = await contextRotatePairingToken();
+      setBrowserBridgeToken(token);
+      await refreshBrowserBridgeStatus();
+    } catch (error) {
+      setBrowserBridgeError(error instanceof Error ? error.message : "Failed to rotate browser bridge token.");
+    } finally {
+      setBrowserBridgeTokenAction(null);
     }
   }
 
@@ -371,10 +432,13 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void refreshContextFabricSources()}
-                disabled={fabricState === "loading"}
+                onClick={() => {
+                  void refreshContextFabricSources();
+                  void refreshBrowserBridgeStatus();
+                }}
+                disabled={fabricState === "loading" || browserBridgeState === "loading"}
               >
-                <RefreshCw className={fabricState === "loading" ? "animate-spin" : undefined} />
+                <RefreshCw className={fabricState === "loading" || browserBridgeState === "loading" ? "animate-spin" : undefined} />
                 Refresh sources
               </Button>
             ) : null}
@@ -385,6 +449,16 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
         {desktopRuntime ? (
           <>
             {fabricError ? <p className="mt-4 text-sm text-destructive">{fabricError}</p> : null}
+            <BrowserBridgeRow
+              status={browserBridgeStatus}
+              state={browserBridgeState}
+              error={browserBridgeError}
+              token={browserBridgeToken}
+              tokenAction={browserBridgeTokenAction}
+              onRefresh={() => void refreshBrowserBridgeStatus()}
+              onReveal={() => void revealBrowserBridgeToken()}
+              onRotate={() => void rotateBrowserBridgeToken()}
+            />
 
             {fabricSources.length ? (
               <div className="mt-5 grid gap-4 xl:grid-cols-2">
@@ -669,6 +743,101 @@ function ContextSourceCard({ source }: { source: ContextSourceConfig }) {
       {source.userValue ? (
         <p className="mt-3 text-sm leading-5 text-foreground/90">Configured value: {source.userValue}</p>
       ) : null}
+    </article>
+  );
+}
+
+function BrowserBridgeRow({
+  status,
+  state,
+  error,
+  token,
+  tokenAction,
+  onRefresh,
+  onReveal,
+  onRotate,
+}: {
+  status: BrowserBridgeStatus | null;
+  state: LoadState;
+  error: string | null;
+  token: string | null;
+  tokenAction: "reveal" | "rotate" | null;
+  onRefresh: () => void;
+  onReveal: () => void;
+  onRotate: () => void;
+}) {
+  const tokenFieldValue = token ?? (status?.tokenExists ? "Click Reveal token to show" : "Click Reveal token to create");
+  const bridgeReady = status?.paired ?? false;
+
+  return (
+    <article className="mt-5 surface-subpanel p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-medium">Browser bridge</p>
+            <Badge variant={bridgeReady ? "secondary" : "outline"}>
+              {bridgeReady ? "Paired" : "Needs pairing"}
+            </Badge>
+            {status ? <Badge variant="outline">{labelForPermissionLevel(status.effectiveLevel)}</Badge> : null}
+          </div>
+          <p className="mt-1 text-sm leading-5 text-muted-foreground">
+            {status
+              ? `${status.source.label} | ${shortenPath(status.source.id)}`
+              : "Chrome native messaging source is not loaded yet."}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={onRefresh} disabled={state === "loading"}>
+            <RefreshCw className={state === "loading" ? "animate-spin" : undefined} />
+            Refresh
+          </Button>
+          <StatusBadge state={state} />
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <Input
+          readOnly
+          value={tokenFieldValue}
+          onClick={() => {
+            if (!token) {
+              onReveal();
+            }
+          }}
+          className={token ? "font-mono text-xs" : undefined}
+        />
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={onReveal}
+            disabled={tokenAction !== null}
+          >
+            {tokenAction === "reveal" ? <RefreshCw className="animate-spin" /> : <Eye />}
+            Reveal token
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={onRotate}
+            disabled={tokenAction !== null}
+          >
+            <RefreshCw className={tokenAction === "rotate" ? "animate-spin" : undefined} />
+            Rotate
+          </Button>
+        </div>
+      </div>
+
+      {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
+
+      <div className="mt-4 grid gap-2 text-sm text-muted-foreground md:grid-cols-4">
+        <p>Build the host binary.</p>
+        <p>Run `scripts/install-browser-bridge.sh &lt;extension-id&gt;`.</p>
+        <p>Paste this token in the extension Options page.</p>
+        <p>Grant Live context to the browser source.</p>
+      </div>
     </article>
   );
 }

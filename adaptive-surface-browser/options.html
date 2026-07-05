@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Adaptive Surface Browser Bridge</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #16181d;
+        background: #f7f8fa;
+      }
+
+      main {
+        box-sizing: border-box;
+        max-width: 680px;
+        min-height: 100vh;
+        padding: 32px;
+      }
+
+      label {
+        display: block;
+        margin: 24px 0 8px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      input {
+        box-sizing: border-box;
+        width: 100%;
+        border: 1px solid #c9ced8;
+        border-radius: 6px;
+        padding: 10px 12px;
+        font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+
+      button {
+        border: 1px solid #1e2633;
+        border-radius: 6px;
+        background: #1e2633;
+        color: white;
+        padding: 9px 12px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      button:disabled {
+        border-color: #b8bec9;
+        background: #d5dae3;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 14px;
+      }
+
+      .secondary {
+        background: white;
+        color: #1e2633;
+      }
+
+      p {
+        max-width: 56ch;
+        color: #4b5565;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Adaptive Surface Browser Bridge</h1>
+      <p>
+        Paste the pairing token from Adaptive Surface Settings after installing
+        the native messaging host for this extension.
+      </p>
+
+      <label for="pairing-token">Pairing token</label>
+      <input id="pairing-token" autocomplete="off" spellcheck="false" />
+
+      <div class="actions">
+        <button id="save-token" type="button">Save token</button>
+        <button id="test-bridge" class="secondary" type="button">Test connection</button>
+      </div>
+
+      <p id="bridge-status" role="status">No token loaded.</p>
+    </main>
+    <script type="module" src="./dist/options.js"></script>
+  </body>
+</html>

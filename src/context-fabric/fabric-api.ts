@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "@/lib/tauri";
 import type {
   ContextQuery,
+  BrowserBridgeStatus,
   ContextSourceWithGrantLevel,
   EnrichRunState,
   ExtractRunState,
@@ -47,6 +48,21 @@ export async function contextListGrants(sourceId: string): Promise<PermissionGra
 export async function contextRevokePermission(grantId: string): Promise<PermissionGrantRecord> {
   ensureTauri("Context Fabric permission revocation is available only inside the Tauri desktop runtime.");
   return invoke<PermissionGrantRecord>("context_revoke_permission", { grantId });
+}
+
+export async function contextGetBrowserBridgeStatus(): Promise<BrowserBridgeStatus> {
+  ensureTauri("Browser bridge status is available only inside the Tauri desktop runtime.");
+  return invoke<BrowserBridgeStatus>("context_get_browser_bridge_status");
+}
+
+export async function contextRevealPairingToken(): Promise<string> {
+  ensureTauri("Browser bridge pairing tokens are available only inside the Tauri desktop runtime.");
+  return invoke<string>("context_reveal_pairing_token");
+}
+
+export async function contextRotatePairingToken(): Promise<string> {
+  ensureTauri("Browser bridge pairing token rotation is available only inside the Tauri desktop runtime.");
+  return invoke<string>("context_rotate_pairing_token");
 }
 
 export async function contextRegisterFolderSource(path: string): Promise<FolderSourceRegistration> {

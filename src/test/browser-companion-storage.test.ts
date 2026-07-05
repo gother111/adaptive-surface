@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { appendRingBuffer, MAX_CAPTURE_QUEUE_ENTRIES } from "../../adaptive-surface-browser/src/storage";
+import {
+  appendRingBuffer,
+  MAX_CAPTURE_QUEUE_ENTRIES,
+  queueAfterDeliveryAttempt,
+} from "../../adaptive-surface-browser/src/storage";
 
 describe("browser companion storage queue", () => {
   it("appends captures while keeping only the newest 50 entries", () => {
@@ -16,5 +20,18 @@ describe("browser companion storage queue", () => {
 
   it("returns an empty queue when max entries is zero", () => {
     expect(appendRingBuffer([{ id: "capture-1" }], { id: "capture-2" }, 0)).toEqual([]);
+  });
+
+  it("keeps queued captures when native delivery fails before a receipt", () => {
+    const queue = [{ id: "capture-1" }, { id: "capture-2" }];
+
+    expect(queueAfterDeliveryAttempt(queue, 0)).toEqual(queue);
+  });
+
+  it("removes only delivered captures after native receipts", () => {
+    const queue = [{ id: "capture-1" }, { id: "capture-2" }, { id: "capture-3" }];
+
+    expect(queueAfterDeliveryAttempt(queue, 2)).toEqual([{ id: "capture-3" }]);
+    expect(queueAfterDeliveryAttempt(queue, 10)).toEqual([]);
   });
 });

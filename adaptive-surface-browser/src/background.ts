@@ -1,6 +1,7 @@
 /// <reference path="./chrome.d.ts" />
 
 import { captureActivePage, type RawPageCapture } from "./capture";
+import { flushCaptureQueue } from "./bridge";
 import { normalizeCapture } from "./normalize";
 import { enqueueCapturedContext } from "./storage";
 
@@ -36,7 +37,8 @@ async function captureFromExplicitInvocation(tab: chrome.tabs.Tab): Promise<void
     }
 
     await enqueueCapturedContext(payload);
-    await flashBadge(SUCCESS_BADGE, tabId);
+    const flushResult = await flushCaptureQueue();
+    await flashBadge(flushResult.failedReason ? ERROR_BADGE : SUCCESS_BADGE, tabId);
   } catch (error) {
     console.warn("Adaptive Surface active-tab capture failed", error);
     await flashBadge(ERROR_BADGE, tabId);
@@ -59,5 +61,5 @@ async function flashBadge(text: string, tabId: number | undefined): Promise<void
 }
 
 function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
+  return new Promise((resolve) => globalThis.setTimeout(resolve, ms));
 }

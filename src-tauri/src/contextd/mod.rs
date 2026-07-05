@@ -1,4 +1,5 @@
 pub mod audit_log;
+pub mod browser_bridge;
 pub mod context_compiler;
 pub mod context_index;
 pub mod extractors;
@@ -310,7 +311,7 @@ pub(crate) fn new_id(prefix: &str) -> String {
     format!("{prefix}-{}-{counter}", epoch_ms())
 }
 
-fn default_context_db_path() -> PathBuf {
+pub fn default_context_db_path() -> PathBuf {
     std::env::var("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir())

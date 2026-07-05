@@ -52,7 +52,19 @@ declare namespace chrome {
       addListener(callback: () => void): void;
     }
 
+    interface Port {
+      name: string;
+      postMessage(message: unknown): void;
+      disconnect(): void;
+    }
+
     const onInstalled: OnInstalledEvent;
+
+    function sendNativeMessage(hostName: string, message: unknown): Promise<unknown>;
+
+    function connectNative(hostName: string): Port;
+
+    function openOptionsPage(): Promise<void>;
   }
 
   namespace storage {

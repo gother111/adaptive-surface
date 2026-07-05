@@ -3,7 +3,7 @@
   "name": "Adaptive Surface Browser Companion",
   "version": "0.1.0",
   "description": "Captures the active Chrome tab for Adaptive Surface only after explicit user invocation.",
-  "permissions": ["activeTab", "scripting", "storage"],
+  "permissions": ["activeTab", "scripting", "storage", "nativeMessaging"],
   "background": {
     "service_worker": "dist/background.js",
     "type": "module"
@@ -11,6 +11,7 @@
   "action": {
     "default_title": "Capture active tab for Adaptive Surface"
   },
+  "options_page": "options.html",
   "commands": {
     "_execute_action": {
       "suggested_key": {
