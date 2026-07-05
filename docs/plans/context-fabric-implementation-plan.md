@@ -194,6 +194,9 @@ acceptance checks. Claude reviews every diff before the next WP starts.
 - **WP3.3** `retrieval_ranker.rs`: weighted scorer per strategy memo
   (lexical + semantic + metadata + graph + active-context + usage −
   sensitivity − staleness). Semantic/graph terms are stubs until Phases C/S5.
+  *STATUS 2026-07-05: absorbed by WP2.5 — `retrieval.rs` ships the full
+  scorer for all channels that exist today. Semantic weight lands with
+  Phase C; graph weight with Sprint 5. No separate module until then.*
 - **WP3.4** SearchWorkspace + EvidenceDrawer surfaces: results grouped by kind,
   every row expandable to "Why this result?" (evidence from provenance).
   *Sprint accept:* golden-task eval file with ≥10 NL queries ("the deck from
