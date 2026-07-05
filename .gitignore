@@ -1,6 +1,7 @@
 node_modules
 .npm-cache
 dist
+adaptive-surface-browser/dist/
 dist-ssr
 target
 .DS_Store

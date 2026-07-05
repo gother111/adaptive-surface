@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "eval:golden": "tsx src/evals/run-golden-tasks.ts",
+    "browser:build": "tsc -p adaptive-surface-browser/tsconfig.json",
     "security:vendor": "node scripts/security-pack-vendor.mjs",
     "security:verify-vendor": "node scripts/security-pack-verify-vendor.mjs",
     "tauri": "tauri",

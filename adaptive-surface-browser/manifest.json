@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Adaptive Surface Browser Companion",
+  "version": "0.1.0",
+  "description": "Captures the active Chrome tab for Adaptive Surface only after explicit user invocation.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "background": {
+    "service_worker": "dist/background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Capture active tab for Adaptive Surface"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "Command+Shift+Y"
+      },
+      "description": "Capture active tab for Adaptive Surface"
+    }
+  }
+}

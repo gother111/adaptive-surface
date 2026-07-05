@@ -1,0 +1,66 @@
+declare namespace chrome {
+  namespace tabs {
+    interface Tab {
+      id?: number;
+      url?: string;
+      title?: string;
+      active?: boolean;
+      windowId?: number;
+    }
+  }
+
+  namespace action {
+    interface OnClickedEvent {
+      addListener(callback: (tab: tabs.Tab) => void): void;
+    }
+
+    const onClicked: OnClickedEvent;
+
+    function setBadgeText(details: { text: string; tabId?: number }): Promise<void>;
+
+    function setBadgeBackgroundColor(details: {
+      color: string | [number, number, number, number];
+      tabId?: number;
+    }): Promise<void>;
+  }
+
+  namespace scripting {
+    interface InjectionTarget {
+      tabId: number;
+      allFrames?: boolean;
+      frameIds?: number[];
+      documentIds?: string[];
+    }
+
+    interface InjectionResult<Result = unknown> {
+      frameId: number;
+      result?: Result;
+      documentId?: string;
+    }
+
+    function executeScript<Args extends unknown[], Result>(injection: {
+      target: InjectionTarget;
+      func: (...args: Args) => Result;
+      args?: Args;
+      world?: "ISOLATED" | "MAIN";
+      injectImmediately?: boolean;
+    }): Promise<Array<InjectionResult<Result>>>;
+  }
+
+  namespace runtime {
+    interface OnInstalledEvent {
+      addListener(callback: () => void): void;
+    }
+
+    const onInstalled: OnInstalledEvent;
+  }
+
+  namespace storage {
+    interface StorageArea {
+      get(keys?: string | string[] | Record<string, unknown> | null): Promise<Record<string, unknown>>;
+      set(items: Record<string, unknown>): Promise<void>;
+    }
+
+    const local: StorageArea;
+  }
+}
