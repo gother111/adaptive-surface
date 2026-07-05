@@ -1,4 +1,5 @@
 use super::context_index::{json_error, sqlite_error};
+use super::entity_graph::{self, GraphCounts};
 use super::permission_ledger::{effective_level, PermissionLevel};
 use super::{epoch_ms, new_id, ContextdError, ContextdResult};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -51,6 +52,7 @@ pub struct SourceReadiness {
 pub struct ReadinessMap {
     pub detected_source_count: usize,
     pub granted_source_count: usize,
+    pub graph_counts: GraphCounts,
     pub sources: Vec<SourceReadiness>,
     pub recommended_next_steps: Vec<String>,
 }
@@ -239,6 +241,7 @@ pub fn readiness_map(connection: &Connection) -> ContextdResult<ReadinessMap> {
     Ok(ReadinessMap {
         detected_source_count: readiness_sources.len(),
         granted_source_count,
+        graph_counts: entity_graph::graph_counts(connection)?,
         sources: readiness_sources,
         recommended_next_steps,
     })

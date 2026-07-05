@@ -490,6 +490,24 @@ fn context_get_calendar_sync_status(
 }
 
 #[tauri::command]
+fn context_rebuild_graph(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<String, String> {
+    state
+        .start_rebuild_graph()
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_get_graph_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<Option<contextd::GraphBuildRunState>, String> {
+    state
+        .get_graph_status()
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_register_folder_source(
     state: tauri::State<'_, contextd::ContextdService>,
     path: String,
@@ -680,6 +698,8 @@ pub fn run() {
             context_reveal_pairing_token,
             context_sync_calendar,
             context_get_calendar_sync_status,
+            context_rebuild_graph,
+            context_get_graph_status,
             context_register_folder_source,
             context_index_source,
             context_get_index_status,

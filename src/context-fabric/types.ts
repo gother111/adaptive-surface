@@ -159,6 +159,28 @@ export interface CalendarSyncRunState {
   error: string | null;
 }
 
+export type GraphBuildRunStatus = "queued" | "running" | "completed" | "failed";
+
+export interface GraphBuildSummary {
+  eventCount: number;
+  linkableObjectCount: number;
+  eventEntityEdgeCount: number;
+  temporalEdgeCount: number;
+  lexicalEdgeCount: number;
+  totalNodeCount: number;
+  totalEdgeCount: number;
+  durationMs: number;
+}
+
+export interface GraphBuildRunState {
+  runId: string;
+  status: GraphBuildRunStatus;
+  startedAt: number;
+  completedAt: number | null;
+  lastSummary: GraphBuildSummary | null;
+  error: string | null;
+}
+
 export interface SourceReadiness {
   source: ContextSource;
   effectiveLevel: PermissionLevel;
@@ -169,8 +191,14 @@ export interface SourceReadiness {
 export interface ReadinessMap {
   detectedSourceCount: number;
   grantedSourceCount: number;
+  graphCounts: GraphCounts;
   sources: SourceReadiness[];
   recommendedNextSteps: string[];
+}
+
+export interface GraphCounts {
+  nodeCount: number;
+  edgeCount: number;
 }
 
 export interface PermissionGrantRequest {

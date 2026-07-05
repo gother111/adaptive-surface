@@ -1,11 +1,12 @@
 use super::audit_log::{self, AuditEventInput};
 use super::context_index::ContextEvidence;
+use super::entity_graph;
 use super::retrieval::{self, ContextQuery, RankedResult};
 use super::{epoch_ms, ContextdResult, ContextdService};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const MAX_COMPILED_RESULTS: usize = 50;
 const IMAGE_EXTENSIONS: &[&str] = &[
@@ -14,6 +15,13 @@ const IMAGE_EXTENSIONS: &[&str] = &[
 const PRESENTATION_EXTENSIONS: &[&str] = &["ppt", "pptx", "key", "odp"];
 const SPREADSHEET_EXTENSIONS: &[&str] = &["xls", "xlsx", "csv", "numbers"];
 const DOCUMENT_EXTENSIONS: &[&str] = &["doc", "docx", "pages", "txt", "md", "rtf"];
+/// Sprint 5 graph proximity weight for edge-sourced retrieval candidates.
+///
+/// The graph expansion score is `edge_confidence * (2.0 * W_GRAPH)`, so the
+/// current graph contribution is the requested `edge_confidence * 0.60`.
+const W_GRAPH: f64 = 0.30;
+const GRAPH_EDGE_SCORE_MULTIPLIER: f64 = 2.0 * W_GRAPH;
+const GRAPH_EXPANSION_MIN_CONFIDENCE: f64 = 0.40;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -187,28 +195,51 @@ pub(crate) fn compile_at(intent: RetrievalIntent, compiled_at: u64) -> Retrieval
     }
 }
 
-pub fn execute(connection: &Connection, plan: RetrievalPlan) -> ContextdResult<CompiledRetrieval> {
-    let mut per_step_counts = Vec::with_capacity(plan.steps.len());
+pub fn execute(connection: &Connection, mut plan: RetrievalPlan) -> ContextdResult<CompiledRetrieval> {
+    let mut per_step_counts = Vec::with_capacity(plan.steps.len() + 1);
     let mut first_step_rationale_by_id: HashMap<String, String> = HashMap::new();
     let mut best_result_by_id: HashMap<String, RankedResult> = HashMap::new();
+    let mut lexical_event_ids = HashSet::new();
+    let mut lexical_events = Vec::new();
 
-    for step in &plan.steps {
+    let original_steps = plan.steps.clone();
+    for step in &original_steps {
         let step_results = retrieval::search(connection, step.query.clone())?;
         per_step_counts.push(step_results.len());
+        let is_lexical_step = is_lexical_step(&step.channel);
 
         for result in step_results {
-            let object_id = result.object.id.clone();
-            first_step_rationale_by_id
-                .entry(object_id.clone())
-                .or_insert_with(|| step.rationale.clone());
-            let should_replace = best_result_by_id
-                .get(&object_id)
-                .map(|current| result.score > current.score)
-                .unwrap_or(true);
-            if should_replace {
-                best_result_by_id.insert(object_id, result);
+            if is_lexical_step
+                && result.object.kind == "event"
+                && lexical_event_ids.insert(result.object.id.clone())
+            {
+                lexical_events.push(GraphExpansionSeed {
+                    event_node_id: result.object.id.clone(),
+                    title: result.object.title.clone(),
+                });
             }
+            merge_ranked_result(
+                &mut first_step_rationale_by_id,
+                &mut best_result_by_id,
+                result,
+                step.rationale.clone(),
+            );
         }
+    }
+
+    if !lexical_events.is_empty() {
+        let graph_step = graph_expansion_step(plan.steps.len(), &lexical_events);
+        let graph_results = graph_expansion_results(connection, &lexical_events)?;
+        per_step_counts.push(graph_results.len());
+        for (result, rationale) in graph_results {
+            merge_ranked_result(
+                &mut first_step_rationale_by_id,
+                &mut best_result_by_id,
+                result,
+                rationale,
+            );
+        }
+        plan.steps.push(graph_step);
     }
 
     let mut results = best_result_by_id
@@ -266,6 +297,99 @@ pub fn execute(connection: &Connection, plan: RetrievalPlan) -> ContextdResult<C
         results,
         per_step_counts,
     })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GraphExpansionSeed {
+    event_node_id: String,
+    title: String,
+}
+
+fn merge_ranked_result(
+    first_step_rationale_by_id: &mut HashMap<String, String>,
+    best_result_by_id: &mut HashMap<String, RankedResult>,
+    result: RankedResult,
+    rationale: String,
+) {
+    let object_id = result.object.id.clone();
+    first_step_rationale_by_id
+        .entry(object_id.clone())
+        .or_insert(rationale);
+    let should_replace = best_result_by_id
+        .get(&object_id)
+        .map(|current| result.score > current.score)
+        .unwrap_or(true);
+    if should_replace {
+        best_result_by_id.insert(object_id, result);
+    }
+}
+
+fn is_lexical_step(channel: &str) -> bool {
+    matches!(channel, "lexical" | "lexical-broad")
+}
+
+fn graph_expansion_step(index: usize, events: &[GraphExpansionSeed]) -> PlanStep {
+    let event_titles = events
+        .iter()
+        .map(|event| event.title.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    PlanStep {
+        index,
+        channel: "graph-expansion".to_string(),
+        rationale: format!("expands objects related to lexical event matches: {event_titles}"),
+        query: ContextQuery::default(),
+    }
+}
+
+fn graph_expansion_results(
+    connection: &Connection,
+    events: &[GraphExpansionSeed],
+) -> ContextdResult<Vec<(RankedResult, String)>> {
+    let mut results = Vec::new();
+    for event in events {
+        let related = entity_graph::related_objects(
+            connection,
+            &event.event_node_id,
+            GRAPH_EXPANSION_MIN_CONFIDENCE,
+        )?;
+        for edge in related {
+            let Some(object) = entity_graph::object_for_related_edge(connection, &edge.object_id)? else {
+                continue;
+            };
+            let relation_label = graph_relation_label(&edge.relation);
+            let rationale = format!("related to event '{}' via {relation_label}", event.title);
+            let evidence = edge
+                .evidence
+                .iter()
+                .map(|label| ContextEvidence {
+                    kind: "graph-edge".to_string(),
+                    label: label.clone(),
+                    uri: object.source.uri.clone(),
+                    snippet: None,
+                })
+                .collect::<Vec<_>>();
+            results.push((
+                RankedResult {
+                    object,
+                    score: edge.confidence * GRAPH_EDGE_SCORE_MULTIPLIER,
+                    evidence,
+                },
+                rationale,
+            ));
+        }
+    }
+    Ok(results)
+}
+
+fn graph_relation_label(relation: &str) -> &'static str {
+    match relation {
+        "temporal-proximity" => "temporal proximity",
+        "lexical-affinity" => "lexical affinity",
+        "attended-by" => "shared attendance",
+        "located-at" => "shared location",
+        _ => "graph proximity",
+    }
 }
 
 impl ContextdService {
@@ -525,6 +649,7 @@ fn default_retrieve_action() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contextd::entity_graph;
     use crate::contextd::context_index::{
         upsert_context_object, ContextIndex, ContextObject, ContextObjectFreshness,
         ContextObjectPrivacy, ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource,
@@ -625,7 +750,7 @@ mod tests {
         let retrieval = execute(index.connection(), compile_at(document_conference_intent(), COMPILED_AT))
             .expect("compiled retrieval should execute");
 
-        assert_eq!(retrieval.per_step_counts, vec![1, 1, 2]);
+        assert_eq!(retrieval.per_step_counts, vec![1, 1, 2, 0]);
         assert_eq!(result_ids(&retrieval.results), vec!["ctx-duplicate", "ctx-broad-only"]);
         let duplicate = retrieval
             .results
@@ -674,6 +799,97 @@ mod tests {
                 ..ContextQuery::default()
             }
         );
+    }
+
+    #[test]
+    fn execute_expands_event_graph_for_october_conference_query() {
+        let service = ContextdService::in_memory();
+        insert_service_event(
+            &service,
+            "event-october-conference",
+            "October Nordic AI Conference",
+            OCT_2025_START + 13 * DAY_MS,
+            OCT_2025_START + 16 * DAY_MS,
+        );
+        insert_service_file(
+            &service,
+            "file-oct-15",
+            "Workshop Notes.md",
+            OCT_2025_START + 14 * DAY_MS,
+        );
+        insert_service_file(
+            &service,
+            "file-oct-20",
+            "Post Event Followup.md",
+            OCT_2025_START + 19 * DAY_MS,
+        );
+        insert_service_file(
+            &service,
+            "file-agenda",
+            "Nordic AI Conference agenda.md",
+            OCT_2025_START + 61 * DAY_MS,
+        );
+        insert_service_file(
+            &service,
+            "file-groceries",
+            "Groceries.md",
+            OCT_2025_START + 61 * DAY_MS,
+        );
+        entity_graph::rebuild_graph(&service).expect("graph should rebuild");
+
+        let retrieval = service
+            .retrieve(RetrievalIntent {
+                target_kinds: vec![RetrieveTargetKind::Document],
+                qualifiers: vec!["october conference".to_string()],
+                time_constraint: RetrievalTimeConstraint::default(),
+                surface_hint: RetrievalSurfaceHint::SearchWorkspace,
+                confidence: 0.8,
+                raw_utterance: "october conference".to_string(),
+                ..default_intent()
+            })
+            .expect("retrieval should run");
+
+        assert_eq!(
+            retrieval
+                .plan
+                .steps
+                .iter()
+                .map(|step| step.channel.as_str())
+                .collect::<Vec<_>>(),
+            vec!["lexical", "lexical-broad", "graph-expansion"]
+        );
+        assert_eq!(retrieval.per_step_counts, vec![0, 1, 2]);
+        let ids = result_ids(&retrieval.results);
+        assert!(ids.contains(&"event-october-conference"));
+        assert!(ids.contains(&"file-oct-15"));
+        assert!(ids.contains(&"file-agenda"));
+        assert!(!ids.contains(&"file-oct-20"));
+        assert!(!ids.contains(&"file-groceries"));
+
+        let temporal = retrieval
+            .results
+            .iter()
+            .find(|result| result.object.id == "file-oct-15")
+            .expect("temporal graph file should be returned");
+        assert!(temporal.evidence.iter().any(|evidence| {
+            evidence.kind == "graph-edge"
+                && evidence.label == "modified during/near event October Nordic AI Conference"
+        }));
+        assert!(temporal.evidence.iter().any(|evidence| {
+            evidence.kind == "plan-step"
+                && evidence.label
+                    == "related to event 'October Nordic AI Conference' via temporal proximity"
+        }));
+
+        let lexical = retrieval
+            .results
+            .iter()
+            .find(|result| result.object.id == "file-agenda")
+            .expect("lexical graph file should be returned");
+        assert!(lexical.evidence.iter().any(|evidence| {
+            evidence.kind == "graph-edge"
+                && evidence.label == "shares tokens [ai, conference, nordic] with event title"
+        }));
     }
 
     #[test]
@@ -729,6 +945,155 @@ mod tests {
         let body = fixture.body.to_string();
         upsert_context_object(index.connection(), fixture.to_context_object(), &[body])
             .expect("fixture object should upsert");
+    }
+
+    fn insert_service_event(
+        service: &ContextdService,
+        id: &str,
+        title: &str,
+        event_start: u64,
+        event_end: u64,
+    ) {
+        let object = ContextObject {
+            id: id.to_string(),
+            kind: "event".to_string(),
+            source: ContextObjectSource {
+                adapter: "calendar".to_string(),
+                external_id: id.to_string(),
+                uri: Some(format!("calendar://event/{id}")),
+                permission_scope: json!({
+                    "sourceId": "app:com.apple.iCal",
+                    "level": "preview",
+                }),
+            },
+            title: title.to_string(),
+            text_preview: None,
+            summary: None,
+            time: ContextObjectTime {
+                created_at: None,
+                modified_at: None,
+                last_used_at: None,
+                event_start: Some(event_start),
+                event_end: Some(event_end),
+            },
+            entities: json!({
+                "people": ["Anna Berg"],
+                "places": ["Stockholm Waterfront"],
+            }),
+            media: json!({}),
+            retrieval: ContextObjectRetrieval {
+                lexical_tokens: token_words(title),
+                embedding_ids: Vec::new(),
+                rank_hints: json!({
+                    "sourceId": "app:com.apple.iCal",
+                }),
+                confidence: 0.9,
+            },
+            privacy: ContextObjectPrivacy {
+                sensitivity: "medium".to_string(),
+                local_only: true,
+                redaction_policy: "fixture".to_string(),
+            },
+            provenance: ContextObjectProvenance {
+                indexed_at: COMPILED_AT,
+                extractor_version: "fixture".to_string(),
+                evidence: vec![ContextEvidence {
+                    kind: "calendar-event".to_string(),
+                    label: "calendar event from Work".to_string(),
+                    uri: None,
+                    snippet: None,
+                }],
+            },
+            freshness: ContextObjectFreshness {
+                source_updated_at: Some(event_start),
+                indexed_at: COMPILED_AT,
+                extraction_version: "fixture".to_string(),
+                embedding_version: None,
+                stale_after: None,
+                last_verified_at: Some(COMPILED_AT),
+            },
+        };
+        let index = service.index().expect("index should lock");
+        upsert_context_object(index.connection(), object, &token_words(title))
+            .expect("fixture event should upsert");
+    }
+
+    fn insert_service_file(service: &ContextdService, id: &str, title: &str, modified_at: u64) {
+        let extension = title
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .unwrap_or_default();
+        let object = ContextObject {
+            id: id.to_string(),
+            kind: "file".to_string(),
+            source: ContextObjectSource {
+                adapter: "finder".to_string(),
+                external_id: format!("/fixture/{title}"),
+                uri: Some(format!("file:///fixture/{title}")),
+                permission_scope: json!({
+                    "sourceId": "finder:fixture",
+                    "level": "metadata",
+                }),
+            },
+            title: title.to_string(),
+            text_preview: None,
+            summary: None,
+            time: ContextObjectTime {
+                created_at: None,
+                modified_at: Some(modified_at),
+                last_used_at: None,
+                event_start: None,
+                event_end: None,
+            },
+            entities: json!({}),
+            media: json!({}),
+            retrieval: ContextObjectRetrieval {
+                lexical_tokens: token_words(title),
+                embedding_ids: Vec::new(),
+                rank_hints: json!({
+                    "extension": extension,
+                    "sourceId": "finder:fixture",
+                }),
+                confidence: 1.0,
+            },
+            privacy: ContextObjectPrivacy {
+                sensitivity: "low".to_string(),
+                local_only: true,
+                redaction_policy: "metadata-only".to_string(),
+            },
+            provenance: ContextObjectProvenance {
+                indexed_at: COMPILED_AT,
+                extractor_version: "fixture".to_string(),
+                evidence: Vec::new(),
+            },
+            freshness: ContextObjectFreshness {
+                source_updated_at: Some(modified_at),
+                indexed_at: COMPILED_AT,
+                extraction_version: "fixture".to_string(),
+                embedding_version: None,
+                stale_after: None,
+                last_verified_at: Some(COMPILED_AT),
+            },
+        };
+        let index = service.index().expect("index should lock");
+        upsert_context_object(index.connection(), object, &token_words(title))
+            .expect("fixture file should upsert");
+    }
+
+    fn token_words(value: &str) -> Vec<String> {
+        let mut tokens = Vec::new();
+        let mut current = String::new();
+        for character in value.chars() {
+            if character.is_alphanumeric() || character == '_' {
+                current.push(character.to_ascii_lowercase());
+            } else if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+        }
+        if !current.is_empty() {
+            tokens.push(current);
+        }
+        tokens
     }
 
     fn result_ids(results: &[RankedResult]) -> Vec<&str> {

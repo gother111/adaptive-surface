@@ -9,6 +9,7 @@ import type {
   ExtractRunState,
   ContextObject,
   FolderSourceRegistration,
+  GraphBuildRunState,
   IndexRunState,
   PermissionGrantRecord,
   PermissionGrantRequest,
@@ -74,6 +75,16 @@ export async function contextSyncCalendar(): Promise<string> {
 export async function contextGetCalendarSyncStatus(): Promise<CalendarSyncRunState | null> {
   ensureTauri("Calendar sync status is available only inside the Tauri desktop runtime.");
   return invoke<CalendarSyncRunState | null>("context_get_calendar_sync_status");
+}
+
+export async function contextRebuildGraph(): Promise<string> {
+  ensureTauri("Context Fabric graph rebuild is available only inside the Tauri desktop runtime.");
+  return invoke<string>("context_rebuild_graph");
+}
+
+export async function contextGetGraphStatus(): Promise<GraphBuildRunState | null> {
+  ensureTauri("Context Fabric graph status is available only inside the Tauri desktop runtime.");
+  return invoke<GraphBuildRunState | null>("context_get_graph_status");
 }
 
 export async function contextRegisterFolderSource(path: string): Promise<FolderSourceRegistration> {
