@@ -1,8 +1,9 @@
 import { classifyFoundationIntent } from "@/local-context/foundation-intent-router";
 import type { FoundationCommand } from "@/local-context/work-command-types";
 import { resolveSpokenDateRange, resolveSpokenDateTime } from "@/lib/spoken-datetime";
+import { parseRetrieveIntent } from "@/context-fabric/retrieve-intent";
 
-export function routeFoundationCommand(utterance: string): FoundationCommand | null {
+export function routeFoundationCommand(utterance: string, now: Date = new Date()): FoundationCommand | null {
   const text = utterance.toLowerCase().replace(/\s+/g, " ").trim();
 
   if (/\b(go back to|return to|keep)\b.*\b(email|draft|reply)\b/.test(text)) {
@@ -61,6 +62,13 @@ export function routeFoundationCommand(utterance: string): FoundationCommand | n
   }
 
   const intent = classifyFoundationIntent(utterance);
+  const retrieveIntent = shouldTryRetrieveIntent(intent?.intent) ? parseRetrieveIntent(utterance, now) : null;
+  if (retrieveIntent) {
+    return command("retrieve_context", utterance, "search_results", "context_search", false, {
+      intent: retrieveIntent,
+    });
+  }
+
   if (!intent) {
     return null;
   }
@@ -121,6 +129,10 @@ export function routeFoundationCommand(utterance: string): FoundationCommand | n
         normalizedText: intent.normalizedText,
       });
   }
+}
+
+function shouldTryRetrieveIntent(intent?: string) {
+  return !intent || intent === "files.listRoot" || intent === "files.search" || intent === "local.unsupported";
 }
 
 function command(

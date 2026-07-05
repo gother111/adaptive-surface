@@ -18,6 +18,7 @@ export type SurfaceKind =
   | "note_detail"
   | "contacts"
   | "file_detail"
+  | "search_results"
   | "command_error"
   | "unsupported_context"
   | "approval";

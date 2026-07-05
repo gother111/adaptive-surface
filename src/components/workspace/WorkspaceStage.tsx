@@ -537,6 +537,7 @@ function surfaceLabel(surface: SurfaceInstance) {
   if (surface.kind === "notes") return "Notes";
   if (surface.kind === "reminders") return "Reminders";
   if (surface.kind === "files") return "Files";
+  if (surface.kind === "search_results") return "Search results";
   if (surface.kind === "table") return "Table";
   if (surface.kind === "chart") return "Chart";
   if (isFoundationSurface(surface.kind)) return "Local context";
@@ -555,6 +556,7 @@ function isFoundationSurface(kind: SurfaceInstance["kind"]) {
     "contacts",
     "files",
     "file_detail",
+    "search_results",
     "document",
     "command_error",
     "unsupported_context",

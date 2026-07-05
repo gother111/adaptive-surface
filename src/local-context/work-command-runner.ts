@@ -16,9 +16,13 @@ import {
 } from "@/lib/context-api";
 import { analyzeEmailMessage } from "@/local-context/email-analysis";
 import { mergeCapabilityDiagnostics } from "@/local-context/capability-registry";
+import { contextSearch } from "@/context-fabric/fabric-api";
+import { intentToContextQuery } from "@/context-fabric/retrieve-intent";
+import type { RetrieveContextIntent } from "@/context-fabric/retrieve-intent";
 import type { FoundationCommand, FoundationCommandMemory, PendingApproval } from "@/local-context/work-command-types";
 import { assignWorkspaceLayout, shouldCommandBecomePrimary } from "@/workspace/layout/workspace-layout-engine";
 import type { AppleCalendarEvent, AppleMailMessage, AppleNotePreview, AppleReminder, FileSearchQuery } from "@/types/context";
+import type { ContextQuery, RankedResult } from "@/context-fabric/types";
 import type { FoundationSurfaceProps, SurfaceInstance, WorkspacePatch, WorkspaceSession } from "@/workspace/types";
 
 export interface FoundationCommandRunResult {
@@ -378,6 +382,38 @@ export async function runFoundationCommand(
           items: files.map((file) => ({ ...file })),
         });
       }
+      case "retrieve_context": {
+        const intent = retrieveIntentFromPayload(command.payload);
+        const query = intentToContextQuery(intent);
+        try {
+          const results = await withTimeout(contextSearch(query), command.adapter);
+          return result(session, command, memory, {
+            title: intent.surfaceHint === "asset_browser" ? "Context assets" : "Context search",
+            status: results.length ? "available" : "empty",
+            command: command.utterance,
+            adapter: command.adapter,
+            summary: results.length
+              ? `${results.length} Context Fabric results returned with evidence.`
+              : "Context Fabric returned no matching indexed results.",
+            detail: contextSearchDetail(intent, query, results.length),
+            items: results.map(contextSearchResultItem),
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          if (message.includes("Tauri desktop runtime")) {
+            return result(session, command, memory, {
+              title: "Context search unavailable",
+              status: "not_implemented",
+              command: command.utterance,
+              adapter: command.adapter,
+              summary: "Context Fabric search is available only inside the Adaptive Surface desktop runtime.",
+              detail: contextSearchDetail(intent, query, 0),
+              suggestedNextAction: "Run this retrieval command in the desktop app after Context Fabric sources are indexed.",
+            });
+          }
+          throw error;
+        }
+      }
       case "open_file_summary": {
         if (!memory.latestFilePath) {
           throw new Error("No file is selected yet. Say \"Show files from Desktop\" or \"Search Documents for PDF files\" first.");
@@ -417,6 +453,47 @@ export async function runFoundationCommand(
       patches: surfacePatches(session, command.surfaceKind, errorProps(command, error), command.utterance, command.layoutPreference),
     };
   }
+}
+
+function retrieveIntentFromPayload(payload: Record<string, unknown>): RetrieveContextIntent {
+  const intent = payload.intent;
+  if (!intent || typeof intent !== "object" || (intent as Partial<RetrieveContextIntent>).action !== "retrieve") {
+    throw new Error("Missing retrieve context intent payload.");
+  }
+  return intent as RetrieveContextIntent;
+}
+
+function contextSearchDetail(intent: RetrieveContextIntent, query: ContextQuery, resultCount: number): Record<string, unknown> {
+  return {
+    targetKinds: intent.targetKinds.join(", "),
+    qualifiers: intent.qualifiers.join(", ") || "none",
+    timeConstraint: intent.timeConstraint.label ?? "none",
+    surfaceHint: intent.surfaceHint,
+    confidence: intent.confidence,
+    queryText: query.text ?? "none",
+    extensions: query.extensions?.join(", ") ?? "all",
+    modifiedAfter: query.modifiedAfter ?? "none",
+    modifiedBefore: query.modifiedBefore ?? "none",
+    resultCount,
+    writesToDisk: false,
+    externalWrite: false,
+  };
+}
+
+function contextSearchResultItem(result: RankedResult): Record<string, unknown> {
+  const object = result.object;
+  const evidenceLabels = result.evidence.map((evidence) => evidence.label).filter(Boolean);
+  return {
+    id: object.id,
+    title: object.title,
+    subtitle: object.source.uri ?? object.source.externalId,
+    kind: object.kind,
+    source: object.source.adapter,
+    score: Number(result.score.toFixed(3)),
+    timestamp: object.time.modifiedAt,
+    preview: object.summary ?? object.textPreview ?? evidenceLabels[0] ?? null,
+    evidence: evidenceLabels,
+  };
 }
 
 function dailyBriefingBody(

@@ -17,10 +17,33 @@ const DAYPART_HOURS: Record<string, number> = {
 };
 
 const DEFAULT_HOUR = 10;
+const MONTH_NAMES = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+] as const;
 
 export interface ResolvedDateTime {
   /** Local time formatted as "yyyy-MM-dd HH:mm" (the bridge's simple format). */
   value: string;
+  /** Which part of the utterance produced the resolution (for receipts/debug). */
+  matched: string;
+}
+
+export interface ResolvedDateWindow {
+  kind: "range" | "relative";
+  start: number;
+  end: number;
+  label: string;
   /** Which part of the utterance produced the resolution (for receipts/debug). */
   matched: string;
 }
@@ -160,4 +183,130 @@ export function resolveSpokenDateRange(
   const endDate = new Date(startDate.getTime() + durationMinutes * 60_000);
 
   return { startAt: start.value, endAt: formatLocalDateTime(endDate) };
+}
+
+/**
+ * Resolves spoken retrieval windows to local epoch-ms ranges. This deliberately
+ * lives beside the actuator date parser so retrieval intents and create-action
+ * intents share one deterministic date vocabulary.
+ */
+export function resolveSpokenDateWindow(utterance: string, now: Date = new Date()): ResolvedDateWindow | null {
+  const text = utterance.toLowerCase().replace(/[?.!,]/g, " ").replace(/\s+/g, " ").trim();
+
+  const daypart = text.match(/\bthis\s+(morning|afternoon|evening|night)\b/);
+  if (daypart) {
+    const [startHour, endHour] = daypart[1] === "morning"
+      ? [0, 12]
+      : daypart[1] === "afternoon"
+        ? [12, 18]
+        : [18, 24];
+    return {
+      kind: "relative",
+      ...dayRange(now, startHour, endHour),
+      label: daypart[0],
+      matched: daypart[0],
+    };
+  }
+
+  if (/\byesterday\b/.test(text)) {
+    const yesterday = addDays(now, -1);
+    return {
+      kind: "relative",
+      ...wholeDayRange(yesterday),
+      label: "yesterday",
+      matched: "yesterday",
+    };
+  }
+
+  if (/\btoday\b/.test(text)) {
+    return {
+      kind: "relative",
+      ...wholeDayRange(now),
+      label: "today",
+      matched: "today",
+    };
+  }
+
+  if (/\blast\s+week\b/.test(text)) {
+    const currentWeekStart = startOfWeek(now);
+    const lastWeekStart = addDays(currentWeekStart, -7);
+    return {
+      kind: "relative",
+      start: lastWeekStart.getTime(),
+      end: currentWeekStart.getTime(),
+      label: "last week",
+      matched: "last week",
+    };
+  }
+
+  if (/\bthis\s+week\b/.test(text)) {
+    const currentWeekStart = startOfWeek(now);
+    return {
+      kind: "relative",
+      start: currentWeekStart.getTime(),
+      end: now.getTime(),
+      label: "this week",
+      matched: "this week",
+    };
+  }
+
+  const monthYear = text.match(new RegExp(`\\b(?:in\\s+|from\\s+|during\\s+)?(${MONTH_NAMES.join("|")})\\s+(\\d{4})\\b`));
+  if (monthYear) {
+    const monthIndex = MONTH_NAMES.indexOf(monthYear[1] as (typeof MONTH_NAMES)[number]);
+    const year = Number(monthYear[2]);
+    return monthWindow(year, monthIndex, monthYear[0]);
+  }
+
+  const month = text.match(new RegExp(`\\b(${MONTH_NAMES.join("|")})\\b`));
+  if (month) {
+    const monthIndex = MONTH_NAMES.indexOf(month[1] as (typeof MONTH_NAMES)[number]);
+    const year = monthIndex > now.getMonth() ? now.getFullYear() - 1 : now.getFullYear();
+    return monthWindow(year, monthIndex, month[0]);
+  }
+
+  return null;
+}
+
+function monthWindow(year: number, monthIndex: number, matched: string): ResolvedDateWindow {
+  const start = new Date(year, monthIndex, 1, 0, 0, 0, 0);
+  const end = new Date(year, monthIndex + 1, 1, 0, 0, 0, 0);
+  const label = `${MONTH_NAMES[monthIndex]} ${year}`;
+  return {
+    kind: "range",
+    start: start.getTime(),
+    end: end.getTime(),
+    label,
+    matched,
+  };
+}
+
+function wholeDayRange(date: Date) {
+  const start = startOfDay(date);
+  const end = addDays(start, 1);
+  return { start: start.getTime(), end: end.getTime() };
+}
+
+function dayRange(date: Date, startHour: number, endHour: number) {
+  const start = startOfDay(date);
+  start.setHours(startHour, 0, 0, 0);
+  const end = startOfDay(date);
+  end.setHours(endHour, 0, 0, 0);
+  return { start: start.getTime(), end: end.getTime() };
+}
+
+function startOfDay(date: Date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
+}
+
+function startOfWeek(date: Date) {
+  const start = startOfDay(date);
+  const daysSinceMonday = (start.getDay() + 6) % 7;
+  start.setDate(start.getDate() - daysSinceMonday);
+  return start;
+}
+
+function addDays(date: Date, amount: number) {
+  const result = new Date(date.getTime());
+  result.setDate(result.getDate() + amount);
+  return result;
 }

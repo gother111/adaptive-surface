@@ -5,6 +5,7 @@ import type {
   FileSearchQuery,
   MailComposeRequest,
 } from "@/types/context";
+import type { RetrieveContextIntent } from "@/context-fabric/retrieve-intent";
 
 export type FoundationCommandKind =
   | "show_capability_status"
@@ -27,6 +28,7 @@ export type FoundationCommandKind =
   | "find_contacts"
   | "show_files"
   | "search_files"
+  | "retrieve_context"
   | "open_file_summary"
   | "unsupported_local_context"
   | "unsupported_email_action"
@@ -72,4 +74,8 @@ export interface EmailAnalysisMemory {
 
 export interface FileCommandPayload extends FileSearchQuery {
   root?: string;
+}
+
+export interface RetrieveContextCommandPayload {
+  intent: RetrieveContextIntent;
 }
