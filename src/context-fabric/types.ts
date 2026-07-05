@@ -26,6 +26,23 @@ export interface ContextObject {
   freshness: ContextObjectFreshness;
 }
 
+export interface ContextQuery {
+  text?: string | null;
+  kinds?: string[];
+  extensions?: string[];
+  sourceIds?: string[];
+  modifiedAfter?: number | null;
+  modifiedBefore?: number | null;
+  usedAfter?: number | null;
+  limit?: number;
+}
+
+export interface RankedResult {
+  object: ContextObject;
+  score: number;
+  evidence: ContextEvidence[];
+}
+
 export interface ContextObjectSource {
   adapter: string;
   externalId: string;

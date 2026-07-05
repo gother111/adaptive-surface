@@ -547,6 +547,15 @@ fn context_get_watch_status(
 }
 
 #[tauri::command]
+fn context_search(
+    state: tauri::State<'_, contextd::ContextdService>,
+    query: contextd::ContextQuery,
+) -> Result<Vec<contextd::RankedResult>, String> {
+    state.search(query).map_err(|error| error.message)
+}
+
+// Deprecated: use context_search with ContextQuery instead.
+#[tauri::command]
 fn context_search_files(
     state: tauri::State<'_, contextd::ContextdService>,
     query: String,
@@ -629,6 +638,7 @@ pub fn run() {
             context_start_watch,
             context_stop_watch,
             context_get_watch_status,
+            context_search,
             context_search_files
         ])
         .run(tauri::generate_context!())

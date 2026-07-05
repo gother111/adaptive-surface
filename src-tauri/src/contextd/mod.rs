@@ -5,6 +5,7 @@ pub mod file_indexer;
 pub mod fs_events;
 pub mod metadata_spotlight;
 pub mod permission_ledger;
+pub mod retrieval;
 pub mod source_detector;
 pub mod source_registry;
 
@@ -17,6 +18,7 @@ pub use file_indexer::{IndexRunState, IndexRunStatus, IndexRunSummary};
 pub use fs_events::{WatchApplySummary, WatchLifecycleState, WatchStatus};
 pub use metadata_spotlight::{EnrichRunState, EnrichRunStatus, EnrichRunSummary};
 pub use permission_ledger::{PermissionGrantRecord, PermissionGrantRequest, PermissionLevel};
+pub use retrieval::{ContextQuery, RankedResult};
 pub use source_registry::{ReadinessMap, SourceRecord, SourceWithGrantLevel};
 
 use audit_log::AuditEventInput;

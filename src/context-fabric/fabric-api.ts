@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "@/lib/tauri";
 import type {
+  ContextQuery,
   ContextSourceWithGrantLevel,
   EnrichRunState,
   ExtractRunState,
@@ -9,6 +10,7 @@ import type {
   IndexRunState,
   PermissionGrantRecord,
   PermissionGrantRequest,
+  RankedResult,
   ReadinessMap,
   WatchStatus,
 } from "@/context-fabric/types";
@@ -95,9 +97,19 @@ export async function contextGetWatchStatus(sourceId: string): Promise<WatchStat
   return invoke<WatchStatus>("context_get_watch_status", { sourceId });
 }
 
+export async function contextSearch(query: ContextQuery): Promise<RankedResult[]> {
+  ensureTauri("Context Fabric search is available only inside the Tauri desktop runtime.");
+  return invoke<RankedResult[]>("context_search", { query });
+}
+
+/** @deprecated Use contextSearch with ContextQuery instead. */
 export async function contextSearchFiles(query: string, limit = 25): Promise<ContextObject[]> {
-  ensureTauri("Context Fabric file search is available only inside the Tauri desktop runtime.");
-  return invoke<ContextObject[]>("context_search_files", { query, limit });
+  const results = await contextSearch({
+    text: query,
+    kinds: ["file"],
+    limit,
+  });
+  return results.map((result) => result.object);
 }
 
 function ensureTauri(message: string) {

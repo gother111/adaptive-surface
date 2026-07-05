@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const CURRENT_CONTEXT_SCHEMA_VERSION: u32 = 2;
+pub const CURRENT_CONTEXT_SCHEMA_VERSION: u32 = 3;
 
 pub struct ContextIndex {
     connection: Connection,
@@ -216,14 +216,15 @@ pub fn upsert_context_object(
     let json_payload = serde_json::to_string(&object)
         .map_err(json_error("could not serialize context object payload"))?;
     let local_only = if object.privacy.local_only { 1_i64 } else { 0_i64 };
+    let extension = extension_for_object(&object);
 
     connection
         .execute(
             "insert into context_objects
              (id, kind, adapter, external_id, uri, title, text_preview, summary,
-              json_payload, created_at, modified_at, event_start, event_end,
+              json_payload, created_at, modified_at, last_used_at, extension, event_start, event_end,
               sensitivity, local_only, indexed_at, extractor_version, stale_after)
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
              on conflict(adapter, external_id) do update set
                kind = excluded.kind,
                uri = excluded.uri,
@@ -233,6 +234,8 @@ pub fn upsert_context_object(
                json_payload = excluded.json_payload,
                created_at = excluded.created_at,
                modified_at = excluded.modified_at,
+               last_used_at = excluded.last_used_at,
+               extension = excluded.extension,
                event_start = excluded.event_start,
                event_end = excluded.event_end,
                sensitivity = excluded.sensitivity,
@@ -252,6 +255,8 @@ pub fn upsert_context_object(
                 &json_payload,
                 object.time.created_at.map(|value| value as i64),
                 object.time.modified_at.map(|value| value as i64),
+                object.time.last_used_at.map(|value| value as i64),
+                &extension,
                 object.time.event_start.map(|value| value as i64),
                 object.time.event_end.map(|value| value as i64),
                 &object.privacy.sensitivity,
@@ -266,6 +271,26 @@ pub fn upsert_context_object(
     sync_context_fts(connection, &object, fts_tokens)?;
 
     Ok(ContextObjectUpsertResult { object, status })
+}
+
+fn extension_for_object(object: &ContextObject) -> Option<String> {
+    object
+        .retrieval
+        .rank_hints
+        .get("extension")
+        .and_then(Value::as_str)
+        .and_then(normalize_extension)
+        .or_else(|| {
+            Path::new(&object.source.external_id)
+                .extension()
+                .and_then(|value| value.to_str())
+                .and_then(normalize_extension)
+        })
+}
+
+fn normalize_extension(value: &str) -> Option<String> {
+    let extension = value.trim().trim_start_matches('.').to_ascii_lowercase();
+    (!extension.is_empty()).then_some(extension)
 }
 
 pub fn finder_file_external_ids_under_root(
@@ -589,6 +614,10 @@ fn migrations() -> Vec<Migration> {
             version: 2,
             sql: MIGRATION_2,
         },
+        Migration {
+            version: 3,
+            sql: MIGRATION_3,
+        },
     ]
 }
 
@@ -730,9 +759,29 @@ create unique index if not exists context_objects_adapter_external_id_unique_idx
   on context_objects(adapter, external_id);
 ";
 
+const MIGRATION_3: &str = "
+alter table context_objects add column last_used_at integer;
+alter table context_objects add column extension text;
+
+update context_objects
+set last_used_at = cast(json_extract(json_payload, '$.time.lastUsedAt') as integer)
+where json_type(json_payload, '$.time.lastUsedAt') in ('integer', 'real');
+
+update context_objects
+set extension = lower(ltrim(json_extract(json_payload, '$.retrieval.rankHints.extension'), '.'))
+where json_type(json_payload, '$.retrieval.rankHints.extension') = 'text'
+  and length(trim(json_extract(json_payload, '$.retrieval.rankHints.extension'))) > 0;
+
+create index if not exists context_objects_kind_modified_at_idx
+  on context_objects(kind, modified_at);
+create index if not exists context_objects_extension_idx
+  on context_objects(extension);
+";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn schema_migration_is_idempotent() {
@@ -768,5 +817,164 @@ mod tests {
 
         assert_eq!(version, CURRENT_CONTEXT_SCHEMA_VERSION);
         assert_eq!(table_count, 8);
+    }
+
+    #[test]
+    fn migration_v3_backfills_last_used_and_extension_from_payload() {
+        let connection = Connection::open_in_memory().expect("fixture database should open");
+        connection
+            .execute_batch(
+                "create table context_schema (
+                   schema_key text primary key not null,
+                   schema_value text not null
+                 );",
+            )
+            .expect("schema table should initialize");
+        connection
+            .execute_batch(MIGRATION_1)
+            .expect("v1 schema should apply");
+        connection
+            .execute_batch(MIGRATION_2)
+            .expect("v2 schema should apply");
+
+        let object = fixture_object("ctx-backfill", "Report.PDF", Some(1_788_000_000_000), Some(1_789_000_000_000), "pdf");
+        let json_payload = serde_json::to_string(&object).expect("object should serialize");
+        connection
+            .execute(
+                "insert into context_objects
+                 (id, kind, adapter, external_id, uri, title, text_preview, summary,
+                  json_payload, created_at, modified_at, event_start, event_end,
+                  sensitivity, local_only, indexed_at, extractor_version, stale_after)
+                 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                params![
+                    &object.id,
+                    &object.kind,
+                    &object.source.adapter,
+                    &object.source.external_id,
+                    &object.source.uri,
+                    &object.title,
+                    &object.text_preview,
+                    &object.summary,
+                    &json_payload,
+                    object.time.created_at.map(|value| value as i64),
+                    object.time.modified_at.map(|value| value as i64),
+                    object.time.event_start.map(|value| value as i64),
+                    object.time.event_end.map(|value| value as i64),
+                    &object.privacy.sensitivity,
+                    1_i64,
+                    object.provenance.indexed_at as i64,
+                    &object.provenance.extractor_version,
+                    object.freshness.stale_after.map(|value| value as i64),
+                ],
+            )
+            .expect("v2 fixture row should insert");
+        connection
+            .execute(
+                "insert into context_schema (schema_key, schema_value) values ('version', '2')",
+                [],
+            )
+            .expect("schema version should insert");
+
+        let mut index = ContextIndex { connection };
+        index.run_migrations().expect("v3 migration should apply");
+
+        let (last_used_at, extension): (Option<i64>, Option<String>) = index
+            .connection()
+            .query_row(
+                "select last_used_at, extension from context_objects where id = ?1",
+                params![&object.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("backfilled row should load");
+
+        assert_eq!(last_used_at, Some(1_789_000_000_000));
+        assert_eq!(extension.as_deref(), Some("pdf"));
+    }
+
+    #[test]
+    fn upsert_populates_queryable_last_used_and_extension_columns() {
+        let index = ContextIndex::open_in_memory().expect("in-memory index should initialize");
+        let object = fixture_object("ctx-upsert", "Notes.MD", Some(1_788_000_000_000), Some(1_789_000_000_000), ".MD");
+
+        upsert_context_object(index.connection(), object.clone(), &["notes".to_string()])
+            .expect("object should upsert");
+
+        let (last_used_at, extension): (Option<i64>, Option<String>) = index
+            .connection()
+            .query_row(
+                "select last_used_at, extension from context_objects where id = ?1",
+                params![&object.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("upserted row should load");
+
+        assert_eq!(last_used_at, Some(1_789_000_000_000));
+        assert_eq!(extension.as_deref(), Some("md"));
+    }
+
+    fn fixture_object(
+        id: &str,
+        title: &str,
+        modified_at: Option<u64>,
+        last_used_at: Option<u64>,
+        extension: &str,
+    ) -> ContextObject {
+        ContextObject {
+            id: id.to_string(),
+            kind: "file".to_string(),
+            source: ContextObjectSource {
+                adapter: "finder".to_string(),
+                external_id: format!("/fixture/{title}"),
+                uri: Some(format!("file:///fixture/{title}")),
+                permission_scope: json!({
+                    "sourceId": "fixture-source",
+                    "level": "metadata",
+                }),
+            },
+            title: title.to_string(),
+            text_preview: None,
+            summary: None,
+            time: ContextObjectTime {
+                created_at: None,
+                modified_at,
+                last_used_at,
+                event_start: None,
+                event_end: None,
+            },
+            entities: json!({}),
+            media: json!({}),
+            retrieval: ContextObjectRetrieval {
+                lexical_tokens: vec![title.to_ascii_lowercase()],
+                embedding_ids: Vec::new(),
+                rank_hints: json!({
+                    "extension": extension,
+                    "sourceId": "fixture-source",
+                }),
+                confidence: 1.0,
+            },
+            privacy: ContextObjectPrivacy {
+                sensitivity: "low".to_string(),
+                local_only: true,
+                redaction_policy: "metadata-only".to_string(),
+            },
+            provenance: ContextObjectProvenance {
+                indexed_at: 1_788_000_000_000,
+                extractor_version: "fixture".to_string(),
+                evidence: vec![ContextEvidence {
+                    kind: "fixture-provenance".to_string(),
+                    label: "indexed by fixture".to_string(),
+                    uri: None,
+                    snippet: None,
+                }],
+            },
+            freshness: ContextObjectFreshness {
+                source_updated_at: modified_at,
+                indexed_at: 1_788_000_000_000,
+                extraction_version: "fixture".to_string(),
+                embedding_version: None,
+                stale_after: None,
+                last_verified_at: Some(1_788_000_000_000),
+            },
+        }
     }
 }

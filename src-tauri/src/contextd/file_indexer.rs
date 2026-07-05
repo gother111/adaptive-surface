@@ -744,9 +744,15 @@ impl ContextdService {
         Ok(registry.get(&source_id).cloned())
     }
 
+    // Deprecated: keep the legacy file-only command as a thin adapter over hybrid retrieval.
     pub fn search_files(&self, query: String, limit: usize) -> ContextdResult<Vec<ContextObject>> {
-        let index = self.index()?;
-        context_index::search_file_context_objects(index.connection(), &query, limit)
+        let results = self.search(super::retrieval::ContextQuery {
+            text: Some(query),
+            kinds: vec!["file".to_string()],
+            limit,
+            ..super::retrieval::ContextQuery::default()
+        })?;
+        Ok(results.into_iter().map(|result| result.object).collect())
     }
 }
 

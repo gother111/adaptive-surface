@@ -1,0 +1,944 @@
+use super::context_index::{self, ContextEvidence, ContextObject};
+use super::{epoch_ms, ContextdResult, ContextdService};
+use rusqlite::types::{Type, Value as SqlValue};
+use rusqlite::{params_from_iter, Connection};
+use serde::{Deserialize, Serialize};
+
+/// Hybrid retrieval scoring constants for WP2.5.
+///
+/// Formula:
+/// `score = 0.50 * lexical + 0.25 * recency_decay(modified_at)
+///        + 0.15 * used_decay(last_used_at)
+///        - 1.00 * sensitivity_penalty - 1.00 * staleness_penalty`.
+/// Recency and usage use an exponential 14-day half-life. Sensitivity penalties
+/// are low=0.00, medium=0.05, high=0.15. Stale objects subtract 0.10 after
+/// `freshness.staleAfter`.
+const WEIGHT_LEXICAL: f64 = 0.50;
+const WEIGHT_RECENCY: f64 = 0.25;
+const WEIGHT_USED: f64 = 0.15;
+const WEIGHT_SENSITIVITY: f64 = 1.00;
+const WEIGHT_STALENESS: f64 = 1.00;
+const HALF_LIFE_MS: f64 = 14.0 * 24.0 * 60.0 * 60.0 * 1000.0;
+const SENSITIVITY_MEDIUM_PENALTY: f64 = 0.05;
+const SENSITIVITY_HIGH_PENALTY: f64 = 0.15;
+const STALENESS_PENALTY: f64 = 0.10;
+const DEFAULT_LIMIT: usize = 25;
+const MAX_LIMIT: usize = 100;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextQuery {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub kinds: Vec<String>,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+    #[serde(default)]
+    pub source_ids: Vec<String>,
+    #[serde(default)]
+    pub modified_after: Option<u64>,
+    #[serde(default)]
+    pub modified_before: Option<u64>,
+    #[serde(default)]
+    pub used_after: Option<u64>,
+    #[serde(default = "default_limit")]
+    pub limit: usize,
+}
+
+impl Default for ContextQuery {
+    fn default() -> Self {
+        Self {
+            text: None,
+            kinds: Vec::new(),
+            extensions: Vec::new(),
+            source_ids: Vec::new(),
+            modified_after: None,
+            modified_before: None,
+            used_after: None,
+            limit: DEFAULT_LIMIT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RankedResult {
+    pub object: ContextObject,
+    pub score: f64,
+    pub evidence: Vec<ContextEvidence>,
+}
+
+struct SearchCandidate {
+    object: ContextObject,
+    bm25_rank: Option<f64>,
+    snippet: Option<String>,
+}
+
+struct FtsQuery {
+    match_query: String,
+    terms: Vec<String>,
+}
+
+enum TextMode {
+    MetadataOnly,
+    Fts(FtsQuery),
+    NoMatches,
+}
+
+pub fn search(connection: &Connection, query: ContextQuery) -> ContextdResult<Vec<RankedResult>> {
+    search_at(connection, query, epoch_ms())
+}
+
+pub(crate) fn search_at(
+    connection: &Connection,
+    query: ContextQuery,
+    now_ms: u64,
+) -> ContextdResult<Vec<RankedResult>> {
+    let limit = bounded_limit(query.limit);
+    let text_mode = text_mode(query.text.as_deref());
+    if matches!(text_mode, TextMode::NoMatches) {
+        return Ok(Vec::new());
+    }
+
+    let candidates = query_candidates(connection, &query, &text_mode)?;
+    let mut ranked = rank_candidates(candidates, &text_mode, now_ms);
+    ranked.sort_by(|left, right| {
+        right
+            .score
+            .total_cmp(&left.score)
+            .then_with(|| {
+                right
+                    .object
+                    .time
+                    .modified_at
+                    .unwrap_or(0)
+                    .cmp(&left.object.time.modified_at.unwrap_or(0))
+            })
+            .then_with(|| left.object.title.cmp(&right.object.title))
+            .then_with(|| left.object.id.cmp(&right.object.id))
+    });
+    ranked.truncate(limit);
+    Ok(ranked)
+}
+
+impl ContextdService {
+    pub fn search(&self, query: ContextQuery) -> ContextdResult<Vec<RankedResult>> {
+        let index = self.index()?;
+        search(index.connection(), query)
+    }
+}
+
+fn query_candidates(
+    connection: &Connection,
+    query: &ContextQuery,
+    text_mode: &TextMode,
+) -> ContextdResult<Vec<SearchCandidate>> {
+    let mut params = Vec::new();
+    let mut sql = match text_mode {
+        TextMode::Fts(fts_query) => {
+            params.push(SqlValue::Text(fts_query.match_query.clone()));
+            "select o.json_payload,
+                    bm25(context_fts, 0.0, 4.0, 1.0, 1.5) as bm25_rank,
+                    snippet(context_fts, -1, '[', ']', '...', 18) as match_snippet
+             from context_fts
+             join context_objects o on o.id = context_fts.object_id
+             where context_fts match ?"
+                .to_string()
+        }
+        TextMode::MetadataOnly => {
+            "select o.json_payload,
+                    cast(null as real) as bm25_rank,
+                    cast(null as text) as match_snippet
+             from context_objects o
+             where 1 = 1"
+                .to_string()
+        }
+        TextMode::NoMatches => return Ok(Vec::new()),
+    };
+
+    append_filters(&mut sql, &mut params, query);
+
+    let mut statement = connection
+        .prepare(&sql)
+        .map_err(context_index::sqlite_error("could not prepare context retrieval query"))?;
+    let rows = statement
+        .query_map(params_from_iter(params.iter()), row_to_candidate)
+        .map_err(context_index::sqlite_error("could not query context retrieval rows"))?;
+
+    let mut candidates = Vec::new();
+    for row in rows {
+        candidates.push(row.map_err(context_index::sqlite_error(
+            "could not read context retrieval row",
+        ))?);
+    }
+    Ok(candidates)
+}
+
+fn append_filters(sql: &mut String, params: &mut Vec<SqlValue>, query: &ContextQuery) {
+    let kinds = normalized_values(&query.kinds);
+    append_in_filter(sql, params, "o.kind", &kinds);
+
+    let extensions = query
+        .extensions
+        .iter()
+        .filter_map(|extension| normalize_extension(extension))
+        .collect::<Vec<_>>();
+    append_in_filter(sql, params, "o.extension", &extensions);
+
+    let source_ids = normalized_values(&query.source_ids);
+    if !source_ids.is_empty() {
+        let placeholders = placeholders(source_ids.len());
+        sql.push_str(" and (json_extract(o.json_payload, '$.source.permissionScope.sourceId') in (");
+        sql.push_str(&placeholders);
+        sql.push_str(") or json_extract(o.json_payload, '$.retrieval.rankHints.sourceId') in (");
+        sql.push_str(&placeholders);
+        sql.push_str("))");
+        for source_id in &source_ids {
+            params.push(SqlValue::Text(source_id.clone()));
+        }
+        for source_id in &source_ids {
+            params.push(SqlValue::Text(source_id.clone()));
+        }
+    }
+
+    if let Some(modified_after) = query.modified_after {
+        sql.push_str(" and o.modified_at >= ?");
+        params.push(SqlValue::Integer(modified_after as i64));
+    }
+    if let Some(modified_before) = query.modified_before {
+        sql.push_str(" and o.modified_at <= ?");
+        params.push(SqlValue::Integer(modified_before as i64));
+    }
+    if let Some(used_after) = query.used_after {
+        sql.push_str(" and o.last_used_at >= ?");
+        params.push(SqlValue::Integer(used_after as i64));
+    }
+}
+
+fn append_in_filter(
+    sql: &mut String,
+    params: &mut Vec<SqlValue>,
+    column: &str,
+    values: &[String],
+) {
+    if values.is_empty() {
+        return;
+    }
+
+    sql.push_str(" and ");
+    sql.push_str(column);
+    sql.push_str(" in (");
+    sql.push_str(&placeholders(values.len()));
+    sql.push(')');
+    for value in values {
+        params.push(SqlValue::Text(value.clone()));
+    }
+}
+
+fn placeholders(count: usize) -> String {
+    std::iter::repeat("?")
+        .take(count)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn row_to_candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchCandidate> {
+    let json_payload = row.get::<_, String>(0)?;
+    let object = serde_json::from_str::<ContextObject>(&json_payload)
+        .map_err(|error| rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error)))?;
+    Ok(SearchCandidate {
+        object,
+        bm25_rank: row.get(1)?,
+        snippet: row.get(2)?,
+    })
+}
+
+fn rank_candidates(
+    candidates: Vec<SearchCandidate>,
+    text_mode: &TextMode,
+    now_ms: u64,
+) -> Vec<RankedResult> {
+    let ranks = candidates
+        .iter()
+        .filter_map(|candidate| candidate.bm25_rank)
+        .filter(|rank| rank.is_finite())
+        .collect::<Vec<_>>();
+    let min_rank = ranks.iter().copied().reduce(f64::min);
+    let max_rank = ranks.iter().copied().reduce(f64::max);
+    let fts_terms = match text_mode {
+        TextMode::Fts(fts_query) => Some(fts_query.terms.as_slice()),
+        TextMode::MetadataOnly | TextMode::NoMatches => None,
+    };
+
+    candidates
+        .into_iter()
+        .map(|candidate| {
+            let lexical = lexical_score(candidate.bm25_rank, min_rank, max_rank);
+            let recency = decay_score(candidate.object.time.modified_at, now_ms);
+            let used = decay_score(candidate.object.time.last_used_at, now_ms);
+            let sensitivity = sensitivity_penalty(&candidate.object.privacy.sensitivity);
+            let staleness = staleness_penalty(candidate.object.freshness.stale_after, now_ms);
+            let score = WEIGHT_LEXICAL * lexical
+                + WEIGHT_RECENCY * recency
+                + WEIGHT_USED * used
+                - WEIGHT_SENSITIVITY * sensitivity
+                - WEIGHT_STALENESS * staleness;
+            let evidence = evidence_for_candidate(
+                &candidate,
+                fts_terms,
+                recency,
+                used,
+                sensitivity,
+                staleness,
+                now_ms,
+            );
+
+            RankedResult {
+                object: candidate.object,
+                score,
+                evidence,
+            }
+        })
+        .collect()
+}
+
+fn lexical_score(rank: Option<f64>, min_rank: Option<f64>, max_rank: Option<f64>) -> f64 {
+    let Some(rank) = rank.filter(|rank| rank.is_finite()) else {
+        return 0.0;
+    };
+    let (Some(min_rank), Some(max_rank)) = (min_rank, max_rank) else {
+        return 0.0;
+    };
+    if (max_rank - min_rank).abs() < f64::EPSILON {
+        return 1.0;
+    }
+    (1.0 - ((rank - min_rank) / (max_rank - min_rank))).clamp(0.0, 1.0)
+}
+
+fn decay_score(timestamp_ms: Option<u64>, now_ms: u64) -> f64 {
+    let Some(timestamp_ms) = timestamp_ms else {
+        return 0.0;
+    };
+    if timestamp_ms >= now_ms {
+        return 1.0;
+    }
+    let age_ms = (now_ms - timestamp_ms) as f64;
+    0.5_f64.powf(age_ms / HALF_LIFE_MS)
+}
+
+fn sensitivity_penalty(sensitivity: &str) -> f64 {
+    match sensitivity {
+        "medium" => SENSITIVITY_MEDIUM_PENALTY,
+        "high" => SENSITIVITY_HIGH_PENALTY,
+        _ => 0.0,
+    }
+}
+
+fn staleness_penalty(stale_after: Option<u64>, now_ms: u64) -> f64 {
+    stale_after
+        .filter(|stale_after| *stale_after < now_ms)
+        .map(|_| STALENESS_PENALTY)
+        .unwrap_or(0.0)
+}
+
+fn evidence_for_candidate(
+    candidate: &SearchCandidate,
+    fts_terms: Option<&[String]>,
+    recency: f64,
+    used: f64,
+    sensitivity: f64,
+    staleness: f64,
+    now_ms: u64,
+) -> Vec<ContextEvidence> {
+    let object = &candidate.object;
+    let mut evidence = Vec::new();
+
+    if let (Some(terms), Some(_rank)) = (fts_terms, candidate.bm25_rank) {
+        evidence.push(ContextEvidence {
+            kind: "lexical-match".to_string(),
+            label: format!("matched '{}' in indexed text", terms.join(" ")),
+            uri: object.source.uri.clone(),
+            snippet: candidate
+                .snippet
+                .as_deref()
+                .map(str::trim)
+                .filter(|snippet| !snippet.is_empty())
+                .map(ToOwned::to_owned),
+        });
+    }
+
+    if recency > 0.0 {
+        if let Some(modified_at) = object.time.modified_at {
+            evidence.push(ContextEvidence {
+                kind: "modified-recency".to_string(),
+                label: format!("modified {}", format_epoch_date(modified_at)),
+                uri: object.source.uri.clone(),
+                snippet: None,
+            });
+        }
+    }
+
+    if used > 0.0 {
+        if let Some(last_used_at) = object.time.last_used_at {
+            let label = if last_used_at.saturating_add((HALF_LIFE_MS * 2.0) as u64) >= now_ms {
+                "opened recently"
+            } else {
+                "opened previously"
+            };
+            evidence.push(ContextEvidence {
+                kind: "usage-recency".to_string(),
+                label: format!("{label} ({})", format_epoch_date(last_used_at)),
+                uri: object.source.uri.clone(),
+                snippet: None,
+            });
+        }
+    }
+
+    if sensitivity > 0.0 {
+        evidence.push(ContextEvidence {
+            kind: "sensitivity-penalty".to_string(),
+            label: format!("{} sensitivity penalty applied", object.privacy.sensitivity),
+            uri: object.source.uri.clone(),
+            snippet: None,
+        });
+    }
+
+    if staleness > 0.0 {
+        if let Some(stale_after) = object.freshness.stale_after {
+            evidence.push(ContextEvidence {
+                kind: "staleness-penalty".to_string(),
+                label: format!("stale after {}", format_epoch_date(stale_after)),
+                uri: object.source.uri.clone(),
+                snippet: None,
+            });
+        }
+    }
+
+    evidence.extend(object.provenance.evidence.clone());
+    evidence
+}
+
+fn text_mode(text: Option<&str>) -> TextMode {
+    let Some(text) = text else {
+        return TextMode::MetadataOnly;
+    };
+    if text.trim().is_empty() {
+        return TextMode::MetadataOnly;
+    }
+    let terms = tokenize_for_fts(text)
+        .into_iter()
+        .filter(|term| !is_fts_operator(term))
+        .collect::<Vec<_>>();
+    if terms.is_empty() {
+        return TextMode::NoMatches;
+    }
+    let match_query = terms
+        .iter()
+        .map(|term| format!("\"{term}\""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    TextMode::Fts(FtsQuery { match_query, terms })
+}
+
+fn tokenize_for_fts(value: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    for character in value.chars() {
+        if character.is_alphanumeric() || character == '_' {
+            current.push(character.to_ascii_lowercase());
+        } else if !current.is_empty() {
+            tokens.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn is_fts_operator(value: &str) -> bool {
+    matches!(value, "and" | "or" | "not" | "near")
+}
+
+fn bounded_limit(limit: usize) -> usize {
+    if limit == 0 {
+        DEFAULT_LIMIT
+    } else {
+        limit.min(MAX_LIMIT)
+    }
+}
+
+fn normalized_values(values: &[String]) -> Vec<String> {
+    values
+        .iter()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+fn normalize_extension(value: &str) -> Option<String> {
+    let extension = value.trim().trim_start_matches('.').to_ascii_lowercase();
+    (!extension.is_empty()).then_some(extension)
+}
+
+fn format_epoch_date(epoch_ms: u64) -> String {
+    let days = (epoch_ms / 86_400_000) as i64;
+    let (year, month, day) = civil_from_days(days);
+    let month_name = match month {
+        1 => "Jan",
+        2 => "Feb",
+        3 => "Mar",
+        4 => "Apr",
+        5 => "May",
+        6 => "Jun",
+        7 => "Jul",
+        8 => "Aug",
+        9 => "Sep",
+        10 => "Oct",
+        11 => "Nov",
+        _ => "Dec",
+    };
+    format!("{month_name} {day}, {year}")
+}
+
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let days = days + 719_468;
+    let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
+    let day_of_era = days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = month_prime + if month_prime < 10 { 3 } else { -9 };
+    let year = year + if month <= 2 { 1 } else { 0 };
+    (year as i32, month as u32, day as u32)
+}
+
+fn default_limit() -> usize {
+    DEFAULT_LIMIT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contextd::context_index::{
+        upsert_context_object, ContextIndex, ContextObjectFreshness, ContextObjectPrivacy,
+        ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource, ContextObjectTime,
+    };
+    use serde_json::json;
+
+    const NOW: u64 = 1_788_000_000_000;
+    const DAY_MS: u64 = 86_400_000;
+
+    #[test]
+    fn text_search_respects_bm25_title_over_body_ordering() {
+        let index = fixture_index();
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-title",
+                title: "October Roadmap",
+                body: "planning notes",
+                modified_at: NOW,
+                ..FixtureObject::default()
+            },
+        );
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-body",
+                title: "Roadmap Notes",
+                body: "october planning notes",
+                modified_at: NOW,
+                ..FixtureObject::default()
+            },
+        );
+
+        let results = search_at(
+            index.connection(),
+            ContextQuery {
+                text: Some("october".to_string()),
+                limit: 10,
+                ..ContextQuery::default()
+            },
+            NOW,
+        )
+        .expect("search should run");
+
+        assert_eq!(result_ids(&results), vec!["ctx-title", "ctx-body"]);
+        assert!(results[0].score > results[1].score);
+    }
+
+    #[test]
+    fn filters_narrow_by_kind_extension_date_and_source() {
+        let index = fixture_index();
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-report",
+                title: "Report.pdf",
+                extension: "pdf",
+                source_id: "source-a",
+                modified_at: NOW - 4 * DAY_MS,
+                ..FixtureObject::default()
+            },
+        );
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-note",
+                title: "Note.md",
+                extension: "md",
+                source_id: "source-a",
+                modified_at: NOW - 2 * DAY_MS,
+                ..FixtureObject::default()
+            },
+        );
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-event",
+                kind: "event",
+                title: "Review Event",
+                extension: "",
+                source_id: "source-b",
+                modified_at: NOW - DAY_MS,
+                ..FixtureObject::default()
+            },
+        );
+
+        let files = search_at(
+            index.connection(),
+            ContextQuery {
+                kinds: vec!["file".to_string()],
+                limit: 10,
+                ..ContextQuery::default()
+            },
+            NOW,
+        )
+        .expect("kind filter should run");
+        assert_eq!(result_ids(&files), vec!["ctx-note", "ctx-report"]);
+
+        let pdfs = search_at(
+            index.connection(),
+            ContextQuery {
+                extensions: vec![".PDF".to_string()],
+                limit: 10,
+                ..ContextQuery::default()
+            },
+            NOW,
+        )
+        .expect("extension filter should run");
+        assert_eq!(result_ids(&pdfs), vec!["ctx-report"]);
+
+        let date_range = search_at(
+            index.connection(),
+            ContextQuery {
+                modified_after: Some(NOW - 3 * DAY_MS),
+                modified_before: Some(NOW - DAY_MS),
+                limit: 10,
+                ..ContextQuery::default()
+            },
+            NOW,
+        )
+        .expect("date filter should run");
+        assert_eq!(result_ids(&date_range), vec!["ctx-event", "ctx-note"]);
+
+        let source_b = search_at(
+            index.connection(),
+            ContextQuery {
+                source_ids: vec!["source-b".to_string()],
+                limit: 10,
+                ..ContextQuery::default()
+            },
+            NOW,
+        )
+        .expect("source filter should run");
+        assert_eq!(result_ids(&source_b), vec!["ctx-event"]);
+    }
+
+    #[test]
+    fn recency_breaks_equal_lexical_matches() {
+        let index = fixture_index();
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-old",
+                title: "October Notes",
+                body: "october",
+                modified_at: NOW - 10 * DAY_MS,
+                ..FixtureObject::default()
+            },
+        );
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-new",
+                title: "October Notes",
+                body: "october",
+                modified_at: NOW - DAY_MS,
+                ..FixtureObject::default()
+            },
+        );
+
+        let results = search_at(
+            index.connection(),
+            ContextQuery {
+                text: Some("october".to_string()),
+                limit: 10,
+                ..ContextQuery::default()
+            },
+            NOW,
+        )
+        .expect("search should run");
+
+        assert_eq!(result_ids(&results), vec!["ctx-new", "ctx-old"]);
+    }
+
+    #[test]
+    fn medium_sensitivity_ranks_below_equal_low_sensitivity_match() {
+        let index = fixture_index();
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-low",
+                title: "October Image",
+                body: "october",
+                modified_at: NOW,
+                sensitivity: "low",
+                ..FixtureObject::default()
+            },
+        );
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-gps-medium",
+                title: "October Image",
+                body: "october",
+                modified_at: NOW,
+                sensitivity: "medium",
+                ..FixtureObject::default()
+            },
+        );
+
+        let results = search_at(
+            index.connection(),
+            ContextQuery {
+                text: Some("october".to_string()),
+                limit: 10,
+                ..ContextQuery::default()
+            },
+            NOW,
+        )
+        .expect("search should run");
+
+        assert_eq!(result_ids(&results), vec!["ctx-low", "ctx-gps-medium"]);
+        assert!(results[0].score > results[1].score);
+        assert!(!results[0]
+            .evidence
+            .iter()
+            .any(|evidence| evidence.kind == "sensitivity-penalty"));
+        assert!(results[1]
+            .evidence
+            .iter()
+            .any(|evidence| evidence.kind == "sensitivity-penalty"));
+    }
+
+    #[test]
+    fn fts_operator_input_is_sanitized_without_sql_errors() {
+        let index = fixture_index();
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-alpha",
+                title: "Alpha Notes",
+                body: "alpha beta",
+                modified_at: NOW,
+                ..FixtureObject::default()
+            },
+        );
+
+        for query in ["\"alpha", "alpha*", "(alpha)", "-alpha", "NEAR(alpha beta)"] {
+            let results = search_at(
+                index.connection(),
+                ContextQuery {
+                    text: Some(query.to_string()),
+                    limit: 10,
+                    ..ContextQuery::default()
+                },
+                NOW,
+            )
+            .unwrap_or_else(|error| panic!("query {query:?} should not error: {error}"));
+            assert_eq!(result_ids(&results), vec!["ctx-alpha"]);
+        }
+
+        for query in ["\"", "*", "(", "-", "NEAR"] {
+            let results = search_at(
+                index.connection(),
+                ContextQuery {
+                    text: Some(query.to_string()),
+                    limit: 10,
+                    ..ContextQuery::default()
+                },
+                NOW,
+            )
+            .unwrap_or_else(|error| panic!("operator-only query {query:?} should not error: {error}"));
+            assert!(results.is_empty());
+        }
+    }
+
+    #[test]
+    fn evidence_matches_only_fired_channels_plus_stored_provenance() {
+        let index = fixture_index();
+        insert_object(
+            &index,
+            FixtureObject {
+                id: "ctx-evidence",
+                title: "October Notes",
+                body: "october extracted body",
+                modified_at: NOW - DAY_MS,
+                ..FixtureObject::default()
+            },
+        );
+
+        let results = search_at(
+            index.connection(),
+            ContextQuery {
+                text: Some("october".to_string()),
+                limit: 10,
+                ..ContextQuery::default()
+            },
+            NOW,
+        )
+        .expect("search should run");
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            results[0]
+                .evidence
+                .iter()
+                .map(|evidence| evidence.kind.as_str())
+                .collect::<Vec<_>>(),
+            vec!["lexical-match", "modified-recency", "fixture-provenance"]
+        );
+        assert!(results[0].evidence[0]
+            .snippet
+            .as_deref()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .contains("october"));
+    }
+
+    fn fixture_index() -> ContextIndex {
+        ContextIndex::open_in_memory().expect("in-memory index should initialize")
+    }
+
+    fn insert_object(index: &ContextIndex, fixture: FixtureObject) {
+        let object = fixture.to_context_object();
+        upsert_context_object(index.connection(), object, &[fixture.body.to_string()])
+            .expect("fixture object should upsert");
+    }
+
+    fn result_ids(results: &[RankedResult]) -> Vec<&str> {
+        results
+            .iter()
+            .map(|result| result.object.id.as_str())
+            .collect()
+    }
+
+    struct FixtureObject {
+        id: &'static str,
+        kind: &'static str,
+        title: &'static str,
+        body: &'static str,
+        extension: &'static str,
+        source_id: &'static str,
+        modified_at: u64,
+        last_used_at: Option<u64>,
+        sensitivity: &'static str,
+        stale_after: Option<u64>,
+    }
+
+    impl Default for FixtureObject {
+        fn default() -> Self {
+            Self {
+                id: "ctx-fixture",
+                kind: "file",
+                title: "Fixture.txt",
+                body: "fixture",
+                extension: "txt",
+                source_id: "source-a",
+                modified_at: NOW,
+                last_used_at: None,
+                sensitivity: "low",
+                stale_after: None,
+            }
+        }
+    }
+
+    impl FixtureObject {
+        fn to_context_object(&self) -> ContextObject {
+            ContextObject {
+                id: self.id.to_string(),
+                kind: self.kind.to_string(),
+                source: ContextObjectSource {
+                    adapter: "finder".to_string(),
+                    external_id: format!("/fixture/{}-{}", self.id, self.title),
+                    uri: Some(format!("file:///fixture/{}-{}", self.id, self.title)),
+                    permission_scope: json!({
+                        "sourceId": self.source_id,
+                        "level": "content",
+                    }),
+                },
+                title: self.title.to_string(),
+                text_preview: Some(self.body.to_string()),
+                summary: None,
+                time: ContextObjectTime {
+                    created_at: None,
+                    modified_at: Some(self.modified_at),
+                    last_used_at: self.last_used_at,
+                    event_start: None,
+                    event_end: None,
+                },
+                entities: json!({}),
+                media: json!({}),
+                retrieval: ContextObjectRetrieval {
+                    lexical_tokens: vec![self.title.to_ascii_lowercase()],
+                    embedding_ids: Vec::new(),
+                    rank_hints: json!({
+                        "extension": self.extension,
+                        "sourceId": self.source_id,
+                    }),
+                    confidence: 1.0,
+                },
+                privacy: ContextObjectPrivacy {
+                    sensitivity: self.sensitivity.to_string(),
+                    local_only: true,
+                    redaction_policy: "metadata-only".to_string(),
+                },
+                provenance: ContextObjectProvenance {
+                    indexed_at: NOW,
+                    extractor_version: "fixture".to_string(),
+                    evidence: vec![ContextEvidence {
+                        kind: "fixture-provenance".to_string(),
+                        label: "indexed by fixture".to_string(),
+                        uri: None,
+                        snippet: None,
+                    }],
+                },
+                freshness: ContextObjectFreshness {
+                    source_updated_at: Some(self.modified_at),
+                    indexed_at: NOW,
+                    extraction_version: "fixture".to_string(),
+                    embedding_version: None,
+                    stale_after: self.stale_after,
+                    last_verified_at: Some(NOW),
+                },
+            }
+        }
+    }
+}
