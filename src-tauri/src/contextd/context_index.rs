@@ -129,6 +129,7 @@ pub struct ContextObjectSource {
 pub struct ContextObjectTime {
     pub created_at: Option<u64>,
     pub modified_at: Option<u64>,
+    pub last_used_at: Option<u64>,
     pub event_start: Option<u64>,
     pub event_end: Option<u64>,
 }
@@ -390,6 +391,43 @@ pub fn search_file_context_objects(
     }
 
     Ok(results)
+}
+
+pub fn file_context_objects_pending_extractor(
+    connection: &Connection,
+    source_id: &str,
+    completed_extractor_version: &str,
+    limit: usize,
+) -> ContextdResult<Vec<ContextObject>> {
+    let bounded_limit = limit.clamp(1, 2000);
+    let mut statement = connection
+        .prepare(
+            "select id, json_payload
+             from context_objects
+             where kind = 'file'
+               and adapter = 'finder'
+               and extractor_version != ?2
+               and (
+                 json_extract(json_payload, '$.source.permissionScope.sourceId') = ?1
+                 or json_extract(json_payload, '$.retrieval.rankHints.sourceId') = ?1
+               )
+             order by coalesce(modified_at, 0) desc, title asc
+             limit ?3",
+        )
+        .map_err(sqlite_error("could not prepare pending context object enrichment query"))?;
+    let rows = statement
+        .query_map(
+            params![source_id, completed_extractor_version, bounded_limit as i64],
+            row_to_id_and_context_object,
+        )
+        .map_err(sqlite_error("could not query pending context object enrichment rows"))?;
+    let mut objects = Vec::new();
+    for row in rows {
+        let (_, object) =
+            row.map_err(sqlite_error("could not read pending context object enrichment row"))?;
+        objects.push(object);
+    }
+    Ok(objects)
 }
 
 fn sync_context_fts(

@@ -479,6 +479,27 @@ fn context_get_index_status(
 }
 
 #[tauri::command]
+fn context_enrich_source(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+    limit: Option<usize>,
+) -> Result<String, String> {
+    state
+        .start_enrich_source(source_id, limit)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_get_enrich_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+) -> Result<Option<contextd::EnrichRunState>, String> {
+    state
+        .get_enrich_status(source_id)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_search_files(
     state: tauri::State<'_, contextd::ContextdService>,
     query: String,
@@ -554,6 +575,8 @@ pub fn run() {
             context_register_folder_source,
             context_index_source,
             context_get_index_status,
+            context_enrich_source,
+            context_get_enrich_status,
             context_search_files
         ])
         .run(tauri::generate_context!())

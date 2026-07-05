@@ -1,6 +1,7 @@
 pub mod audit_log;
 pub mod context_index;
 pub mod file_indexer;
+pub mod metadata_spotlight;
 pub mod permission_ledger;
 pub mod source_detector;
 pub mod source_registry;
@@ -10,6 +11,7 @@ pub use context_index::{
     ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource, ContextObjectTime,
 };
 pub use file_indexer::{IndexRunState, IndexRunStatus, IndexRunSummary};
+pub use metadata_spotlight::{EnrichRunState, EnrichRunStatus, EnrichRunSummary};
 pub use permission_ledger::{PermissionGrantRecord, PermissionGrantRequest, PermissionLevel};
 pub use source_registry::{ReadinessMap, SourceRecord, SourceWithGrantLevel};
 
@@ -62,6 +64,7 @@ pub struct ContextdService {
     index: Mutex<ContextIndex>,
     index_path: Option<PathBuf>,
     index_run_registry: file_indexer::IndexRunRegistry,
+    enrich_run_registry: metadata_spotlight::EnrichRunRegistry,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -81,6 +84,7 @@ impl ContextdService {
             index: Mutex::new(ContextIndex::open(path.clone())?),
             index_path: Some(path),
             index_run_registry: file_indexer::new_run_registry(),
+            enrich_run_registry: metadata_spotlight::new_run_registry(),
         })
     }
 
@@ -93,6 +97,7 @@ impl ContextdService {
             ),
             index_path: None,
             index_run_registry: file_indexer::new_run_registry(),
+            enrich_run_registry: metadata_spotlight::new_run_registry(),
         }
     }
 
@@ -220,6 +225,14 @@ impl ContextdService {
         self.index_run_registry
             .lock()
             .map_err(|_| ContextdError::retryable("contextd index run registry lock was poisoned"))
+    }
+
+    pub(crate) fn enrich_runs(
+        &self,
+    ) -> ContextdResult<MutexGuard<'_, HashMap<String, metadata_spotlight::EnrichRunState>>> {
+        self.enrich_run_registry
+            .lock()
+            .map_err(|_| ContextdError::retryable("contextd enrichment run registry lock was poisoned"))
     }
 }
 

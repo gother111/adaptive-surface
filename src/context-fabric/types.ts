@@ -36,6 +36,7 @@ export interface ContextObjectSource {
 export interface ContextObjectTime {
   createdAt: number | null;
   modifiedAt: number | null;
+  lastUsedAt: number | null;
   eventStart: number | null;
   eventEnd: number | null;
 }
@@ -146,5 +147,25 @@ export interface IndexRunState {
   startedAt: number;
   completedAt: number | null;
   lastSummary: IndexRunSummary | null;
+  error: string | null;
+}
+
+export type EnrichRunStatus = "queued" | "running" | "completed" | "failed";
+
+export interface EnrichRunSummary {
+  selected: number;
+  enriched: number;
+  skipped: number;
+  failed: number;
+  durationMs: number;
+}
+
+export interface EnrichRunState {
+  runId: string;
+  sourceId: string;
+  status: EnrichRunStatus;
+  startedAt: number;
+  completedAt: number | null;
+  lastSummary: EnrichRunSummary | null;
   error: string | null;
 }

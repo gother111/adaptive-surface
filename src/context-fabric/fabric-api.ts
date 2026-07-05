@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "@/lib/tauri";
 import type {
   ContextSourceWithGrantLevel,
+  EnrichRunState,
   ContextObject,
   FolderSourceRegistration,
   IndexRunState,
@@ -55,6 +56,16 @@ export async function contextIndexSource(sourceId: string): Promise<string> {
 export async function contextGetIndexStatus(sourceId: string): Promise<IndexRunState | null> {
   ensureTauri("Context Fabric index status is available only inside the Tauri desktop runtime.");
   return invoke<IndexRunState | null>("context_get_index_status", { sourceId });
+}
+
+export async function contextEnrichSource(sourceId: string, limit?: number): Promise<string> {
+  ensureTauri("Context Fabric enrichment is available only inside the Tauri desktop runtime.");
+  return invoke<string>("context_enrich_source", { sourceId, limit: limit ?? null });
+}
+
+export async function contextGetEnrichStatus(sourceId: string): Promise<EnrichRunState | null> {
+  ensureTauri("Context Fabric enrichment status is available only inside the Tauri desktop runtime.");
+  return invoke<EnrichRunState | null>("context_get_enrich_status", { sourceId });
 }
 
 export async function contextSearchFiles(query: string, limit = 25): Promise<ContextObject[]> {

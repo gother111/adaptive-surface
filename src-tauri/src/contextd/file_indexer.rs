@@ -299,6 +299,7 @@ fn indexed_candidate_from_path(
         time: ContextObjectTime {
             created_at,
             modified_at,
+            last_used_at: None,
             event_start: None,
             event_end: None,
         },
