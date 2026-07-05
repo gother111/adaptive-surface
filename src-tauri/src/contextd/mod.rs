@@ -1,6 +1,7 @@
 pub mod audit_log;
 pub mod context_index;
 pub mod file_indexer;
+pub mod fs_events;
 pub mod metadata_spotlight;
 pub mod permission_ledger;
 pub mod source_detector;
@@ -11,6 +12,7 @@ pub use context_index::{
     ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource, ContextObjectTime,
 };
 pub use file_indexer::{IndexRunState, IndexRunStatus, IndexRunSummary};
+pub use fs_events::{WatchApplySummary, WatchLifecycleState, WatchStatus};
 pub use metadata_spotlight::{EnrichRunState, EnrichRunStatus, EnrichRunSummary};
 pub use permission_ledger::{PermissionGrantRecord, PermissionGrantRequest, PermissionLevel};
 pub use source_registry::{ReadinessMap, SourceRecord, SourceWithGrantLevel};
@@ -65,6 +67,7 @@ pub struct ContextdService {
     index_path: Option<PathBuf>,
     index_run_registry: file_indexer::IndexRunRegistry,
     enrich_run_registry: metadata_spotlight::EnrichRunRegistry,
+    watcher_manager: fs_events::WatcherManager,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -85,6 +88,7 @@ impl ContextdService {
             index_path: Some(path),
             index_run_registry: file_indexer::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),
+            watcher_manager: fs_events::WatcherManager::new(),
         })
     }
 
@@ -98,6 +102,7 @@ impl ContextdService {
             index_path: None,
             index_run_registry: file_indexer::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),
+            watcher_manager: fs_events::WatcherManager::new(),
         }
     }
 
@@ -131,8 +136,19 @@ impl ContextdService {
     }
 
     pub fn revoke_permission(&self, grant_id: String) -> ContextdResult<PermissionGrantRecord> {
-        let mut index = self.index()?;
-        permission_ledger::revoke(index.connection_mut(), &grant_id)
+        let (record, effective_level) = {
+            let mut index = self.index()?;
+            let record = permission_ledger::revoke(index.connection_mut(), &grant_id)?;
+            let effective_level =
+                permission_ledger::effective_level(index.connection(), &record.source_id)?;
+            (record, effective_level)
+        };
+
+        if effective_level < PermissionLevel::Metadata {
+            self.watcher_manager.stop_watch(&record.source_id)?;
+        }
+
+        Ok(record)
     }
 
     pub fn register_folder_source(&self, path: String) -> ContextdResult<FolderSourceRegistration> {
@@ -175,6 +191,32 @@ impl ContextdService {
         )?;
 
         Ok(FolderSourceRegistration { source, grant })
+    }
+
+    pub fn start_watch(&self, source_id: String) -> ContextdResult<WatchStatus> {
+        self.ensure_level(&source_id, PermissionLevel::Metadata)?;
+        let db_path = self
+            .index_path()
+            .ok_or_else(|| ContextdError::new("filesystem watching requires a file-backed context index"))?;
+        let source = {
+            let index = self.index()?;
+            source_registry::get_source(index.connection(), &source_id)?
+        };
+        let root = file_indexer::resolve_source_root(&source)?;
+        self.watcher_manager.start_watch(fs_events::WatchStartInput {
+            source_id,
+            source,
+            root,
+            db_path,
+        })
+    }
+
+    pub fn stop_watch(&self, source_id: String) -> ContextdResult<WatchStatus> {
+        self.watcher_manager.stop_watch(&source_id)
+    }
+
+    pub fn get_watch_status(&self, source_id: String) -> ContextdResult<WatchStatus> {
+        self.watcher_manager.get_status(&source_id)
     }
 
     pub fn ensure_level(&self, source_id: &str, required: PermissionLevel) -> ContextdResult<()> {

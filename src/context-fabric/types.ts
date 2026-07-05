@@ -169,3 +169,21 @@ export interface EnrichRunState {
   lastSummary: EnrichRunSummary | null;
   error: string | null;
 }
+
+export type WatchLifecycleState = "idle" | "watching" | "failed";
+
+export interface WatchApplySummary {
+  upserted: number;
+  removed: number;
+  dropped: number;
+  durationMs: number;
+  appliedAt: number;
+}
+
+export interface WatchStatus {
+  sourceId: string;
+  state: WatchLifecycleState;
+  startedAt: number | null;
+  lastApplySummary: WatchApplySummary | null;
+  error: string | null;
+}

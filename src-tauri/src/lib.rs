@@ -500,6 +500,32 @@ fn context_get_enrich_status(
 }
 
 #[tauri::command]
+fn context_start_watch(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+) -> Result<contextd::WatchStatus, String> {
+    state.start_watch(source_id).map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_stop_watch(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+) -> Result<contextd::WatchStatus, String> {
+    state.stop_watch(source_id).map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_get_watch_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+) -> Result<contextd::WatchStatus, String> {
+    state
+        .get_watch_status(source_id)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_search_files(
     state: tauri::State<'_, contextd::ContextdService>,
     query: String,
@@ -577,6 +603,9 @@ pub fn run() {
             context_get_index_status,
             context_enrich_source,
             context_get_enrich_status,
+            context_start_watch,
+            context_stop_watch,
+            context_get_watch_status,
             context_search_files
         ])
         .run(tauri::generate_context!())

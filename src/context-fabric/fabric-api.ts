@@ -9,6 +9,7 @@ import type {
   PermissionGrantRecord,
   PermissionGrantRequest,
   ReadinessMap,
+  WatchStatus,
 } from "@/context-fabric/types";
 
 export async function contextListSources(): Promise<ContextSourceWithGrantLevel[]> {
@@ -66,6 +67,21 @@ export async function contextEnrichSource(sourceId: string, limit?: number): Pro
 export async function contextGetEnrichStatus(sourceId: string): Promise<EnrichRunState | null> {
   ensureTauri("Context Fabric enrichment status is available only inside the Tauri desktop runtime.");
   return invoke<EnrichRunState | null>("context_get_enrich_status", { sourceId });
+}
+
+export async function contextStartWatch(sourceId: string): Promise<WatchStatus> {
+  ensureTauri("Context Fabric file watching is available only inside the Tauri desktop runtime.");
+  return invoke<WatchStatus>("context_start_watch", { sourceId });
+}
+
+export async function contextStopWatch(sourceId: string): Promise<WatchStatus> {
+  ensureTauri("Context Fabric file watching is available only inside the Tauri desktop runtime.");
+  return invoke<WatchStatus>("context_stop_watch", { sourceId });
+}
+
+export async function contextGetWatchStatus(sourceId: string): Promise<WatchStatus> {
+  ensureTauri("Context Fabric file watch status is available only inside the Tauri desktop runtime.");
+  return invoke<WatchStatus>("context_get_watch_status", { sourceId });
 }
 
 export async function contextSearchFiles(query: string, limit = 25): Promise<ContextObject[]> {

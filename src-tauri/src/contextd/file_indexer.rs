@@ -116,14 +116,10 @@ pub(crate) fn index_source_with_caps(
 
     for candidate in walk.objects {
         seen_external_ids.insert(candidate.object.source.external_id.clone());
-        let result = context_index::upsert_context_object(
-            connection,
-            candidate.object,
-            &candidate.fts_tokens,
-        )?;
-        match result.status {
-            ContextObjectUpsertStatus::Inserted => walk.summary.indexed += 1,
-            ContextObjectUpsertStatus::Updated => walk.summary.updated += 1,
+        match upsert_indexed_file_candidate(connection, candidate)? {
+            MetadataFileUpsertStatus::Inserted => walk.summary.indexed += 1,
+            MetadataFileUpsertStatus::Updated => walk.summary.updated += 1,
+            MetadataFileUpsertStatus::Dropped => walk.summary.skipped += 1,
         }
     }
 
@@ -158,7 +154,7 @@ struct WalkOutput {
     summary: IndexRunSummary,
 }
 
-struct IndexedFileCandidate {
+pub(crate) struct IndexedFileCandidate {
     object: ContextObject,
     fts_tokens: Vec<String>,
 }
@@ -252,6 +248,127 @@ fn walk_root(source: &SourceRecord, root: &Path, caps: FileIndexerCaps) -> WalkO
     }
 
     WalkOutput { objects, summary }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileChangeIntent {
+    Upsert,
+    Remove,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FileChangeClassification {
+    Upsert { path: PathBuf, depth: usize },
+    Remove { external_id: String },
+    Drop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MetadataFileUpsertStatus {
+    Inserted,
+    Updated,
+    Dropped,
+}
+
+pub(crate) fn classify_file_change(
+    root: &Path,
+    path: &Path,
+    intent: FileChangeIntent,
+) -> FileChangeClassification {
+    let event_path = absolute_event_path(root, path);
+    let Ok(relative) = event_path.strip_prefix(root) else {
+        return FileChangeClassification::Drop;
+    };
+    if relative_has_skipped_component(relative) {
+        return FileChangeClassification::Drop;
+    }
+
+    if intent == FileChangeIntent::Remove {
+        return FileChangeClassification::Remove {
+            external_id: external_id_for_event_path(root, &event_path),
+        };
+    }
+
+    let metadata = match fs::symlink_metadata(&event_path) {
+        Ok(metadata) => metadata,
+        Err(_) => {
+            return FileChangeClassification::Remove {
+                external_id: external_id_for_event_path(root, &event_path),
+            }
+        }
+    };
+
+    if metadata.file_type().is_symlink() {
+        return FileChangeClassification::Drop;
+    }
+    if metadata.is_dir() && !is_bundle_leaf(&event_path) {
+        return FileChangeClassification::Drop;
+    }
+    if !metadata.is_file() && !is_bundle_leaf(&event_path) {
+        return FileChangeClassification::Drop;
+    }
+
+    let canonical_path = match event_path.canonicalize() {
+        Ok(path) => path,
+        Err(_) => return FileChangeClassification::Drop,
+    };
+    let depth = {
+        let Ok(relative) = canonical_path.strip_prefix(root) else {
+            return FileChangeClassification::Drop;
+        };
+        if relative_has_skipped_component(relative) {
+            return FileChangeClassification::Drop;
+        }
+        depth_under_root(relative)
+    };
+
+    FileChangeClassification::Upsert {
+        path: canonical_path,
+        depth,
+    }
+}
+
+pub(crate) fn upsert_file_record(
+    connection: &rusqlite::Connection,
+    source: &SourceRecord,
+    root: &Path,
+    path: &Path,
+    depth: usize,
+) -> ContextdResult<MetadataFileUpsertStatus> {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(_) => return Ok(MetadataFileUpsertStatus::Dropped),
+    };
+    let Some(candidate) = indexed_candidate_from_path(source, root, path, &metadata, depth) else {
+        return Ok(MetadataFileUpsertStatus::Dropped);
+    };
+    upsert_indexed_file_candidate(connection, candidate)
+}
+
+pub(crate) fn remove_file_record(
+    connection: &rusqlite::Connection,
+    external_id: &str,
+) -> ContextdResult<usize> {
+    context_index::delete_context_objects_by_external_ids(
+        connection,
+        "finder",
+        &[external_id.to_string()],
+    )
+}
+
+fn upsert_indexed_file_candidate(
+    connection: &rusqlite::Connection,
+    candidate: IndexedFileCandidate,
+) -> ContextdResult<MetadataFileUpsertStatus> {
+    let result = context_index::upsert_context_object(
+        connection,
+        candidate.object,
+        &candidate.fts_tokens,
+    )?;
+    Ok(match result.status {
+        ContextObjectUpsertStatus::Inserted => MetadataFileUpsertStatus::Inserted,
+        ContextObjectUpsertStatus::Updated => MetadataFileUpsertStatus::Updated,
+    })
 }
 
 fn indexed_candidate_from_path(
@@ -351,7 +468,7 @@ fn indexed_candidate_from_path(
     })
 }
 
-fn resolve_source_root(source: &SourceRecord) -> ContextdResult<PathBuf> {
+pub(crate) fn resolve_source_root(source: &SourceRecord) -> ContextdResult<PathBuf> {
     let root_uri = source
         .root_uri
         .as_deref()
@@ -412,6 +529,43 @@ fn should_skip_name(name: &str) -> bool {
             name,
             "node_modules" | ".git" | "target" | "dist" | "build" | "Library" | ".Trash"
         )
+}
+
+fn absolute_event_path(root: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    }
+}
+
+fn external_id_for_event_path(root: &Path, path: &Path) -> String {
+    path.canonicalize()
+        .unwrap_or_else(|_| absolute_event_path(root, path))
+        .to_string_lossy()
+        .to_string()
+}
+
+fn relative_has_skipped_component(relative: &Path) -> bool {
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else {
+            return true;
+        };
+        let Some(name) = name.to_str() else {
+            return true;
+        };
+        if should_skip_name(name) {
+            return true;
+        }
+    }
+    false
+}
+
+fn depth_under_root(relative: &Path) -> usize {
+    relative
+        .components()
+        .filter(|component| matches!(component, std::path::Component::Normal(_)))
+        .count()
 }
 
 fn is_bundle_leaf(path: &Path) -> bool {
