@@ -393,6 +393,52 @@ pub fn search_file_context_objects(
     Ok(results)
 }
 
+pub(crate) fn get_context_object_by_id(
+    connection: &Connection,
+    object_id: &str,
+) -> ContextdResult<Option<ContextObject>> {
+    connection
+        .query_row(
+            "select id, json_payload
+             from context_objects
+             where id = ?1",
+            params![object_id],
+            row_to_id_and_context_object,
+        )
+        .optional()
+        .map(|row| row.map(|(_, object)| object))
+        .map_err(sqlite_error("could not read context object by id"))
+}
+
+pub(crate) fn file_context_objects_for_source(
+    connection: &Connection,
+    source_id: &str,
+) -> ContextdResult<Vec<ContextObject>> {
+    let mut statement = connection
+        .prepare(
+            "select id, json_payload
+             from context_objects
+             where kind = 'file'
+               and adapter = 'finder'
+               and (
+                 json_extract(json_payload, '$.source.permissionScope.sourceId') = ?1
+                 or json_extract(json_payload, '$.retrieval.rankHints.sourceId') = ?1
+               )
+             order by coalesce(modified_at, 0) desc, title asc",
+        )
+        .map_err(sqlite_error("could not prepare source file context object query"))?;
+    let rows = statement
+        .query_map(params![source_id], row_to_id_and_context_object)
+        .map_err(sqlite_error("could not query source file context objects"))?;
+    let mut objects = Vec::new();
+    for row in rows {
+        let (_, object) =
+            row.map_err(sqlite_error("could not read source file context object row"))?;
+        objects.push(object);
+    }
+    Ok(objects)
+}
+
 pub fn file_context_objects_pending_extractor(
     connection: &Connection,
     source_id: &str,

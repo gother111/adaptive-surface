@@ -500,6 +500,27 @@ fn context_get_enrich_status(
 }
 
 #[tauri::command]
+fn context_extract_source(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+    budget: Option<usize>,
+) -> Result<String, String> {
+    state
+        .start_extract_source(source_id, budget)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_get_extract_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+) -> Result<Option<contextd::ExtractRunState>, String> {
+    state
+        .get_extract_status(source_id)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_start_watch(
     state: tauri::State<'_, contextd::ContextdService>,
     source_id: String,
@@ -603,6 +624,8 @@ pub fn run() {
             context_get_index_status,
             context_enrich_source,
             context_get_enrich_status,
+            context_extract_source,
+            context_get_extract_status,
             context_start_watch,
             context_stop_watch,
             context_get_watch_status,

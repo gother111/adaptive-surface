@@ -692,6 +692,7 @@ mod tests {
         service
             .start_watch("finder:live".to_string())
             .expect("watch should start");
+        thread::sleep(Duration::from_millis(250));
         fixture.write("Live Note.md", "metadata only");
 
         let deadline = Instant::now() + Duration::from_secs(6);

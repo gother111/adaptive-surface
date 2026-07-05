@@ -170,6 +170,28 @@ export interface EnrichRunState {
   error: string | null;
 }
 
+export type ExtractRunStatus = "queued" | "running" | "completed" | "failed";
+
+export interface ExtractRunSummary {
+  enqueued: number;
+  processed: number;
+  succeeded: number;
+  failed: number;
+  skippedTooLarge: number;
+  remaining: number;
+  durationMs: number;
+}
+
+export interface ExtractRunState {
+  runId: string;
+  sourceId: string;
+  status: ExtractRunStatus;
+  startedAt: number;
+  completedAt: number | null;
+  lastSummary: ExtractRunSummary | null;
+  error: string | null;
+}
+
 export type WatchLifecycleState = "idle" | "watching" | "failed";
 
 export interface WatchApplySummary {

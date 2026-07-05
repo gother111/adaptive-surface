@@ -3,6 +3,7 @@ import { isTauriRuntime } from "@/lib/tauri";
 import type {
   ContextSourceWithGrantLevel,
   EnrichRunState,
+  ExtractRunState,
   ContextObject,
   FolderSourceRegistration,
   IndexRunState,
@@ -67,6 +68,16 @@ export async function contextEnrichSource(sourceId: string, limit?: number): Pro
 export async function contextGetEnrichStatus(sourceId: string): Promise<EnrichRunState | null> {
   ensureTauri("Context Fabric enrichment status is available only inside the Tauri desktop runtime.");
   return invoke<EnrichRunState | null>("context_get_enrich_status", { sourceId });
+}
+
+export async function contextExtractSource(sourceId: string, budget?: number): Promise<string> {
+  ensureTauri("Context Fabric extraction is available only inside the Tauri desktop runtime.");
+  return invoke<string>("context_extract_source", { sourceId, budget: budget ?? null });
+}
+
+export async function contextGetExtractStatus(sourceId: string): Promise<ExtractRunState | null> {
+  ensureTauri("Context Fabric extraction status is available only inside the Tauri desktop runtime.");
+  return invoke<ExtractRunState | null>("context_get_extract_status", { sourceId });
 }
 
 export async function contextStartWatch(sourceId: string): Promise<WatchStatus> {

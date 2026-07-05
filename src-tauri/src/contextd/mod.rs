@@ -1,5 +1,6 @@
 pub mod audit_log;
 pub mod context_index;
+pub mod extractors;
 pub mod file_indexer;
 pub mod fs_events;
 pub mod metadata_spotlight;
@@ -11,6 +12,7 @@ pub use context_index::{
     ContextEvidence, ContextObject, ContextObjectFreshness, ContextObjectPrivacy,
     ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource, ContextObjectTime,
 };
+pub use extractors::{ExtractRunState, ExtractRunStatus, ExtractRunSummary};
 pub use file_indexer::{IndexRunState, IndexRunStatus, IndexRunSummary};
 pub use fs_events::{WatchApplySummary, WatchLifecycleState, WatchStatus};
 pub use metadata_spotlight::{EnrichRunState, EnrichRunStatus, EnrichRunSummary};
@@ -66,6 +68,7 @@ pub struct ContextdService {
     index: Mutex<ContextIndex>,
     index_path: Option<PathBuf>,
     index_run_registry: file_indexer::IndexRunRegistry,
+    extract_run_registry: extractors::ExtractRunRegistry,
     enrich_run_registry: metadata_spotlight::EnrichRunRegistry,
     watcher_manager: fs_events::WatcherManager,
 }
@@ -87,6 +90,7 @@ impl ContextdService {
             index: Mutex::new(ContextIndex::open(path.clone())?),
             index_path: Some(path),
             index_run_registry: file_indexer::new_run_registry(),
+            extract_run_registry: extractors::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),
             watcher_manager: fs_events::WatcherManager::new(),
         })
@@ -101,6 +105,7 @@ impl ContextdService {
             ),
             index_path: None,
             index_run_registry: file_indexer::new_run_registry(),
+            extract_run_registry: extractors::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),
             watcher_manager: fs_events::WatcherManager::new(),
         }
@@ -275,6 +280,14 @@ impl ContextdService {
         self.enrich_run_registry
             .lock()
             .map_err(|_| ContextdError::retryable("contextd enrichment run registry lock was poisoned"))
+    }
+
+    pub(crate) fn extract_runs(
+        &self,
+    ) -> ContextdResult<MutexGuard<'_, HashMap<String, extractors::ExtractRunState>>> {
+        self.extract_run_registry
+            .lock()
+            .map_err(|_| ContextdError::retryable("contextd extraction run registry lock was poisoned"))
     }
 }
 
