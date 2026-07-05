@@ -1,4 +1,5 @@
 pub mod control_plane;
+pub mod contextd;
 mod apple;
 mod desktop_control;
 mod local_files;
@@ -13,6 +14,7 @@ use apple::{
     update_reminder,
 };
 use control_plane::{OperationCommand, RuntimeEventsAfterInput, SubmitObjectiveInput};
+use contextd::PermissionGrantRequest;
 use ollama::{
     cancel_surface_generation, generate_surface_text, load_local_model_status, refine_intent_local,
 };
@@ -403,13 +405,46 @@ fn list_control_plane_capabilities() -> Vec<control_plane::SemanticCapabilityDes
     control_plane::ControlPlaneService::canonical_capabilities()
 }
 
+#[tauri::command]
+fn context_list_sources(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<Vec<contextd::SourceWithGrantLevel>, String> {
+    state.list_sources().map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_get_readiness_map(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<contextd::ReadinessMap, String> {
+    state.readiness_map().map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_grant_permission(
+    state: tauri::State<'_, contextd::ContextdService>,
+    request: PermissionGrantRequest,
+) -> Result<contextd::PermissionGrantRecord, String> {
+    state.grant_permission(request).map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_revoke_permission(
+    state: tauri::State<'_, contextd::ContextdService>,
+    grant_id: String,
+) -> Result<contextd::PermissionGrantRecord, String> {
+    state.revoke_permission(grant_id).map_err(|error| error.message)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let control_plane_service = control_plane::ControlPlaneService::new_app()
         .expect("control-plane SQLite repository should initialize");
+    let contextd_service = contextd::ContextdService::new_app()
+        .expect("contextd SQLite index should initialize");
 
     tauri::Builder::default()
         .manage(control_plane_service)
+        .manage(contextd_service)
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_shell::init())
@@ -457,7 +492,11 @@ pub fn run() {
             get_session_snapshot,
             get_runtime_events_after,
             list_pending_approvals,
-            list_control_plane_capabilities
+            list_control_plane_capabilities,
+            context_list_sources,
+            context_get_readiness_map,
+            context_grant_permission,
+            context_revoke_permission
         ])
         .run(tauri::generate_context!())
         .expect("error while running Adaptive Surface");

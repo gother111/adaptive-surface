@@ -1,0 +1,123 @@
+export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+
+export enum PermissionLevel {
+  Detected = 0,
+  Metadata = 1,
+  Preview = 2,
+  Content = 3,
+  LiveContext = 4,
+  Action = 5,
+}
+
+export interface ContextObject {
+  id: string;
+  kind: string;
+  source: ContextObjectSource;
+  title: string;
+  textPreview: string | null;
+  summary: string | null;
+  time: ContextObjectTime;
+  entities: JsonValue;
+  media: JsonValue;
+  retrieval: ContextObjectRetrieval;
+  privacy: ContextObjectPrivacy;
+  provenance: ContextObjectProvenance;
+  freshness: ContextObjectFreshness;
+}
+
+export interface ContextObjectSource {
+  adapter: string;
+  externalId: string;
+  uri: string | null;
+  permissionScope: JsonValue;
+}
+
+export interface ContextObjectTime {
+  createdAt: number | null;
+  modifiedAt: number | null;
+  eventStart: number | null;
+  eventEnd: number | null;
+}
+
+export interface ContextObjectRetrieval {
+  lexicalTokens: string[];
+  embeddingIds: string[];
+  rankHints: JsonValue;
+  confidence: number;
+}
+
+export interface ContextObjectPrivacy {
+  sensitivity: string;
+  localOnly: boolean;
+  redactionPolicy: string;
+}
+
+export interface ContextObjectProvenance {
+  indexedAt: number;
+  extractorVersion: string;
+  evidence: ContextEvidence[];
+}
+
+export interface ContextEvidence {
+  kind: string;
+  label: string;
+  uri: string | null;
+  snippet: string | null;
+}
+
+export interface ContextObjectFreshness {
+  sourceUpdatedAt: number | null;
+  indexedAt: number;
+  extractionVersion: string;
+  embeddingVersion: string | null;
+  staleAfter: number | null;
+  lastVerifiedAt: number | null;
+}
+
+export interface ContextSource {
+  id: string;
+  adapter: string;
+  label: string;
+  kind: string;
+  rootUri: string | null;
+  detectedAt: number;
+  health: string;
+  config: JsonValue;
+}
+
+export interface ContextSourceWithGrantLevel {
+  source: ContextSource;
+  effectiveLevel: PermissionLevel;
+}
+
+export interface SourceReadiness {
+  source: ContextSource;
+  effectiveLevel: PermissionLevel;
+  status: string;
+  recommendedNextStep: string;
+}
+
+export interface ReadinessMap {
+  detectedSourceCount: number;
+  grantedSourceCount: number;
+  sources: SourceReadiness[];
+  recommendedNextSteps: string[];
+}
+
+export interface PermissionGrantRequest {
+  sourceId: string;
+  level: PermissionLevel;
+  scope: JsonValue;
+  grantedVia?: string | null;
+}
+
+export interface PermissionGrantRecord {
+  id: string;
+  sourceId: string;
+  level: PermissionLevel;
+  scope: JsonValue;
+  grantedAt: number;
+  revokedAt: number | null;
+  grantedVia: string | null;
+}
