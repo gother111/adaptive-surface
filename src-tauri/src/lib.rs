@@ -435,11 +435,27 @@ fn context_grant_permission(
 }
 
 #[tauri::command]
+fn context_list_grants(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+) -> Result<Vec<contextd::PermissionGrantRecord>, String> {
+    state.list_grants(source_id).map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_revoke_permission(
     state: tauri::State<'_, contextd::ContextdService>,
     grant_id: String,
 ) -> Result<contextd::PermissionGrantRecord, String> {
     state.revoke_permission(grant_id).map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_register_folder_source(
+    state: tauri::State<'_, contextd::ContextdService>,
+    path: String,
+) -> Result<contextd::FolderSourceRegistration, String> {
+    state.register_folder_source(path).map_err(|error| error.message)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -504,7 +520,9 @@ pub fn run() {
             context_get_readiness_map,
             context_detect_sources,
             context_grant_permission,
-            context_revoke_permission
+            context_list_grants,
+            context_revoke_permission,
+            context_register_folder_source
         ])
         .run(tauri::generate_context!())
         .expect("error while running Adaptive Surface");

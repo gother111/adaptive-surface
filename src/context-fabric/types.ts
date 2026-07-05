@@ -121,3 +121,8 @@ export interface PermissionGrantRecord {
   revokedAt: number | null;
   grantedVia: string | null;
 }
+
+export interface FolderSourceRegistration {
+  source: ContextSource;
+  grant: PermissionGrantRecord;
+}

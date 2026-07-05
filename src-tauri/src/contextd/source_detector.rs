@@ -256,6 +256,17 @@ fn path_source(
     }
 }
 
+pub fn user_selected_folder_source(path: &Path) -> SourceInput {
+    let root_uri = path.to_string_lossy().to_string();
+    let label = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.is_empty())
+        .unwrap_or(root_uri.as_str());
+
+    path_source("finder", label, &root_uri, FILE_RECIPE, "user-selected")
+}
+
 fn recipe_config(recipe: ConnectorRecipeSpec, detection_method: &str) -> serde_json::Value {
     json!({
         "connectorRecipe": {
