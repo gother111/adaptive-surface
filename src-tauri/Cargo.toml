@@ -5,6 +5,7 @@ description = "Adaptive Surface macOS-first Tauri desktop application"
 authors = ["Adaptive Surface"]
 edition = "2021"
 rust-version = "1.77.2"
+default-run = "adaptive-surface"
 
 [lib]
 name = "adaptive_surface_lib"
