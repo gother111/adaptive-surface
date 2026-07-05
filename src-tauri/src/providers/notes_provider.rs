@@ -88,17 +88,64 @@ pub fn read(id: String) -> Result<AppleNoteDetail, ProviderError> {
     })
 }
 
+/// Creates a note through the AppleScript fallback, and only when Notes is
+/// already running (the same non-opening rule the read path follows). Local
+/// Notes database writes remain intentionally unimplemented — Apple's private
+/// schema is not safe to mutate.
 pub fn create(request: CreateNoteRequest) -> Result<AppleCommandResult, ProviderError> {
-    Err(ProviderError::new(
-        "NotesProviderChain",
-        ProviderErrorKind::Unsupported,
-        format!(
-            "Creating Notes without opening Notes is not implemented in this foundation pass. Requested title: {}. Body length: {}. Folder: {}. Nothing was sent to Notes.",
-            request.title,
-            request.body.as_deref().unwrap_or("").len(),
-            request.folder_name.as_deref().unwrap_or("(default)")
+    let title = request.title.trim();
+    if title.is_empty() {
+        return Err(ProviderError::new(
+            "NotesProviderChain",
+            ProviderErrorKind::Unsupported,
+            "Note title is required.",
+        ));
+    }
+
+    // Notes bodies are HTML; convert plain-text newlines so they survive.
+    let body_html = request
+        .body
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .replace('\r', "")
+        .replace('\n', "<br>");
+
+    let folder = request
+        .folder_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let target = match folder {
+        Some(folder) => format!("folder {} of default account", quote_applescript(folder)),
+        None => "default account".to_string(),
+    };
+
+    let script = format!(
+        r#"tell application "Notes"
+  set newNote to make new note at {target} with properties {{name: {title_quoted}, body: {body_quoted}}}
+  return id of newNote as string
+end tell"#,
+        target = target,
+        title_quoted = quote_applescript(title),
+        body_quoted = quote_applescript(&body_html),
+    );
+
+    let output = run_optional_applescript_fallback_only_if_running("Notes", &script).map_err(|error| {
+        ProviderError::new(
+            "NotesAppleScriptProvider",
+            notes_fallback_error_kind(&error),
+            format!("AppleScript note creation unavailable: {}", classify_notes_fallback_error(&error)),
+        )
+    })?;
+
+    Ok(AppleCommandResult {
+        id: output.trim().to_string(),
+        ok: true,
+        message: format!(
+            "Created note \"{title}\" in Notes. Notes was already running; Adaptive Surface did not open it."
         ),
-    ))
+    })
 }
 
 fn notes_store_path() -> Option<PathBuf> {

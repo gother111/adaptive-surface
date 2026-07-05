@@ -1,8 +1,25 @@
 import { useEffect, useMemo, useRef } from "react";
+import { isTauriRuntime } from "@/lib/tauri";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
+import { useNativeDictation } from "@/voice/useNativeDictation";
 import type { SpeechRecognition, SpeechRecognitionEvent } from "@/voice/speech-types";
 
+/**
+ * Provider selection:
+ * - Tauri desktop runtime → native SFSpeechRecognizer bridge (local, in-process
+ *   permission prompts, on-device recognition when supported).
+ * - Browser (`npm run dev`) → Web Speech API, which WKWebView does not expose
+ *   but development browsers do.
+ * Both providers feed the same store actions, so routing and surfaces are
+ * provider-agnostic.
+ */
 export function useRealtimeDictation() {
+  const nativeRuntime = isTauriRuntime();
+  useNativeDictation(nativeRuntime);
+  useWebSpeechDictation(!nativeRuntime);
+}
+
+function useWebSpeechDictation(enabled: boolean) {
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const sessionStartedAtRef = useRef<number | null>(null);
   const firstPartialReceivedRef = useRef(false);
@@ -15,21 +32,29 @@ export function useRealtimeDictation() {
   const receiveVoiceFinal = useSurfaceStore((state) => state.receiveVoiceFinal);
 
   const SpeechRecognitionApi = useMemo(
-    () => window.SpeechRecognition ?? window.webkitSpeechRecognition,
-    [],
+    () => (enabled ? (window.SpeechRecognition ?? window.webkitSpeechRecognition) : undefined),
+    [enabled],
   );
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
     setVoiceRuntime({
       voiceSupported: Boolean(SpeechRecognitionApi),
-      voiceProvider: SpeechRecognitionApi ? "web-speech" : "native-macos-planned",
+      voiceProvider: SpeechRecognitionApi ? "web-speech" : "unavailable",
       voiceError: SpeechRecognitionApi
         ? null
-        : "No Web Speech provider is exposed in this webview. Add the native macOS Speech bridge next.",
+        : "No Web Speech provider is exposed in this browser. Run the native app for local dictation.",
     });
-  }, [SpeechRecognitionApi, setVoiceRuntime]);
+  }, [enabled, SpeechRecognitionApi, setVoiceRuntime]);
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
     if (!listeningRequested) {
       recognitionRef.current?.stop();
       setListening(false);
@@ -40,9 +65,9 @@ export function useRealtimeDictation() {
       setListening(false);
       setListeningRequested(false);
       setVoiceRuntime({
-        voiceProvider: "native-macos-planned",
+        voiceProvider: "unavailable",
         voiceError:
-          "Dictation provider unavailable in this runtime. TODO: wire SFSpeechRecognizer through a native Tauri plugin, or add whisper.cpp/faster-whisper.",
+          "Dictation is unavailable in this browser. Use the native macOS app (npm run tauri:dev) for local dictation.",
       });
       return;
     }
@@ -126,6 +151,7 @@ export function useRealtimeDictation() {
       setListening(false);
     };
   }, [
+    enabled,
     SpeechRecognitionApi,
     listeningRequested,
     receiveVoiceFinal,

@@ -7,7 +7,6 @@ const baseSettings: IntegrationSettings = {
   appleScriptEnabled: false,
   accessibilityEnabled: false,
   localBackendUrl: "http://127.0.0.1:8000",
-  selectedModel: "deepseek-v4-flash",
   modelIntentRoutingEnabled: true,
   voiceMode: "continuous",
   trustedFileRoots: [],
@@ -16,10 +15,12 @@ const baseSettings: IntegrationSettings = {
 };
 
 describe("model intent routing", () => {
-  it("only attempts hosted routing for the DeepSeek model inside the desktop runtime", () => {
+  it("attempts local-model refinement inside the desktop runtime regardless of model selection", () => {
+    // The local model (Ollama) is the primary provider (strategy 2026-07, D1);
+    // refinement is gated only on the desktop runtime and the routing toggle.
     expect(shouldAttemptModelRouting(baseSettings, true)).toBe(true);
     expect(shouldAttemptModelRouting(baseSettings, false)).toBe(false);
-    expect(shouldAttemptModelRouting({ ...baseSettings, selectedModel: "local-router/default" }, true)).toBe(false);
+    expect(shouldAttemptModelRouting({ ...baseSettings, localModelId: "qwen3:4b" }, true)).toBe(true);
     expect(shouldAttemptModelRouting({ ...baseSettings, modelIntentRoutingEnabled: false }, true)).toBe(false);
   });
 
@@ -37,8 +38,8 @@ describe("model intent routing", () => {
 function refinement(overrides: Partial<ModelIntentRefinement>): ModelIntentRefinement {
   return {
     status: "used",
-    provider: "deepseek-v4-flash",
-    model: "deepseek-v4-flash",
+    provider: "ollama",
+    model: "qwen3:4b",
     routedUtterance: "show recent emails",
     objectiveKind: "summarize_email_or_thread",
     route: "create_new_objective",

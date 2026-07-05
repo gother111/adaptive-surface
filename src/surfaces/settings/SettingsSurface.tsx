@@ -47,7 +47,9 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const updateSettings = useSurfaceStore((state) => state.updateSettings);
   const setAppleContextBundle = useSurfaceStore((state) => state.setAppleContextBundle);
   const modelRouting = useSurfaceStore((state) => state.modelRouting);
-  const refreshModelProviderStatus = useSurfaceStore((state) => state.refreshModelProviderStatus);
+  const refreshLocalModelStatus = useSurfaceStore((state) => state.refreshLocalModelStatus);
+  const voiceProvider = useSurfaceStore((state) => state.voiceProvider);
+  const voiceError = useSurfaceStore((state) => state.voiceError);
 
   const [localPreview, setLocalPreview] = useState<LocalContextPreview | null>(null);
   const [localState, setLocalState] = useState<LoadState>("idle");
@@ -64,7 +66,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   useEffect(() => {
     void refreshLocalPreview();
     void refreshAuthRequirements();
-    void refreshModelProviderStatus();
+    void refreshLocalModelStatus();
     // We want this to refresh only when the configured roots or index path change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.personalFileIndexPath, settings.trustedFileRoots.join("|")]);
@@ -124,58 +126,82 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <Network className="size-5 text-primary" />
-              <h4 className="text-sm font-semibold">Model routing</h4>
+              <h4 className="text-sm font-semibold">Local intelligence</h4>
             </div>
-            <Badge variant={modelRouting.providerStatus.configured ? "secondary" : "outline"}>
-              {modelRouting.providerStatus.configured ? "DeepSeek ready" : "Local fallback"}
+            <Badge variant={modelRouting.localModel?.reachable ? "secondary" : "outline"}>
+              {modelRouting.localModel?.reachable ? "Ollama running" : "Ollama not detected"}
             </Badge>
           </div>
-          <div className="mt-5 space-y-3">
-            <Label htmlFor="model">Selected model</Label>
-            <Input
-              id="model"
-              value={settings.selectedModel}
-              onChange={(event) => updateSettings({ selectedModel: event.target.value })}
-            />
-          </div>
-          <SettingToggle
-            label="DeepSeek intent routing"
-            description="Normalize final voice commands with the hosted model, then keep execution behind local typed routing and approvals."
-            checked={settings.modelIntentRoutingEnabled}
-            onCheckedChange={(checked) => updateSettings({ modelIntentRoutingEnabled: checked })}
-          />
           <div className="mt-4 surface-subpanel p-4">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-sm font-medium">
                 <BrainCircuit className="size-4 text-primary" />
-                {modelRouting.providerStatus.model}
+                {settings.localModelId ?? modelRouting.localModel?.preferredModel ?? "No local model yet"}
               </div>
               <Button
                 type="button"
                 size="sm"
                 variant="secondary"
-                onClick={() => void refreshModelProviderStatus()}
-                disabled={modelRouting.phase === "checking"}
+                onClick={() => void refreshLocalModelStatus()}
               >
-                <RefreshCw className={modelRouting.phase === "checking" ? "animate-spin" : undefined} />
+                <RefreshCw />
                 Check
               </Button>
             </div>
             <p className="mt-3 text-sm leading-6 text-muted-foreground">
-              {modelRouting.providerStatus.message}
+              {modelRouting.localModel?.message ??
+                "Ollama powers intent refinement and drafting fully on this Mac. Install from ollama.com, then run: ollama pull qwen3:4b"}
             </p>
+            {modelRouting.localModel?.models.length ? (
+              <div className="mt-3 space-y-2">
+                <Label htmlFor="local-model">Model for routing + drafting</Label>
+                <select
+                  id="local-model"
+                  className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm"
+                  value={settings.localModelId ?? modelRouting.localModel.preferredModel ?? ""}
+                  onChange={(event) => updateSettings({ localModelId: event.target.value || null })}
+                >
+                  {modelRouting.localModel.models.map((model) => (
+                    <option key={model.name} value={model.name}>
+                      {model.name}
+                      {model.parameterSize ? ` (${model.parameterSize})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
             <div className="mt-3 flex flex-wrap gap-2">
-              <Badge variant="outline">{modelRouting.providerStatus.baseUrl}</Badge>
-              <Badge variant="outline">Key: {modelRouting.providerStatus.keySource ?? "not configured"}</Badge>
+              <Badge variant="outline">{modelRouting.localModel?.baseUrl ?? "http://127.0.0.1:11434"}</Badge>
               <Badge variant="outline">Runtime: {modelRouting.phase}</Badge>
+              {modelRouting.lastRefinement ? (
+                <Badge variant="outline">
+                  Last routing: {modelRouting.lastRefinement.status}
+                  {modelRouting.lastRefinement.latencyMs !== null ? ` · ${modelRouting.lastRefinement.latencyMs}ms` : ""}
+                </Badge>
+              ) : null}
             </div>
           </div>
+          <SettingToggle
+            label="Local intent refinement"
+            description="Normalize final voice commands with the on-device model. Deterministic routing always renders first; execution stays behind typed routing and approvals."
+            checked={settings.modelIntentRoutingEnabled}
+            onCheckedChange={(checked) => updateSettings({ modelIntentRoutingEnabled: checked })}
+          />
         </section>
 
         <section className="surface-panel p-5">
-          <div className="flex items-center gap-3">
-            <Mic2 className="size-5 text-primary" />
-            <h4 className="text-sm font-semibold">Voice</h4>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Mic2 className="size-5 text-primary" />
+              <h4 className="text-sm font-semibold">Voice</h4>
+            </div>
+            <Badge variant={voiceProvider === "unavailable" ? "outline" : "secondary"}>
+              {voiceProvider === "native-macos"
+                ? "Local macOS dictation"
+                : voiceProvider === "web-speech"
+                  ? "Web Speech (browser dev)"
+                  : "No provider"}
+            </Badge>
           </div>
           <SettingToggle
             label="Continuous listening"
@@ -185,6 +211,14 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               updateSettings({ voiceMode: checked ? "continuous" : "push-to-talk" })
             }
           />
+          {voiceError ? (
+            <p className="mt-3 text-sm leading-6 text-destructive">{voiceError}</p>
+          ) : (
+            <p className="mt-3 text-sm leading-6 text-muted-foreground">
+              Dictation runs on this Mac through the Speech framework; audio never leaves the device when
+              on-device recognition is supported. ⌘⇧Space toggles listening.
+            </p>
+          )}
         </section>
 
         <section className="surface-panel p-5">

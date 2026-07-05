@@ -20,7 +20,12 @@ import {
   getRuntimeEventsAfter,
   submitFinalUtterance,
 } from "@/lib/control-plane-api";
-import { defaultModelProviderStatus, loadModelProviderStatus, refineVoiceIntentWithModel } from "@/lib/model-intent-api";
+import {
+  defaultLocalModelStatus,
+  loadLocalModelStatus,
+  refineIntentLocal,
+} from "@/lib/model-intent-api";
+import { isGenerationSafeUtterance, startEmailGeneration } from "@/agents/email-draft-generator";
 import { initialSurfaces } from "@/lib/surface-fixtures";
 import { isTauriRuntime } from "@/lib/tauri";
 import { shouldRunFoundationBeforeWorkspace } from "@/local-context/context-routing-contract";
@@ -37,7 +42,7 @@ import { applySurfacePatch, applySurfacePatches } from "@/surface-engine/patch-r
 import type { SurfacePatch } from "@/surface-engine/patch-types";
 import type { SurfaceSession, SurfaceSessionPatch } from "@/surface-engine/session-manager";
 import type { IntegrationSettings, StreamStatus, SurfaceConfig } from "@/types/surface";
-import type { ModelIntentRefinement, ModelRoutingState } from "@/types/model-intent";
+import type { LocalModelStatus, ModelIntentRefinement, ModelRoutingState } from "@/types/model-intent";
 import type {
   AppleCalendarEvent,
   AppleContextBundle,
@@ -51,6 +56,7 @@ import { applyWorkspacePatches, createInitialWorkspaceSession } from "@/workspac
 import { assignWorkspaceLayout, shouldCommandBecomePrimary } from "@/workspace/layout/workspace-layout-engine";
 import type {
   CalendarPanelProps,
+  EmailDraftSurfaceProps,
   FoundationSurfaceProps,
   MailPanelProps,
   NotesPanelProps,
@@ -66,7 +72,66 @@ import { mergeWorkObjectIndex, type WorkObjectIndex } from "@/work-objects/work-
 import type { WorkObject } from "@/work-objects/work-object-types";
 
 const CONTROL_PLANE_PENDING_REQUEST_KEY = "adaptiveSurface.controlPlane.pendingRequest.v1";
+const SETTINGS_STORAGE_KEY = "adaptiveSurface.settings.v1";
 const pendingControlPlaneCatchUps = new Set<string>();
+
+// Explicit local persistence decision (strategy 2026-07, D8): integration
+// preferences persist in localStorage under a versioned key. This includes
+// configured trusted-root PATHS (never file contents). Workspace content,
+// transcripts, drafts, and Apple data are NOT persisted here.
+function withPersistedSettings(defaults: IntegrationSettings): IntegrationSettings {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return defaults;
+    }
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) {
+      return defaults;
+    }
+    const parsed = JSON.parse(raw) as Partial<IntegrationSettings>;
+    return {
+      ...defaults,
+      appleScriptEnabled: typeof parsed.appleScriptEnabled === "boolean" ? parsed.appleScriptEnabled : defaults.appleScriptEnabled,
+      accessibilityEnabled: typeof parsed.accessibilityEnabled === "boolean" ? parsed.accessibilityEnabled : defaults.accessibilityEnabled,
+      localBackendUrl: typeof parsed.localBackendUrl === "string" ? parsed.localBackendUrl : defaults.localBackendUrl,
+      localModelId:
+        typeof parsed.localModelId === "string" || parsed.localModelId === null
+          ? parsed.localModelId
+          : defaults.localModelId,
+      modelIntentRoutingEnabled:
+        typeof parsed.modelIntentRoutingEnabled === "boolean"
+          ? parsed.modelIntentRoutingEnabled
+          : defaults.modelIntentRoutingEnabled,
+      voiceMode:
+        parsed.voiceMode === "push-to-talk" || parsed.voiceMode === "continuous"
+          ? parsed.voiceMode
+          : defaults.voiceMode,
+      trustedFileRoots: Array.isArray(parsed.trustedFileRoots)
+        ? parsed.trustedFileRoots.filter((value): value is string => typeof value === "string")
+        : defaults.trustedFileRoots,
+      personalFileIndexPath:
+        typeof parsed.personalFileIndexPath === "string"
+          ? parsed.personalFileIndexPath
+          : defaults.personalFileIndexPath,
+      contextSources: Array.isArray(parsed.contextSources)
+        ? (parsed.contextSources as IntegrationSettings["contextSources"])
+        : defaults.contextSources,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function persistSettings(settings: IntegrationSettings) {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return;
+    }
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Storage may be unavailable (tests, hardened contexts); settings stay session-only.
+  }
+}
 
 interface TranscriptEntry {
   id: string;
@@ -92,7 +157,7 @@ interface SurfaceState {
   listening: boolean;
   listeningRequested: boolean;
   voiceSupported: boolean;
-  voiceProvider: "web-speech" | "native-macos-planned" | "unavailable";
+  voiceProvider: "web-speech" | "native-macos" | "native-macos-planned" | "unavailable";
   voiceError: string | null;
   partialTranscript: string;
   committedTranscript: string;
@@ -113,6 +178,7 @@ interface SurfaceState {
   lastApprovalRequired: boolean;
   lastGoldenEvalStatus: string | null;
   modelRouting: ModelRoutingState;
+  emailGeneration: { phase: "idle" | "streaming" | "error"; error: string | null };
   foundationCommandMemory: FoundationCommandMemory;
   controlPlane: ControlPlaneProjection;
   draftSurface: SurfaceConfig | null;
@@ -144,7 +210,7 @@ interface SurfaceState {
   setAppleContextBundle: (bundle: AppleContextBundle) => void;
   refreshAppleContext: () => Promise<void>;
   clearAppleContextError: () => void;
-  refreshModelProviderStatus: () => Promise<void>;
+  refreshLocalModelStatus: () => Promise<void>;
   ingestWorkObjects: (objects: WorkObject[]) => void;
   createObjectiveFromVoice: (text: string) => ObjectiveFrame;
   updateObjectiveFromVoice: (text: string) => void;
@@ -153,7 +219,11 @@ interface SurfaceState {
   completeObjective: (objectiveId: string) => void;
   pauseObjective: (objectiveId: string) => void;
   switchToObjective: (objectiveId: string) => void;
-  executeFoundationCommand: (text: string, layoutPreference?: FoundationCommand["layoutPreference"]) => Promise<void>;
+  executeFoundationCommand: (
+    text: string,
+    layoutPreference?: FoundationCommand["layoutPreference"],
+    options?: { skipTranscriptCommit?: boolean },
+  ) => Promise<void>;
 }
 
 export const useSurfaceStore = create<SurfaceState>((set, get) => ({
@@ -186,10 +256,11 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
     enabled: true,
     phase: "idle",
     requestId: null,
-    providerStatus: defaultModelProviderStatus,
+    localModel: null,
     lastRefinement: null,
     lastError: null,
   },
+  emailGeneration: { phase: "idle", error: null },
   foundationCommandMemory: {},
   controlPlane: createControlPlaneProjection(),
   draftSurface: null,
@@ -206,17 +277,17 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
     loading: false,
     error: null,
   },
-  settings: {
+  settings: withPersistedSettings({
     appleScriptEnabled: false,
     accessibilityEnabled: false,
     localBackendUrl: "http://127.0.0.1:8000",
-    selectedModel: "deepseek-v4-flash",
+    localModelId: null,
     modelIntentRoutingEnabled: true,
     voiceMode: "continuous",
     trustedFileRoots: defaultTrustedFileRoots,
     personalFileIndexPath: defaultPersonalFileIndexPath,
     contextSources: defaultContextSources,
-  },
+  }),
   setActiveSurface: (surfaceId) =>
     set((state) => ({
       activeSurfaceId: surfaceId,
@@ -268,22 +339,23 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       return;
     }
 
-    const stateBeforeModel = get();
-    if (shouldAttemptModelRouting(stateBeforeModel.settings, isTauriRuntime())) {
-      const requestId = crypto.randomUUID();
-      set((state) => ({
-        modelRouting: {
-          ...state.modelRouting,
-          phase: "routing",
-          requestId,
-          lastError: null,
-        },
-      }));
-      void routeFinalVoiceWithModel(set, get, text, requestId);
-      return;
-    }
+    // Surface first, intelligence second: the deterministic route always
+    // renders immediately. Local-model refinement runs in the background and
+    // only re-routes when the deterministic pass had nothing to show (D6).
+    const intentTitleBeforeRouting = get().activeIntent?.title ?? null;
+    const intentKindBeforeRouting = get().activeIntent?.intent ?? null;
+    const routeOutcome = routeFinalVoiceThroughControlPlane(set, get, text, text, null);
 
-    void routeFinalVoiceThroughControlPlane(set, get, text, text, null);
+    if (shouldAttemptModelRouting(get().settings, isTauriRuntime())) {
+      void refineFinalVoiceInBackground(
+        set,
+        get,
+        text,
+        intentTitleBeforeRouting,
+        intentKindBeforeRouting,
+        routeOutcome,
+      );
+    }
   },
   clearVoiceDraft: () =>
     set((state) => ({
@@ -308,6 +380,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       foundationCommandMemory: {},
       controlPlane: createControlPlaneProjection(),
       modelRouting: { ...state.modelRouting, phase: "idle", requestId: null },
+      emailGeneration: { phase: "idle", error: null },
       debugHudOpen: false,
     })),
   clearWorkspace: () =>
@@ -333,6 +406,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       foundationCommandMemory: {},
       controlPlane: createControlPlaneProjection(),
       modelRouting: { ...state.modelRouting, phase: "idle", requestId: null },
+      emailGeneration: { phase: "idle", error: null },
       transcript: commitTranscript(state.transcript, "clear workspace"),
     })),
   appendTranscript: (text) =>
@@ -359,9 +433,11 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       ),
     })),
   updateSettings: (settings) =>
-    set((state) => ({
-      settings: { ...state.settings, ...settings },
-    })),
+    set((state) => {
+      const next = { ...state.settings, ...settings };
+      persistSettings(next);
+      return { settings: next };
+    }),
   setAppleContextBundle: (bundle) =>
     set((state) => applyAppleContextBundle(state, bundle)),
   refreshAppleContext: async () => {
@@ -384,28 +460,18 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
     set((state) => ({
       appleContext: { ...state.appleContext, error: null },
     })),
-  refreshModelProviderStatus: async () => {
-    set((state) => ({
-      modelRouting: { ...state.modelRouting, phase: "checking", lastError: null },
-    }));
-
+  refreshLocalModelStatus: async () => {
     try {
-      const providerStatus = await loadModelProviderStatus();
+      const localModel = await loadLocalModelStatus();
       set((state) => ({
-        modelRouting: {
-          ...state.modelRouting,
-          phase: providerStatus.configured ? "idle" : "fallback",
-          providerStatus,
-          lastError: providerStatus.configured ? null : providerStatus.message,
-        },
+        modelRouting: { ...state.modelRouting, localModel },
       }));
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to inspect the model provider.";
+      const message = error instanceof Error ? error.message : "Failed to inspect the local model server.";
       set((state) => ({
         modelRouting: {
           ...state.modelRouting,
-          phase: "error",
-          lastError: message,
+          localModel: { ...defaultLocalModelStatus, message },
         },
       }));
     }
@@ -491,7 +557,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       activeObjectiveId: objectiveId,
       objectiveHistory: [objectiveId, ...state.objectiveHistory.filter((id) => id !== objectiveId)].slice(0, 12),
     })),
-  executeFoundationCommand: async (text, layoutPreference) => {
+  executeFoundationCommand: async (text, layoutPreference, options) => {
     const command = routeFoundationCommand(text);
     if (!command) {
       return;
@@ -499,11 +565,20 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
     command.layoutPreference = layoutPreference;
 
     set((state) => {
-      const loadingPatches = createFoundationLoadingPatches(state.workspaceSession, command.surfaceKind, text, command.adapter, command.layoutPreference);
+      const allLoadingPatches = createFoundationLoadingPatches(state.workspaceSession, command.surfaceKind, text, command.adapter, command.layoutPreference);
+      // A refinement re-route must not duplicate the already-committed
+      // transcript or the already-appended utterance (see RouteOptions).
+      const loadingPatches = options?.skipTranscriptCommit
+        ? allLoadingPatches.filter((patch) => patch.type !== "APPEND_UTTERANCE")
+        : allLoadingPatches;
       return {
         partialTranscript: "",
-        committedTranscript: `${state.committedTranscript} ${text}`.trim(),
-        transcript: commitTranscript(state.transcript, text),
+        committedTranscript: options?.skipTranscriptCommit
+          ? state.committedTranscript
+          : `${state.committedTranscript} ${text}`.trim(),
+        transcript: options?.skipTranscriptCommit
+          ? state.transcript
+          : commitTranscript(state.transcript, text),
         activeIntent: null,
         workspaceSession: applyWorkspacePatches(state.workspaceSession, loadingPatches),
         workspacePatches: [...loadingPatches, ...state.workspacePatches].slice(0, 36),
@@ -530,49 +605,103 @@ type SurfaceStoreSet = (
 ) => void;
 type SurfaceStoreGet = () => SurfaceState;
 
-async function routeFinalVoiceWithModel(
+/** How the deterministic pass handled a final utterance. */
+type RouteOutcome = "control_plane" | "foundation" | "workspace" | "unknown";
+
+interface RouteOptions {
+  /**
+   * Set on the refinement re-route: the transcript was already committed and
+   * the utterance already appended by the first deterministic pass.
+   */
+  skipTranscriptCommit?: boolean;
+}
+
+/**
+ * Background local-model refinement (Ollama). Never blocks the deterministic
+ * route; only re-routes when the deterministic pass produced nothing
+ * actionable and the model offers a concrete alternative (strategy D6).
+ */
+async function refineFinalVoiceInBackground(
   set: SurfaceStoreSet,
   get: SurfaceStoreGet,
   text: string,
-  requestId: string,
+  intentTitle: string | null,
+  intentKind: string | null,
+  routeOutcome: Promise<RouteOutcome>,
 ) {
-  const snapshot = get();
-  const activeObjective = getActiveObjective(snapshot.objectives, snapshot.activeObjectiveId);
-  const activeSurface = snapshot.workspaceSession.surfaces.find(
-    (surface) => surface.id === snapshot.workspaceSession.primarySurfaceId,
-  );
+  const requestId = crypto.randomUUID();
+  set((state) => ({
+    modelRouting: { ...state.modelRouting, phase: "routing", requestId, lastError: null },
+  }));
+
+  const isCurrent = () => get().modelRouting.requestId === requestId;
 
   try {
-    const refinement = await refineVoiceIntentWithModel({
-      transcript: text,
-      localIntentTitle: snapshot.activeIntent?.title ?? null,
-      localIntentKind: snapshot.activeIntent?.intent ?? null,
-      activeObjectiveKind: activeObjective?.kind ?? null,
-      activeSurfaceKind: activeSurface?.kind ?? null,
-      selectedModel: snapshot.settings.selectedModel,
-    });
+    let localModel: LocalModelStatus | null = get().modelRouting.localModel;
+    if (!localModel) {
+      localModel = await loadLocalModelStatus();
+      set((state) => ({ modelRouting: { ...state.modelRouting, localModel } }));
+    }
 
-    if (get().modelRouting.requestId !== requestId) {
+    if (!localModel.reachable) {
+      if (isCurrent()) {
+        set((state) => ({
+          modelRouting: {
+            ...state.modelRouting,
+            phase: "fallback",
+            requestId: null,
+            lastError: localModel.message,
+          },
+        }));
+      }
       return;
     }
 
-    const routedText = selectRoutedUtterance(text, refinement);
+    const snapshot = get();
+    const activeObjective = getActiveObjective(snapshot.objectives, snapshot.activeObjectiveId);
+    const activeSurface = snapshot.workspaceSession.surfaces.find(
+      (surface) => surface.id === snapshot.workspaceSession.primarySurfaceId,
+    );
+
+    const refinement = await refineIntentLocal({
+      transcript: text,
+      localIntentTitle: intentTitle,
+      localIntentKind: intentKind,
+      activeObjectiveKind: activeObjective?.kind ?? null,
+      activeSurfaceKind: activeSurface?.kind ?? null,
+      model: snapshot.settings.localModelId ?? localModel.preferredModel,
+    });
+
+    if (!isCurrent()) {
+      return;
+    }
+
     set((state) => ({
       modelRouting: {
         ...state.modelRouting,
-        phase: refinement.status === "used" && routedText !== text ? "used" : "fallback",
+        phase: refinement.status === "used" ? "used" : "fallback",
         requestId: null,
         lastRefinement: refinement,
         lastError: refinement.status === "used" ? null : refinement.reason,
       },
     }));
-    void routeFinalVoiceThroughControlPlane(set, get, text, routedText, refinement);
+
+    const outcome = await routeOutcome;
+    const routedText = selectRoutedUtterance(text, refinement);
+    if (
+      outcome === "unknown" &&
+      refinement.status === "used" &&
+      normalizeUtteranceText(routedText) !== normalizeUtteranceText(text)
+    ) {
+      await routeFinalVoiceThroughControlPlane(set, get, text, routedText, refinement, {
+        skipTranscriptCommit: true,
+      });
+    }
   } catch (error) {
-    if (get().modelRouting.requestId !== requestId) {
+    if (!isCurrent()) {
       return;
     }
-
-    const message = error instanceof Error ? error.message : "Model routing failed.";
+    const message = error instanceof Error ? error.message : "Local model routing failed.";
     set((state) => ({
       modelRouting: {
         ...state.modelRouting,
@@ -581,8 +710,11 @@ async function routeFinalVoiceWithModel(
         lastError: message,
       },
     }));
-    void routeFinalVoiceThroughControlPlane(set, get, text, text, null);
   }
+}
+
+function normalizeUtteranceText(value: string) {
+  return value.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
 async function routeFinalVoiceThroughControlPlane(
@@ -591,12 +723,12 @@ async function routeFinalVoiceThroughControlPlane(
   originalText: string,
   routingText: string,
   refinement: ModelIntentRefinement | null,
-) {
+  options: RouteOptions = {},
+): Promise<RouteOutcome> {
   const shouldUseControlPlane = isMigratedControlPlaneUtterance(routingText);
 
   if (!shouldUseControlPlane) {
-    routeFinalVoiceUtterance(set, get, originalText, routingText, refinement);
-    return;
+    return routeFinalVoiceUtterance(set, get, originalText, routingText, refinement, options);
   }
 
   set((state) => ({
@@ -629,8 +761,12 @@ async function routeFinalVoiceThroughControlPlane(
       const patches = controlPlaneFailurePatches(originalText, message);
       set((state) => ({
         partialTranscript: "",
-        committedTranscript: `${state.committedTranscript} ${originalText}`.trim(),
-        transcript: commitTranscript(state.transcript, originalText),
+        committedTranscript: options.skipTranscriptCommit
+          ? state.committedTranscript
+          : `${state.committedTranscript} ${originalText}`.trim(),
+        transcript: options.skipTranscriptCommit
+          ? state.transcript
+          : commitTranscript(state.transcript, originalText),
         activeIntent: null,
         workspaceSession: applyWorkspacePatches(state.workspaceSession, patches),
         workspacePatches: [...patches, ...state.workspacePatches].slice(0, 36),
@@ -644,14 +780,18 @@ async function routeFinalVoiceThroughControlPlane(
           lastError: message,
         },
       }));
-      return;
+      return "control_plane";
     }
 
     set((state) => {
       return {
         partialTranscript: "",
-        committedTranscript: `${state.committedTranscript} ${originalText}`.trim(),
-        transcript: commitTranscript(state.transcript, originalText),
+        committedTranscript: options.skipTranscriptCommit
+          ? state.committedTranscript
+          : `${state.committedTranscript} ${originalText}`.trim(),
+        transcript: options.skipTranscriptCommit
+          ? state.transcript
+          : commitTranscript(state.transcript, originalText),
         activeIntent: null,
         workspaceSession: state.workspaceSession,
         workspacePatches: state.workspacePatches,
@@ -686,13 +826,18 @@ async function routeFinalVoiceThroughControlPlane(
         createMockControlPlaneCompletionEvents(response, routingText),
       );
     }
+    return "control_plane";
   } catch (error) {
     const message = error instanceof Error ? error.message : "Control-plane route failed.";
     const patches = controlPlaneFailurePatches(originalText, message);
     set((state) => ({
       partialTranscript: "",
-      committedTranscript: `${state.committedTranscript} ${originalText}`.trim(),
-      transcript: commitTranscript(state.transcript, originalText),
+      committedTranscript: options.skipTranscriptCommit
+        ? state.committedTranscript
+        : `${state.committedTranscript} ${originalText}`.trim(),
+      transcript: options.skipTranscriptCommit
+        ? state.transcript
+        : commitTranscript(state.transcript, originalText),
       activeIntent: null,
       workspaceSession: applyWorkspacePatches(state.workspaceSession, patches),
       workspacePatches: [...patches, ...state.workspacePatches].slice(0, 36),
@@ -702,6 +847,8 @@ async function routeFinalVoiceThroughControlPlane(
         lastError: message,
       },
     }));
+    // Fail-closed: control-plane failures must not be retried via re-routing.
+    return "control_plane";
   }
 }
 
@@ -828,21 +975,25 @@ function routeFinalVoiceUtterance(
   originalText: string,
   routingText: string,
   refinement: ModelIntentRefinement | null,
-) {
+  options: RouteOptions = {},
+): RouteOutcome {
   const stateBeforeRouting = get();
   const activeObjectiveBeforeRouting = getActiveObjective(stateBeforeRouting.objectives, stateBeforeRouting.activeObjectiveId);
   const foundationCommand = routeFoundationCommand(routingText);
   if (foundationCommand && shouldRunFoundationBeforeWorkspace(routingText, foundationCommand, stateBeforeRouting.workspaceSession, activeObjectiveBeforeRouting)) {
-    void get().executeFoundationCommand(routingText);
-    return;
+    void get().executeFoundationCommand(routingText, undefined, options);
+    return "foundation";
   }
 
-  if (!activeObjectiveBeforeRouting && isLocalContextUtterance(routingText) && !isExplicitEmailDraftUtterance(routingText)) {
-    void get().executeFoundationCommand(routingText);
-    return;
+  // Requires a resolvable foundation command: a bare local-context phrase with
+  // no command would otherwise dead-end here (and block model re-routing).
+  if (!activeObjectiveBeforeRouting && foundationCommand && isLocalContextUtterance(routingText) && !isExplicitEmailDraftUtterance(routingText)) {
+    void get().executeFoundationCommand(routingText, undefined, options);
+    return "foundation";
   }
 
   let shouldRefreshAppleContext = false;
+  let routedActionResult: RoutedVoiceAction | null = null;
   set((state) => {
     const activeObjective = getActiveObjective(state.objectives, state.activeObjectiveId);
     const objectiveDecision = routeUtteranceToObjectiveFrame(routingText, activeObjective, state.objectives);
@@ -853,8 +1004,13 @@ function routeFinalVoiceUtterance(
       originalText,
     );
     const routedAction = routeVoiceAction(state.workspaceSession, routingText);
+    routedActionResult = routedAction;
     shouldRefreshAppleContext = routeRequestsAppleContext(routedAction) || objectiveRequestsAppleContext(objectiveDecision);
-    const workspacePatches = routedActionToPatches(state.workspaceSession, routedAction, originalText);
+    const allPatches = routedActionToPatches(state.workspaceSession, routedAction, originalText);
+    // A refinement re-route must not duplicate the already-appended utterance.
+    const workspacePatches = options.skipTranscriptCommit
+      ? allPatches.filter((patch) => patch.type !== "APPEND_UTTERANCE")
+      : allPatches;
     const workspaceSession = applyWorkspacePatches(state.workspaceSession, workspacePatches);
     const nextObjectives = syncObjectiveSurfaceIds(objectiveUpdate.objectives, objectiveUpdate.activeObjectiveId, workspaceSession);
     const relevantContextObjectIds = scoreRelevantContextIds(
@@ -862,11 +1018,21 @@ function routeFinalVoiceUtterance(
       objectiveUpdate.activeObjectiveId,
       state.workObjects,
     );
+    const foundationCommandMemory = pendingSendApprovalMemory(
+      state.foundationCommandMemory,
+      routedAction,
+      workspaceSession,
+      originalText,
+    );
     const nextState: SurfaceState = {
       ...state,
       partialTranscript: "",
-      committedTranscript: `${state.committedTranscript} ${originalText}`.trim(),
-      transcript: commitTranscript(state.transcript, originalText),
+      committedTranscript: options.skipTranscriptCommit
+        ? state.committedTranscript
+        : `${state.committedTranscript} ${originalText}`.trim(),
+      transcript: options.skipTranscriptCommit
+        ? state.transcript
+        : commitTranscript(state.transcript, originalText),
       activeIntent: null,
       workspaceSession,
       workspacePatches: [...workspacePatches, ...state.workspacePatches].slice(0, 36),
@@ -879,6 +1045,7 @@ function routeFinalVoiceUtterance(
       lastApprovalRequired: objectiveDecision.route === "request_approval",
       lastCapabilityAction: plannedCapabilityLabel(nextObjectives, objectiveUpdate.activeObjectiveId),
       debugHudOpen: workspaceSession.debugVisible,
+      foundationCommandMemory,
       modelRouting: refinement
         ? { ...state.modelRouting, lastRefinement: refinement }
         : state.modelRouting,
@@ -890,6 +1057,162 @@ function routeFinalVoiceUtterance(
   if (shouldRefreshAppleContext) {
     void get().refreshAppleContext();
   }
+
+  if (routedActionResult) {
+    maybeStartEmailGenerationForAction(set, get, routedActionResult, routingText);
+  }
+
+  const outcomeKind = (routedActionResult as RoutedVoiceAction | null)?.kind;
+  return outcomeKind && outcomeKind !== "unknown" ? "workspace" : "unknown";
+}
+
+/**
+ * "Send the email" arms an approval-gated hand-back: on "approve", the draft
+ * opens in Apple Mail for the user to review and send themselves (D7).
+ * Nothing is ever sent by Adaptive Surface.
+ */
+function pendingSendApprovalMemory(
+  memory: FoundationCommandMemory,
+  action: RoutedVoiceAction,
+  session: WorkspaceSession,
+  utterance: string,
+): FoundationCommandMemory {
+  if (action.kind !== "complete_task" || action.action !== "send") {
+    return memory;
+  }
+
+  const surface = session.surfaces.find((item) => item.id === action.targetSurfaceId);
+  if (!surface || surface.kind !== "email_draft") {
+    return memory;
+  }
+
+  const props = surface.props as Partial<EmailDraftSurfaceProps>;
+  return {
+    ...memory,
+    pendingApproval: {
+      kind: "open_mail_compose",
+      request: {
+        to: typeof props.to === "string" && props.to.trim() ? props.to.trim() : null,
+        subject: typeof props.subject === "string" ? props.subject : "",
+        body: typeof props.body === "string" ? props.body : "",
+      },
+      utterance,
+    },
+  };
+}
+
+/**
+ * Streams a locally generated body into the email surface after the template
+ * skeleton rendered. Best-effort: requires the Tauri runtime and a reachable
+ * local model; failures leave the deterministic template in place.
+ */
+function maybeStartEmailGenerationForAction(
+  set: SurfaceStoreSet,
+  get: SurfaceStoreGet,
+  action: RoutedVoiceAction,
+  utterance: string,
+) {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  if (!isGenerationSafeUtterance(utterance)) {
+    return;
+  }
+
+  const state = get();
+  const localModel = state.modelRouting.localModel;
+  if (!localModel?.reachable) {
+    return;
+  }
+
+  let surfaceId: string | null = null;
+  let kind: "email_body" | "email_transform" = "email_body";
+  let instruction = utterance;
+
+  if (action.kind === "create_new_primary_surface" && action.surfaceKind === "email_draft") {
+    surfaceId = state.workspaceSession.surfaces.find((surface) => surface.kind === "email_draft")?.id ?? null;
+    kind = "email_body";
+    instruction = action.instruction;
+  } else if (action.kind === "continue_current_surface" || action.kind === "update_existing_surface") {
+    surfaceId = action.targetSurfaceId;
+    kind = "email_transform";
+    instruction = action.instruction;
+  } else if (action.kind === "transform_existing_content") {
+    surfaceId = action.targetSurfaceId;
+    kind = "email_transform";
+    instruction = action.transformation;
+  } else {
+    return;
+  }
+
+  if (!surfaceId || instruction === "collapse") {
+    return;
+  }
+  const surface = state.workspaceSession.surfaces.find((item) => item.id === surfaceId);
+  if (!surface || surface.kind !== "email_draft") {
+    return;
+  }
+
+  const props = surface.props as Partial<EmailDraftSurfaceProps>;
+  set({ emailGeneration: { phase: "streaming", error: null } });
+
+  void startEmailGeneration(
+    {
+      surfaceId,
+      kind,
+      instruction,
+      model: state.settings.localModelId ?? localModel.preferredModel,
+      currentBody: typeof props.body === "string" ? props.body : null,
+      context: buildEmailGenerationContext(state, utterance),
+    },
+    {
+      applyBody: (targetSurfaceId, body, streaming) =>
+        set((current) => ({
+          workspaceSession: applyWorkspacePatches(current.workspaceSession, [
+            {
+              type: "UPDATE_SURFACE",
+              surfaceId: targetSurfaceId,
+              props: streaming
+                ? { body, statusLabel: "Drafting locally…", statusDetail: undefined }
+                : { body, statusLabel: undefined, statusDetail: undefined },
+            },
+          ]),
+        })),
+      setPhase: (phase, error) =>
+        set({
+          emailGeneration: {
+            phase: phase === "streaming" ? "streaming" : phase === "error" ? "error" : "idle",
+            error: error ?? null,
+          },
+        }),
+    },
+  );
+}
+
+/** Small, bounded context block from already-loaded Apple data (data-fenced upstream). */
+function buildEmailGenerationContext(state: SurfaceState, utterance: string): string | null {
+  const sections: string[] = [];
+  const text = utterance.toLowerCase();
+
+  if (/\b(calendar|availability|schedule|meeting|friday|monday|tuesday|wednesday|thursday|weekend|time)\b/.test(text)) {
+    const events = state.appleContext.calendarEvents.slice(0, 3);
+    if (events.length) {
+      sections.push(
+        `Upcoming calendar events:\n${events
+          .map((event) => `- ${event.title} (${event.startAt}${event.endAt ? ` to ${event.endAt}` : ""})`)
+          .join("\n")}`,
+      );
+    }
+  }
+
+  if (/\bnotes?\b/.test(text)) {
+    const notes = state.appleContext.notes.slice(0, 2);
+    if (notes.length) {
+      sections.push(`Recent notes:\n${notes.map((note) => `- ${note.title}`).join("\n")}`);
+    }
+  }
+
+  return sections.length ? sections.join("\n\n") : null;
 }
 
 function patchSurfaceState(state: SurfaceState, surfaceId: string, patch: SurfacePatch): SurfaceState {
@@ -958,6 +1281,7 @@ function resetWorkspaceState() {
     lastApprovalRequired: false,
     foundationCommandMemory: {},
     controlPlane: createControlPlaneProjection(),
+    emailGeneration: { phase: "idle" as const, error: null },
     debugHudOpen: false,
   };
 }

@@ -1,46 +1,80 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { isTauriRuntime } from "@/lib/tauri";
 import type {
-  ModelIntentRefineRequest,
+  GenerateChunkPayload,
+  GenerateSurfaceTextRequest,
+  LocalIntentRefineRequest,
+  LocalModelStatus,
   ModelIntentRefinement,
-  ModelProviderStatus,
 } from "@/types/model-intent";
 
-export const defaultModelProviderStatus: ModelProviderStatus = {
-  provider: "deepseek-v4-flash",
-  model: "deepseek-v4-flash",
-  baseUrl: "https://api.deepseek.com",
-  configured: false,
-  status: "unavailable",
-  keySource: null,
-  message: "Model routing is available only inside the Tauri desktop runtime.",
+export const defaultLocalModelStatus: LocalModelStatus = {
+  provider: "ollama",
+  reachable: false,
+  baseUrl: "http://127.0.0.1:11434",
+  models: [],
+  preferredModel: null,
+  message: "Local model status is available only inside the Tauri desktop runtime.",
 };
 
-export async function loadModelProviderStatus(): Promise<ModelProviderStatus> {
+/** Reachability + installed-model inventory of the local Ollama server. */
+export async function loadLocalModelStatus(): Promise<LocalModelStatus> {
   if (!isTauriRuntime()) {
-    return defaultModelProviderStatus;
+    return defaultLocalModelStatus;
   }
 
-  return invoke<ModelProviderStatus>("load_model_provider_status");
+  return invoke<LocalModelStatus>("load_local_model_status");
 }
 
-export async function refineVoiceIntentWithModel(
-  request: ModelIntentRefineRequest,
+/** Local (Ollama) voice-intent refinement. Soft-fails to deterministic routing. */
+export async function refineIntentLocal(
+  request: LocalIntentRefineRequest,
 ): Promise<ModelIntentRefinement> {
   if (!isTauriRuntime()) {
     return {
       status: "unavailable",
-      provider: "deepseek-v4-flash",
-      model: "deepseek-v4-flash",
+      provider: "ollama",
+      model: request.model ?? "",
       routedUtterance: null,
       objectiveKind: "unknown",
       route: "unknown",
       confidence: 0,
-      reason: "Model routing is available only inside the Tauri desktop runtime.",
+      reason: "Local model routing is available only inside the Tauri desktop runtime.",
       latencyMs: null,
       warnings: ["Fell back to deterministic local routing."],
     };
   }
 
-  return invoke<ModelIntentRefinement>("refine_voice_intent_with_model", { request });
+  return invoke<ModelIntentRefinement>("refine_intent_local", { request });
+}
+
+/** Starts a streaming local generation; chunks arrive via onGenerationChunk. */
+export async function generateSurfaceText(request: GenerateSurfaceTextRequest): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error("Local text generation is available only inside the Tauri desktop runtime.");
+  }
+
+  return invoke<void>("generate_surface_text", { request });
+}
+
+export async function cancelSurfaceGeneration(requestId: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+
+  return invoke<void>("cancel_surface_generation", { requestId });
+}
+
+/** Subscribes to streamed generation chunks. Returns an unlisten function. */
+export async function onGenerationChunk(
+  handler: (payload: GenerateChunkPayload) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => undefined;
+  }
+
+  return listen<GenerateChunkPayload>("ollama-generation-chunk", (event) => {
+    handler(event.payload);
+  });
 }

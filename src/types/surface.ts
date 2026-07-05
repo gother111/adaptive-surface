@@ -114,7 +114,8 @@ export interface IntegrationSettings {
   appleScriptEnabled: boolean;
   accessibilityEnabled: boolean;
   localBackendUrl: string;
-  selectedModel: string;
+  /** Installed Ollama model tag; null lets the app auto-pick from installed tags. */
+  localModelId?: string | null;
   modelIntentRoutingEnabled: boolean;
   voiceMode: "push-to-talk" | "continuous";
   trustedFileRoots: string[];

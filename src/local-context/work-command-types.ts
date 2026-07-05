@@ -1,4 +1,10 @@
-import type { CreateCalendarEventRequest, CreateNoteRequest, CreateReminderRequest, FileSearchQuery } from "@/types/context";
+import type {
+  CreateCalendarEventRequest,
+  CreateNoteRequest,
+  CreateReminderRequest,
+  FileSearchQuery,
+  MailComposeRequest,
+} from "@/types/context";
 
 export type FoundationCommandKind =
   | "show_capability_status"
@@ -40,7 +46,8 @@ export interface FoundationCommand {
 export type PendingApproval =
   | { kind: "create_calendar_event"; request: CreateCalendarEventRequest; utterance: string }
   | { kind: "create_reminder"; request: CreateReminderRequest; utterance: string }
-  | { kind: "create_note"; request: CreateNoteRequest; utterance: string };
+  | { kind: "create_note"; request: CreateNoteRequest; utterance: string }
+  | { kind: "open_mail_compose"; request: MailComposeRequest; utterance: string };
 
 export interface FoundationCommandMemory {
   latestEmailId?: string;

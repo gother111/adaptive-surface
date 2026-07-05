@@ -150,6 +150,12 @@ export interface CreateNoteRequest {
   folderName?: string | null;
 }
 
+export interface MailComposeRequest {
+  to?: string | null;
+  subject: string;
+  body: string;
+}
+
 export interface WorkFileRecord {
   id: string;
   path: string;

@@ -102,11 +102,9 @@ export function DebugHUD() {
           </DebugBlock>
 
           <DebugBlock title="Model routing">
-            <div>{modelRouting.providerStatus.model}</div>
+            <div>{modelRouting.localModel?.preferredModel ?? "deterministic fallback"}</div>
             <div className="text-muted-foreground">phase: {modelRouting.phase}</div>
-            <div className="text-muted-foreground">
-              configured: {modelRouting.providerStatus.configured ? "yes" : "no"}
-            </div>
+            <div className="text-muted-foreground">local model: {modelRouting.localModel?.reachable ? "reachable" : "offline"}</div>
             <div className="text-muted-foreground">last error: {modelRouting.lastError ?? "none"}</div>
             <pre className="mt-2 whitespace-pre-wrap break-words text-muted-foreground">
               {JSON.stringify(modelRouting.lastRefinement, null, 2)}

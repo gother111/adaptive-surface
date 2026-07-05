@@ -1,5 +1,6 @@
 import { classifyFoundationIntent } from "@/local-context/foundation-intent-router";
 import type { FoundationCommand } from "@/local-context/work-command-types";
+import { resolveSpokenDateRange, resolveSpokenDateTime } from "@/lib/spoken-datetime";
 
 export function routeFoundationCommand(utterance: string): FoundationCommand | null {
   const text = utterance.toLowerCase().replace(/\s+/g, " ").trim();
@@ -25,17 +26,21 @@ export function routeFoundationCommand(utterance: string): FoundationCommand | n
   }
 
   if (/\b(create|add).*\bcalendar event\b/.test(text) || /\b(schedule|book).*\b(meeting|event)\b/.test(text)) {
+    // Resolve spoken dates deterministically to the bridge's local
+    // "yyyy-MM-dd HH:mm" format; default is tomorrow 10:00 for one hour.
+    const range =
+      resolveSpokenDateRange(text) ?? resolveSpokenDateRange("tomorrow at 10:00 am") ?? { startAt: "", endAt: "" };
     return command("create_calendar_event", utterance, "approval", "create_calendar_event", true, {
-      title: extractCalledTitle(utterance) ?? "Test Event",
-      startAt: extractDatePhrase(text) ?? "tomorrow at 10:00 AM",
-      endAt: "tomorrow at 11:00 AM",
+      title: extractCalledTitle(utterance) ?? extractEventTitle(utterance) ?? "New event",
+      startAt: range.startAt,
+      endAt: range.endAt,
     });
   }
 
-  if (/\b(create|add|set).*\b(reminder|todo)\b/.test(text)) {
+  if (/\b(create|add|set).*\b(reminder|todo)\b/.test(text) || /\bremind me\b/.test(text)) {
     return command("create_reminder", utterance, "approval", "create_reminder", true, {
       title: extractReminderTitle(utterance),
-      dueAt: text.includes("tomorrow morning") ? "tomorrow at 9:00 AM" : text.includes("tomorrow") ? "tomorrow at 10:00 AM" : null,
+      dueAt: resolveSpokenDateTime(text)?.value ?? null,
     });
   }
 
@@ -135,16 +140,19 @@ function extractCalledTitle(utterance: string) {
 
 function extractReminderTitle(utterance: string) {
   return utterance
-    .replace(/\b(create|add|set)\s+(a\s+)?reminder\s+(to|for)?/i, "")
-    .replace(/\btomorrow\b.*$/i, "")
+    .replace(/\b(create|add|set)\s+(a\s+)?(reminder|todo)\s+(to|for|called)?/i, "")
+    .replace(/\bremind me\s+(to|about)?/i, "")
+    .replace(/\b(tomorrow|today|tonight|next week)\b.*$/i, "")
+    .replace(/\b(on\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b.*$/i, "")
+    .replace(/\bin\s+\d+\s+(minutes?|hours?|days?)\b.*$/i, "")
+    .replace(/\bat\s+\d{1,2}([:.]\d{2})?\s*(am|pm)?\b.*$/i, "")
     .replace(/[.]/g, "")
     .trim() || "Untitled reminder";
 }
 
-function extractDatePhrase(text: string) {
-  if (text.includes("tomorrow at 10")) return "tomorrow at 10:00 AM";
-  if (text.includes("tomorrow")) return "tomorrow at 10:00 AM";
-  return null;
+function extractEventTitle(utterance: string) {
+  const aboutMatch = utterance.match(/\b(?:about|for|titled|named)\s+(.+?)(?:\s+(?:tomorrow|today|tonight|on\s+\w+|at\s+\d|next\s+\w+)|[.?!]|$)/i);
+  return aboutMatch?.[1]?.trim() || undefined;
 }
 
 function isDirectApprovalCommand(text: string) {

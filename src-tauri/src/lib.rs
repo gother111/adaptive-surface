@@ -1,17 +1,25 @@
 pub mod control_plane;
 mod apple;
-mod deepseek;
 mod desktop_control;
 mod local_files;
+mod ollama;
 mod providers;
+mod speech;
 
 use apple::{
     create_calendar_event, create_note, create_reminder, load_apple_context_bundle,
     load_calendar_events, load_capability_diagnostics, load_mail_messages, load_notes,
-    load_reminders, read_mail_message, read_note, search_contacts, update_reminder,
+    load_reminders, open_mail_compose, read_mail_message, read_note, search_contacts,
+    update_reminder,
 };
 use control_plane::{OperationCommand, RuntimeEventsAfterInput, SubmitObjectiveInput};
-use deepseek::{load_model_provider_status, refine_voice_intent_with_model};
+use ollama::{
+    cancel_surface_generation, generate_surface_text, load_local_model_status, refine_intent_local,
+};
+use speech::{
+    speech_poll_events, speech_reset_segment, speech_start_dictation, speech_status,
+    speech_stop_dictation,
+};
 use desktop_control::{
     desktop_observe, desktop_open_app, desktop_paste_text, desktop_permission_status,
     desktop_read_selected_text, desktop_replace_selection,
@@ -426,8 +434,16 @@ pub fn run() {
             load_apple_context_bundle,
             load_external_auth_requirements,
             load_native_permission_debug,
-            load_model_provider_status,
-            refine_voice_intent_with_model,
+            load_local_model_status,
+            refine_intent_local,
+            generate_surface_text,
+            cancel_surface_generation,
+            speech_status,
+            speech_start_dictation,
+            speech_stop_dictation,
+            speech_reset_segment,
+            speech_poll_events,
+            open_mail_compose,
             desktop_permission_status,
             desktop_observe,
             desktop_read_selected_text,

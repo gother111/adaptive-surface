@@ -21,6 +21,7 @@ import type {
   FileReadResult,
   FileSearchQuery,
   LocalContextPreview,
+  MailComposeRequest,
   MailQuery,
   NativePermissionDebug,
   NotesQuery,
@@ -75,6 +76,12 @@ export async function loadMailMessages(query: MailQuery = {}): Promise<AppleMail
 export async function readMailMessage(id: string): Promise<AppleMailMessageDetail> {
   ensureTauri("Apple Mail full-message reads are available only inside the Tauri desktop runtime.");
   return invoke<AppleMailMessageDetail>("read_mail_message", { id });
+}
+
+/** Opens a pre-filled draft in Apple Mail (never sends). Approval-gated upstream. */
+export async function openMailCompose(request: MailComposeRequest): Promise<AppleCommandResult> {
+  ensureTauri("Opening a Mail draft is available only inside the Tauri desktop runtime.");
+  return invoke<AppleCommandResult>("open_mail_compose", { request });
 }
 
 export async function loadNotes(query: NotesQuery = {}): Promise<AppleNotePreview[]> {

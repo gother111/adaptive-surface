@@ -1,7 +1,6 @@
 use crate::apple::models::{AppleCommandResult, AppleReminder, CreateReminderRequest, ReminderQuery, UpdateReminderRequest};
 use crate::providers::eventkit_bridge;
 use crate::providers::provider_status::{ProviderError, ProviderErrorKind, ProviderStatus};
-use crate::providers::run_swift_helper;
 use serde::Deserialize;
 
 const PROVIDER_NAME: &str = "EventKitRemindersProvider";
@@ -40,122 +39,88 @@ pub fn list(query: ReminderQuery) -> Result<Vec<AppleReminder>, ProviderError> {
         .collect())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeCreatedReminder {
+    id: String,
+    title: String,
+    list_name: String,
+    #[serde(default)]
+    due_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeUpdatedReminder {
+    id: String,
+    title: String,
+    completed: bool,
+}
+
+/// Creates the reminder through the in-process EventKit bridge so the macOS
+/// permission grant applies to the Adaptive Surface process itself (the
+/// previous /usr/bin/swift helper ran out-of-process; see
+/// docs/debug/native-provider-root-cause.md).
 pub fn create(request: CreateReminderRequest) -> Result<AppleCommandResult, ProviderError> {
     let title = request.title.trim();
     if title.is_empty() {
         return Err(ProviderError::new(PROVIDER_NAME, ProviderErrorKind::Unsupported, "Reminder title is required."));
     }
-    let due = request.due_at.as_deref().map(parse_date_for_provider).transpose()?;
-    let source = reminders_create_swift(title, due, request.list_name.as_deref(), request.notes.as_deref());
-    let stdout = run_swift_helper(PROVIDER_NAME, &source)?;
-    let id = stdout.trim().trim_matches('"').to_string();
+
+    let stdout = eventkit_bridge::reminder_create_json(
+        title,
+        request.due_at.as_deref().map(str::trim),
+        request.list_name.as_deref().map(str::trim),
+        request.notes.as_deref(),
+    )?;
+
+    let created: NativeCreatedReminder = serde_json::from_str(&stdout).map_err(|error| {
+        ProviderError::new(
+            PROVIDER_NAME,
+            ProviderErrorKind::Adapter,
+            format!("Reminder create returned invalid JSON: {error}"),
+        )
+    })?;
+
+    let due_note = created
+        .due_at
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .map(|value| format!(" due {value}"))
+        .unwrap_or_default();
+
     Ok(AppleCommandResult {
-        id,
+        id: created.id,
         ok: true,
-        message: format!("Created reminder \"{title}\" without opening Reminders."),
+        message: format!(
+            "Created reminder \"{}\" in \"{}\"{} without opening Reminders.",
+            created.title, created.list_name, due_note
+        ),
     })
 }
 
 pub fn update(request: UpdateReminderRequest) -> Result<AppleCommandResult, ProviderError> {
-    let due = request.due_at.as_deref().map(parse_date_for_provider).transpose()?;
-    let source = reminders_update_swift(&request.id, due, request.completed);
-    let stdout = run_swift_helper(PROVIDER_NAME, &source)?;
-    let id = stdout.trim().trim_matches('"').to_string();
+    let stdout = eventkit_bridge::reminder_update_json(
+        request.id.trim(),
+        request.due_at.as_deref().map(str::trim),
+        request.completed,
+    )?;
+
+    let updated: NativeUpdatedReminder = serde_json::from_str(&stdout).map_err(|error| {
+        ProviderError::new(
+            PROVIDER_NAME,
+            ProviderErrorKind::Adapter,
+            format!("Reminder update returned invalid JSON: {error}"),
+        )
+    })?;
+
     Ok(AppleCommandResult {
-        id,
+        id: updated.id,
         ok: true,
-        message: "Updated reminder without opening Reminders.".to_string(),
+        message: format!(
+            "Updated reminder \"{}\"{} without opening Reminders.",
+            updated.title,
+            if updated.completed { " (completed)" } else { "" }
+        ),
     })
-}
-
-fn parse_date_for_provider(value: &str) -> Result<f64, ProviderError> {
-    let script = format!(
-        r#"import Foundation
-let formatter = DateFormatter()
-formatter.locale = Locale(identifier: "en_US_POSIX")
-formatter.dateFormat = "yyyy-MM-dd HH:mm"
-if let date = formatter.date(from: "{}") {{
-  print(date.timeIntervalSince1970)
-}} else {{
-  fputs("unsupported date format; use yyyy-MM-dd HH:mm for native reminder actions\n", stderr)
-  exit(2)
-}}
-"#,
-        escape_swift(value)
-    );
-    let stdout = run_swift_helper(PROVIDER_NAME, &script)?;
-    stdout
-        .trim()
-        .parse::<f64>()
-        .map_err(|error| ProviderError::new(PROVIDER_NAME, ProviderErrorKind::Adapter, format!("Reminder date parser returned invalid timestamp: {error}")))
-}
-
-fn reminders_create_swift(title: &str, due: Option<f64>, list_name: Option<&str>, notes: Option<&str>) -> String {
-    let due_block = due
-        .map(|timestamp| format!("reminder.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: Date(timeIntervalSince1970: {timestamp}))"))
-        .unwrap_or_default();
-    format!(
-        r#"import EventKit
-import Foundation
-
-let store = EKEventStore()
-let raw = EKEventStore.authorizationStatus(for: .reminder).rawValue
-guard raw == 3 || raw == 4 else {{
-  fputs("permission: Reminders write access is not authorized for Adaptive Surface\n", stderr)
-  exit(3)
-}}
-let reminder = EKReminder(eventStore: store)
-reminder.title = "{}"
-reminder.notes = "{}"
-let requestedList = "{}"
-if !requestedList.isEmpty, let calendar = store.calendars(for: .reminder).first(where: {{ $0.title == requestedList }}) {{
-  reminder.calendar = calendar
-}} else {{
-  reminder.calendar = store.defaultCalendarForNewReminders()
-}}
-{}
-try store.save(reminder, commit: true)
-print(reminder.calendarItemIdentifier)
-"#,
-        escape_swift(title),
-        escape_swift(notes.unwrap_or("")),
-        escape_swift(list_name.unwrap_or("")),
-        due_block
-    )
-}
-
-fn reminders_update_swift(id: &str, due: Option<f64>, completed: Option<bool>) -> String {
-    let due_block = due
-        .map(|timestamp| format!("reminder.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: Date(timeIntervalSince1970: {timestamp}))"))
-        .unwrap_or_default();
-    let completed_block = completed
-        .map(|value| format!("reminder.isCompleted = {}", if value { "true" } else { "false" }))
-        .unwrap_or_default();
-    format!(
-        r#"import EventKit
-import Foundation
-
-let store = EKEventStore()
-let raw = EKEventStore.authorizationStatus(for: .reminder).rawValue
-guard raw == 3 || raw == 4 else {{
-  fputs("permission: Reminders update access is not authorized for Adaptive Surface\n", stderr)
-  exit(3)
-}}
-guard let reminder = store.calendarItem(withIdentifier: "{}") as? EKReminder else {{
-  fputs("unavailable: reminder not found\n", stderr)
-  exit(4)
-}}
-{}
-{}
-try store.save(reminder, commit: true)
-print(reminder.calendarItemIdentifier)
-"#,
-        escape_swift(id),
-        due_block,
-        completed_block
-    )
-}
-
-fn escape_swift(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
 }

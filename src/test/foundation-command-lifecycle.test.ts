@@ -39,6 +39,7 @@ vi.mock("@/lib/context-api", () => ({
   createCalendarEvent: contextMocks.createCalendarEvent,
   createNote: contextMocks.createNote,
   createReminder: contextMocks.createReminder,
+  openMailCompose: vi.fn(async () => ({ id: "", ok: true, message: "opened draft in Mail" })),
 }));
 
 function surface(id: string, kind: SurfaceInstance["kind"], role: SurfaceInstance["role"]): SurfaceInstance {

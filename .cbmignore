@@ -1,0 +1,17 @@
+.git/
+node_modules/
+.npm-cache/
+dist/
+dist-ssr/
+target/
+src-tauri/target/
+src-tauri/gen/
+.codebase-memory/
+.codex/
+.DS_Store
+*.local
+.env
+.env.*
+package-lock.json
+Cargo.lock
+public/mediapipe/face_mesh/

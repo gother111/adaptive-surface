@@ -12,8 +12,16 @@ tldraw.
 - Dynamic `SurfaceRenderer` that renders JSON-backed surface configs.
 - Surface types: Brief, Canvas, Decision View, Approval Card, and Settings.
 - tldraw-powered editable canvas.
-- Floating microphone button using the Web Speech API with a runtime fallback
-  message.
+- Local voice dictation in the native app through an in-process
+  `SFSpeechRecognizer` + `AVAudioEngine` bridge (on-device recognition when
+  supported), with Web Speech as the browser-dev fallback.
+- Local intelligence through Ollama (`http://127.0.0.1:11434`): background
+  voice-intent refinement and streamed email drafting, with deterministic
+  template fallbacks when Ollama is not running.
+- Real approval-gated local actions: create Reminders and Calendar events
+  through the in-process EventKit bridge, create Notes via the
+  only-if-running AppleScript fallback, and "send" hand-back that opens a
+  pre-filled draft in Apple Mail (nothing is ever sent by the app).
 - Zustand store wired to live runtime-event projection and catch-up.
 - Rust control-plane service for finalized objective increments, durable
   accepted-run responses, dependency-aware task scheduling, runtime events,
@@ -52,6 +60,23 @@ cd adaptive-surface
 npm install
 ```
 
+## Set up local intelligence (Ollama)
+
+Adaptive Surface is local-first: all model calls go to an Ollama server on
+this Mac. Every flow degrades gracefully to deterministic templates when
+Ollama is not running, but drafting and intent refinement are much better
+with it.
+
+```bash
+brew install ollama        # or download from https://ollama.com
+ollama serve               # if not already running as a service
+ollama pull qwen3:4b       # a small, fast default; any instruct model works
+```
+
+The Settings surface shows detected models and lets you pick one. Override the
+server address with `ADAPTIVE_SURFACE_OLLAMA_BASE_URL` if it is not on
+`http://127.0.0.1:11434`.
+
 ## Run in development
 
 ```bash
@@ -59,7 +84,8 @@ npm run tauri:dev
 ```
 
 The app opens as a native macOS desktop window. Use `Cmd + Shift + Space` to
-toggle live dictation.
+toggle live dictation. On first use, macOS will prompt for Microphone and
+Speech Recognition permission (both attributed to Adaptive Surface itself).
 
 If you only want the web frontend during UI work:
 
@@ -81,31 +107,40 @@ npm run tauri:dev
 ```
 
 2. Click the large floating `Speak surface` microphone button, or press
-   `Cmd + Shift + Space`.
+   `Cmd + Shift + Space`. Approve the Microphone and Speech Recognition
+   prompts the first time.
 
 3. Try short phrases first:
 
 ```text
-Prepare a brief about the product launch
-Compare Notion and Linear in a table
-Help me decide between hiring now or waiting
-Catch me up on what changed since yesterday
-No, change it to a comparison table
+Draft an email to Sam about moving the launch to Friday
+Show my calendar for today
+Show recent emails
+Add a reminder to follow up with Jacob tomorrow at 10
+Make it warmer
+Send the email
+Approve
 ```
 
-4. Watch for three things:
+4. Watch for these things:
 
 - live transcript text appears while you are still speaking
-- the center surface morphs before the final transcript arrives
-- the mic panel shows the detected intent and first-partial latency
+- the center surface morphs before the final transcript arrives (a pause of
+  ~1.4 s commits the phrase)
+- with Ollama running, the email body streams in from the local model and
+  replaces the instant template
+- "Add a reminder … " previews an approval card; "Approve" actually creates
+  the reminder in Reminders and shows a receipt with reversibility notes
+- "Send the email" never sends: after "Approve", a pre-filled draft opens in
+  Apple Mail and you press Send yourself
 
-The current provider uses Web Speech interim results when available. The intent
-classifier is synchronous and local, so the app can show the first useful
-surface skeleton immediately after the first partial transcript arrives.
-
-Native macOS dictation is the next provider: add a Tauri plugin around
-`SFSpeechRecognizer` and `AVAudioEngine`, then emit partial/final dictation
-events into the same Zustand actions. See `src/voice/README.md`.
+In the native app, dictation uses the in-process `SFSpeechRecognizer` bridge
+(`src-tauri/src/native_helpers/speech_bridge.m`, commands in
+`src-tauri/src/speech.rs`); on-device recognition is used when the OS
+supports it. In a plain browser (`npm run dev`), Web Speech is used instead.
+The deterministic intent router runs synchronously, so the first surface
+skeleton appears immediately; local-model refinement runs in the background
+and never blocks rendering.
 
 ## Build a macOS app and DMG
 

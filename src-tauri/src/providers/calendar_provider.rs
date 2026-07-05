@@ -1,7 +1,6 @@
 use crate::apple::models::{AppleCalendarEvent, AppleCommandResult, CalendarQuery, CreateCalendarEventRequest};
 use crate::providers::eventkit_bridge;
 use crate::providers::provider_status::{ProviderError, ProviderErrorKind, ProviderStatus};
-use crate::providers::run_swift_helper;
 use serde::Deserialize;
 
 const PROVIDER_NAME: &str = "EventKitCalendarProvider";
@@ -42,84 +41,47 @@ pub fn list(query: CalendarQuery) -> Result<Vec<AppleCalendarEvent>, ProviderErr
         .collect())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeCreatedEvent {
+    id: String,
+    title: String,
+    calendar_name: String,
+    start_at: String,
+}
+
+/// Creates the event through the in-process EventKit bridge so the macOS
+/// permission grant applies to the Adaptive Surface process itself (the
+/// previous /usr/bin/swift helper ran out-of-process; see
+/// docs/debug/native-provider-root-cause.md).
 pub fn create(request: CreateCalendarEventRequest) -> Result<AppleCommandResult, ProviderError> {
     let title = request.title.trim();
     if title.is_empty() {
         return Err(ProviderError::new(PROVIDER_NAME, ProviderErrorKind::Unsupported, "Calendar event title is required."));
     }
 
-    let start = parse_date_for_provider(request.start_at.as_str())?;
-    let end = request
-        .end_at
-        .as_deref()
-        .map(parse_date_for_provider)
-        .transpose()?
-        .unwrap_or(start + 3600.0);
-    let source = calendar_create_swift(title, start, end, request.calendar_name.as_deref(), request.notes.as_deref());
-    let stdout = run_swift_helper(PROVIDER_NAME, &source)?;
-    let id = stdout.trim().trim_matches('"').to_string();
+    let stdout = eventkit_bridge::calendar_create_event_json(
+        title,
+        request.start_at.trim(),
+        request.end_at.as_deref().map(str::trim),
+        request.calendar_name.as_deref().map(str::trim),
+        request.notes.as_deref(),
+    )?;
+
+    let created: NativeCreatedEvent = serde_json::from_str(&stdout).map_err(|error| {
+        ProviderError::new(
+            PROVIDER_NAME,
+            ProviderErrorKind::Adapter,
+            format!("Calendar create returned invalid JSON: {error}"),
+        )
+    })?;
+
     Ok(AppleCommandResult {
-        id,
+        id: created.id,
         ok: true,
-        message: format!("Created calendar event \"{title}\" without opening Calendar."),
+        message: format!(
+            "Created calendar event \"{}\" in \"{}\" starting {} without opening Calendar.",
+            created.title, created.calendar_name, created.start_at
+        ),
     })
-}
-
-fn parse_date_for_provider(value: &str) -> Result<f64, ProviderError> {
-    let script = format!(
-        r#"import Foundation
-let formatter = DateFormatter()
-formatter.locale = Locale(identifier: "en_US_POSIX")
-formatter.dateFormat = "yyyy-MM-dd HH:mm"
-if let date = formatter.date(from: "{}") {{
-  print(date.timeIntervalSince1970)
-}} else {{
-  fputs("unsupported date format; use yyyy-MM-dd HH:mm for native create actions\n", stderr)
-  exit(2)
-}}
-"#,
-        escape_swift(value)
-    );
-    let stdout = run_swift_helper(PROVIDER_NAME, &script)?;
-    stdout
-        .trim()
-        .parse::<f64>()
-        .map_err(|error| ProviderError::new(PROVIDER_NAME, ProviderErrorKind::Adapter, format!("Calendar date parser returned invalid timestamp: {error}")))
-}
-
-fn calendar_create_swift(title: &str, start: f64, end: f64, calendar_name: Option<&str>, notes: Option<&str>) -> String {
-    format!(
-        r#"import EventKit
-import Foundation
-
-let store = EKEventStore()
-let raw = EKEventStore.authorizationStatus(for: .event).rawValue
-guard raw == 3 || raw == 4 else {{
-  fputs("permission: Calendar write access is not authorized for Adaptive Surface\n", stderr)
-  exit(3)
-}}
-let event = EKEvent(eventStore: store)
-event.title = "{}"
-event.startDate = Date(timeIntervalSince1970: {})
-event.endDate = Date(timeIntervalSince1970: {})
-event.notes = "{}"
-let requestedCalendar = "{}"
-if !requestedCalendar.isEmpty, let calendar = store.calendars(for: .event).first(where: {{ $0.title == requestedCalendar }}) {{
-  event.calendar = calendar
-}} else {{
-  event.calendar = store.defaultCalendarForNewEvents
-}}
-try store.save(event, span: .thisEvent, commit: true)
-print(event.eventIdentifier ?? "")
-"#,
-        escape_swift(title),
-        start,
-        end,
-        escape_swift(notes.unwrap_or("")),
-        escape_swift(calendar_name.unwrap_or(""))
-    )
-}
-
-fn escape_swift(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
 }

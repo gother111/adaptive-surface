@@ -4,12 +4,10 @@ import type { ModelIntentRefinement } from "@/types/model-intent";
 const MIN_CONFIDENCE_FOR_ROUTING = 0.52;
 const MAX_ROUTED_UTTERANCE_LENGTH = 700;
 
+// The local model (Ollama) is the only model provider. Refinement never blocks
+// routing because deterministic routing always runs first (D6).
 export function shouldAttemptModelRouting(settings: IntegrationSettings, isDesktopRuntime: boolean) {
-  return (
-    isDesktopRuntime &&
-    settings.modelIntentRoutingEnabled &&
-    settings.selectedModel.toLowerCase().includes("deepseek")
-  );
+  return isDesktopRuntime && settings.modelIntentRoutingEnabled;
 }
 
 export function selectRoutedUtterance(original: string, refinement: ModelIntentRefinement | null) {

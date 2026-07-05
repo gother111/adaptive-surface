@@ -111,6 +111,7 @@ vi.mock("@/lib/context-api", () => ({
   createCalendarEvent: vi.fn(async () => ({ ok: true, message: "created" })),
   createNote: vi.fn(async () => ({ ok: true, message: "created" })),
   createReminder: vi.fn(async () => ({ ok: true, message: "created" })),
+  openMailCompose: vi.fn(async () => ({ id: "", ok: true, message: "opened draft in Mail" })),
 }));
 
 interface QualityScenario {

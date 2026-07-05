@@ -42,7 +42,7 @@ export function FloatingMicButton() {
         )}
         onClick={() => {
           if (!supported) {
-            toast.info("Voice input needs the native macOS Speech bridge next, or a local Whisper provider.");
+            toast.info("Dictation is unavailable in this browser. Run the native app (npm run tauri:dev) for local macOS dictation.");
           }
           toggle();
         }}

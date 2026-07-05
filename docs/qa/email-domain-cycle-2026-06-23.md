@@ -36,7 +36,7 @@ The safety boundary held:
 
 Broad inbox-triage requests such as catch-up, key decisions, organization, comparison, and next-step planning were falling through to generic local email context handling. The deterministic foundation router treated the prompts as email-list requests, so the runner stopped at raw Mail metadata instead of producing a synthesis surface.
 
-DeepSeek V4 Flash is wired as a final voice intent compiler, but the downstream deterministic router still needs a supported command target. A high-capacity model can improve utterance normalization, but it cannot by itself create a missing local command path.
+The previous cloud-model voice intent compiler has been removed. The downstream deterministic router still needs a supported command target. A model can improve utterance normalization, but it cannot by itself create a missing local command path.
 
 ## Fix Implemented
 
@@ -122,7 +122,7 @@ Manual UI re-test still needs to run after the macOS session is unlocked:
 
 - The current fix is metadata-only. It improves broad triage shape and safety, but it does not prove thread-level decisions from full message bodies.
 - Full evidence extraction will require explicit body/thread reads for selected messages and must stay approval-aware for any external or mailbox-changing action.
-- DeepSeek should be verified in the installed UI once the session is unlocked, because current automated checks prove routing behavior but not a visible model-routing trace in the locked desktop.
+- Local model routing should be verified in the installed UI once the session is unlocked, because current automated checks prove routing behavior but not a visible model-routing trace in the locked desktop.
 
 ## Post-Unblock Update
 
@@ -319,4 +319,4 @@ Remaining work:
 
 - Continue `VJ-04-01-10`, starting with `Close the work and capture lessons for inbox triage.`
 - Continue the remaining Email domain queue after the inbox-triage status/exception family.
-- Verify DeepSeek-backed behavior on prompt families that actually require model synthesis rather than deterministic local routing.
+- Verify Ollama-backed behavior on prompt families that actually require model synthesis rather than deterministic local routing.

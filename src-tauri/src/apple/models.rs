@@ -102,6 +102,14 @@ pub struct CreateNoteRequest {
     pub folder_name: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailComposeRequest {
+    pub to: Option<String>,
+    pub subject: String,
+    pub body: String,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppleCalendarEvent {

@@ -7,6 +7,7 @@ import {
   loadMailMessages,
   loadNotes,
   loadReminders,
+  openMailCompose,
   readLocalFile,
   readMailMessage,
   readNote,
@@ -17,7 +18,7 @@ import { analyzeEmailMessage } from "@/local-context/email-analysis";
 import { mergeCapabilityDiagnostics } from "@/local-context/capability-registry";
 import type { FoundationCommand, FoundationCommandMemory, PendingApproval } from "@/local-context/work-command-types";
 import { assignWorkspaceLayout, shouldCommandBecomePrimary } from "@/workspace/layout/workspace-layout-engine";
-import type { AppleCalendarEvent, AppleMailMessage, AppleNotePreview, AppleReminder } from "@/types/context";
+import type { AppleCalendarEvent, AppleMailMessage, AppleNotePreview, AppleReminder, FileSearchQuery } from "@/types/context";
 import type { FoundationSurfaceProps, SurfaceInstance, WorkspacePatch, WorkspaceSession } from "@/workspace/types";
 
 export interface FoundationCommandRunResult {
@@ -367,7 +368,7 @@ export async function runFoundationCommand(
       }
       case "show_files":
       case "search_files": {
-        const files = await withTimeout(searchLocalFiles(command.payload), command.adapter);
+        const files = await withTimeout(searchLocalFiles(command.payload as FileSearchQuery), command.adapter);
         return result(session, command, { ...memory, latestFilePath: files[0]?.path }, {
           title: command.kind === "show_files" ? `Files from ${command.payload.root ?? "trusted roots"}` : "File search",
           status: files.length ? "available" : "empty",
@@ -789,17 +790,33 @@ async function approvePendingAction(
         ? await createCalendarEvent(pending.request)
         : pending.kind === "create_reminder"
           ? await createReminder(pending.request)
-          : await createNote(pending.request);
+          : pending.kind === "open_mail_compose"
+            ? await openMailCompose(pending.request)
+            : await createNote(pending.request);
+
+    const receiptSurfaceKind =
+      pending.kind === "create_note"
+        ? "note_detail"
+        : pending.kind === "create_reminder"
+          ? "reminder_list"
+          : pending.kind === "open_mail_compose"
+            ? "approval"
+            : "calendar_day";
 
     return {
       memory: { ...memory, pendingApproval: undefined },
-      patches: surfacePatches(session, pending.kind === "create_note" ? "note_detail" : pending.kind === "create_reminder" ? "reminder_list" : "calendar_day", {
+      patches: surfacePatches(session, receiptSurfaceKind, {
         title: "Approved action completed",
         status: response.ok ? "available" : "adapter_error",
         command: pending.utterance,
         adapter: pending.kind,
+        didOpenExternalApp: pending.kind === "open_mail_compose",
         summary: response.message,
-        detail: { ...response },
+        detail: {
+          ...response,
+          reversibility: receiptReversibility(pending.kind),
+          executedAt: new Date().toISOString(),
+        },
       }, command.utterance, command.layoutPreference),
     };
   } catch (error) {
@@ -807,6 +824,19 @@ async function approvePendingAction(
       memory,
       patches: surfacePatches(session, "command_error", errorProps({ ...command, adapter: pending.kind }, error), command.utterance, command.layoutPreference),
     };
+  }
+}
+
+function receiptReversibility(kind: PendingApproval["kind"]): string {
+  switch (kind) {
+    case "create_calendar_event":
+      return "Reversible: delete the event in Calendar.";
+    case "create_reminder":
+      return "Reversible: delete the reminder in Reminders.";
+    case "create_note":
+      return "Reversible: delete the note in Notes.";
+    case "open_mail_compose":
+      return "Nothing was sent. Close the draft in Mail to discard it.";
   }
 }
 

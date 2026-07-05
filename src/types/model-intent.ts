@@ -1,27 +1,6 @@
 import type { ObjectiveKind, ObjectiveRouteKind } from "@/objectives/objective-types";
 import type { SurfaceKind } from "@/types/surface";
 
-export type ModelProviderStatusKind = "ready" | "not_configured" | "unavailable";
-
-export interface ModelProviderStatus {
-  provider: "deepseek-v4-flash";
-  model: string;
-  baseUrl: string;
-  configured: boolean;
-  status: ModelProviderStatusKind;
-  keySource: string | null;
-  message: string;
-}
-
-export interface ModelIntentRefineRequest {
-  transcript: string;
-  localIntentTitle?: string | null;
-  localIntentKind?: string | null;
-  activeObjectiveKind?: ObjectiveKind | null;
-  activeSurfaceKind?: SurfaceKind | string | null;
-  selectedModel?: string | null;
-}
-
 export type ModelIntentRefinementStatus =
   | "used"
   | "not_configured"
@@ -30,7 +9,7 @@ export type ModelIntentRefinementStatus =
 
 export interface ModelIntentRefinement {
   status: ModelIntentRefinementStatus;
-  provider: "deepseek-v4-flash";
+  provider: "ollama";
   model: string;
   routedUtterance: string | null;
   objectiveKind: ObjectiveKind | "unknown";
@@ -41,11 +20,55 @@ export interface ModelIntentRefinement {
   warnings: string[];
 }
 
+export interface LocalModelInfo {
+  name: string;
+  parameterSize?: string | null;
+  family?: string | null;
+}
+
+/** Status of the local Ollama server (the primary intelligence provider). */
+export interface LocalModelStatus {
+  provider: "ollama";
+  reachable: boolean;
+  baseUrl: string;
+  models: LocalModelInfo[];
+  preferredModel: string | null;
+  message: string;
+}
+
+export interface LocalIntentRefineRequest {
+  transcript: string;
+  localIntentTitle?: string | null;
+  localIntentKind?: string | null;
+  activeObjectiveKind?: ObjectiveKind | null;
+  activeSurfaceKind?: SurfaceKind | string | null;
+  model?: string | null;
+}
+
+export type GenerateSurfaceTextKind = "email_body" | "email_transform" | "summary";
+
+export interface GenerateSurfaceTextRequest {
+  requestId: string;
+  kind: GenerateSurfaceTextKind;
+  instruction: string;
+  model?: string | null;
+  currentText?: string | null;
+  context?: string | null;
+}
+
+export interface GenerateChunkPayload {
+  requestId: string;
+  delta: string;
+  done: boolean;
+  truncated: boolean;
+  error?: string;
+}
+
 export interface ModelRoutingState {
   enabled: boolean;
   phase: "idle" | "checking" | "routing" | "used" | "fallback" | "error";
   requestId: string | null;
-  providerStatus: ModelProviderStatus;
+  localModel: LocalModelStatus | null;
   lastRefinement: ModelIntentRefinement | null;
   lastError: string | null;
 }

@@ -246,6 +246,236 @@ char *adaptive_eventkit_status_json(bool reminders, char **errorOut) {
   }
 }
 
+// Accepts ISO-8601 (e.g. 2026-07-03T10:00:00Z) or local "yyyy-MM-dd HH:mm".
+static NSDate *ASParseFlexibleDate(NSString *value) {
+  if (value == nil || value.length == 0) {
+    return nil;
+  }
+  static NSISO8601DateFormatter *isoFormatter = nil;
+  static NSDateFormatter *simpleFormatter = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    isoFormatter = [[NSISO8601DateFormatter alloc] init];
+    simpleFormatter = [[NSDateFormatter alloc] init];
+    simpleFormatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    simpleFormatter.dateFormat = @"yyyy-MM-dd HH:mm";
+    simpleFormatter.timeZone = [NSTimeZone localTimeZone];
+  });
+  NSDate *date = [isoFormatter dateFromString:value];
+  if (date == nil) {
+    date = [simpleFormatter dateFromString:value];
+  }
+  return date;
+}
+
+static NSString *ASStringFromC(const char *value) {
+  if (value == NULL) {
+    return @"";
+  }
+  NSString *converted = [NSString stringWithUTF8String:value];
+  return converted ?: @"";
+}
+
+static EKCalendar *ASFindCalendar(EKEventStore *store, EKEntityType entityType, NSString *requestedName) {
+  if (requestedName.length > 0) {
+    for (EKCalendar *calendar in [store calendarsForEntityType:entityType]) {
+      if ([calendar.title isEqualToString:requestedName]) {
+        return calendar;
+      }
+    }
+  }
+  if (entityType == EKEntityTypeReminder) {
+    return [store defaultCalendarForNewReminders];
+  }
+  return store.defaultCalendarForNewEvents;
+}
+
+// In-process EventKit writes. These exist because the previous write path
+// compiled ad-hoc Swift helpers through /usr/bin/swift, and macOS privacy
+// grants do not reliably extend to helper processes (see
+// docs/debug/native-provider-root-cause.md). Reads and writes now share the
+// same in-process permission story.
+
+char *adaptive_calendar_create_event_json(const char *title, const char *startAt, const char *endAt, const char *calendarName, const char *notes, char **errorOut) {
+  @autoreleasepool {
+    EKEventStore *store = [[EKEventStore alloc] init];
+    if (!ASEnsureAccess(EKEntityTypeEvent, store, errorOut)) {
+      return NULL;
+    }
+
+    NSString *titleValue = ASStringFromC(title);
+    if (titleValue.length == 0) {
+      if (errorOut != NULL) {
+        *errorOut = ASCopyCString(@"unsupported: Calendar event title is required.");
+      }
+      return NULL;
+    }
+
+    NSDate *start = ASParseFlexibleDate(ASStringFromC(startAt));
+    if (start == nil) {
+      if (errorOut != NULL) {
+        *errorOut = ASCopyCString(@"unsupported: Calendar start date must be ISO-8601 or yyyy-MM-dd HH:mm.");
+      }
+      return NULL;
+    }
+    NSDate *end = ASParseFlexibleDate(ASStringFromC(endAt));
+    if (end == nil || [end compare:start] != NSOrderedDescending) {
+      end = [start dateByAddingTimeInterval:3600];
+    }
+
+    EKCalendar *calendar = ASFindCalendar(store, EKEntityTypeEvent, ASStringFromC(calendarName));
+    if (calendar == nil) {
+      if (errorOut != NULL) {
+        *errorOut = ASCopyCString(@"unavailable: No writable calendar was found for new events.");
+      }
+      return NULL;
+    }
+
+    EKEvent *event = [EKEvent eventWithEventStore:store];
+    event.title = titleValue;
+    event.startDate = start;
+    event.endDate = end;
+    event.calendar = calendar;
+    NSString *notesValue = ASStringFromC(notes);
+    if (notesValue.length > 0) {
+      event.notes = notesValue;
+    }
+
+    NSError *saveError = nil;
+    if (![store saveEvent:event span:EKSpanThisEvent commit:YES error:&saveError]) {
+      if (errorOut != NULL) {
+        *errorOut = ASCopyCString([NSString stringWithFormat:@"adapter: Calendar event save failed: %@", saveError.localizedDescription ?: @"unknown error"]);
+      }
+      return NULL;
+    }
+
+    return ASCopyJSON(@{
+      @"id": event.eventIdentifier ?: @"",
+      @"title": titleValue,
+      @"calendarName": calendar.title ?: @"Calendar",
+      @"startAt": ASISODate(start) ?: @"",
+      @"endAt": ASISODate(end) ?: @"",
+    }, errorOut);
+  }
+}
+
+char *adaptive_reminder_create_json(const char *title, const char *dueAt, const char *listName, const char *notes, char **errorOut) {
+  @autoreleasepool {
+    EKEventStore *store = [[EKEventStore alloc] init];
+    if (!ASEnsureAccess(EKEntityTypeReminder, store, errorOut)) {
+      return NULL;
+    }
+
+    NSString *titleValue = ASStringFromC(title);
+    if (titleValue.length == 0) {
+      if (errorOut != NULL) {
+        *errorOut = ASCopyCString(@"unsupported: Reminder title is required.");
+      }
+      return NULL;
+    }
+
+    NSString *dueValue = ASStringFromC(dueAt);
+    NSDate *due = ASParseFlexibleDate(dueValue);
+    if (dueValue.length > 0 && due == nil) {
+      if (errorOut != NULL) {
+        *errorOut = ASCopyCString(@"unsupported: Reminder due date must be ISO-8601 or yyyy-MM-dd HH:mm.");
+      }
+      return NULL;
+    }
+
+    EKCalendar *calendar = ASFindCalendar(store, EKEntityTypeReminder, ASStringFromC(listName));
+    if (calendar == nil) {
+      if (errorOut != NULL) {
+        *errorOut = ASCopyCString(@"unavailable: No writable reminders list was found.");
+      }
+      return NULL;
+    }
+
+    EKReminder *reminder = [EKReminder reminderWithEventStore:store];
+    reminder.title = titleValue;
+    reminder.calendar = calendar;
+    NSString *notesValue = ASStringFromC(notes);
+    if (notesValue.length > 0) {
+      reminder.notes = notesValue;
+    }
+    if (due != nil) {
+      NSCalendar *systemCalendar = [NSCalendar currentCalendar];
+      reminder.dueDateComponents = [systemCalendar
+        components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute)
+          fromDate:due];
+    }
+
+    NSError *saveError = nil;
+    if (![store saveReminder:reminder commit:YES error:&saveError]) {
+      if (errorOut != NULL) {
+        *errorOut = ASCopyCString([NSString stringWithFormat:@"adapter: Reminder save failed: %@", saveError.localizedDescription ?: @"unknown error"]);
+      }
+      return NULL;
+    }
+
+    return ASCopyJSON(@{
+      @"id": reminder.calendarItemIdentifier ?: @"",
+      @"title": titleValue,
+      @"listName": calendar.title ?: @"Reminders",
+      @"dueAt": dueValue.length > 0 ? (ASISODate(due) ?: @"") : @"",
+    }, errorOut);
+  }
+}
+
+// completedFlag: -1 leaves completion unchanged, 0 marks incomplete, 1 marks complete.
+char *adaptive_reminder_update_json(const char *reminderId, const char *dueAt, int completedFlag, char **errorOut) {
+  @autoreleasepool {
+    EKEventStore *store = [[EKEventStore alloc] init];
+    if (!ASEnsureAccess(EKEntityTypeReminder, store, errorOut)) {
+      return NULL;
+    }
+
+    NSString *idValue = ASStringFromC(reminderId);
+    EKCalendarItem *item = idValue.length > 0 ? [store calendarItemWithIdentifier:idValue] : nil;
+    if (item == nil || ![item isKindOfClass:[EKReminder class]]) {
+      if (errorOut != NULL) {
+        *errorOut = ASCopyCString(@"unavailable: Reminder not found for the given identifier.");
+      }
+      return NULL;
+    }
+    EKReminder *reminder = (EKReminder *)item;
+
+    NSString *dueValue = ASStringFromC(dueAt);
+    if (dueValue.length > 0) {
+      NSDate *due = ASParseFlexibleDate(dueValue);
+      if (due == nil) {
+        if (errorOut != NULL) {
+          *errorOut = ASCopyCString(@"unsupported: Reminder due date must be ISO-8601 or yyyy-MM-dd HH:mm.");
+        }
+        return NULL;
+      }
+      NSCalendar *systemCalendar = [NSCalendar currentCalendar];
+      reminder.dueDateComponents = [systemCalendar
+        components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute)
+          fromDate:due];
+    }
+    if (completedFlag == 0) {
+      reminder.completed = NO;
+    } else if (completedFlag == 1) {
+      reminder.completed = YES;
+    }
+
+    NSError *saveError = nil;
+    if (![store saveReminder:reminder commit:YES error:&saveError]) {
+      if (errorOut != NULL) {
+        *errorOut = ASCopyCString([NSString stringWithFormat:@"adapter: Reminder update failed: %@", saveError.localizedDescription ?: @"unknown error"]);
+      }
+      return NULL;
+    }
+
+    return ASCopyJSON(@{
+      @"id": reminder.calendarItemIdentifier ?: @"",
+      @"title": reminder.title ?: @"",
+      @"completed": @(reminder.completed),
+    }, errorOut);
+  }
+}
+
 void adaptive_eventkit_free(char *value) {
   if (value != NULL) {
     free(value);
