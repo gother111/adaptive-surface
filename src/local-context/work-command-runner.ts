@@ -395,6 +395,7 @@ export async function runFoundationCommand(
               ? `${results.length} Context Fabric results returned from ${retrieval.plan.steps.length} planned steps.`
               : "Context Fabric returned no matching indexed results.",
             detail: contextRetrievalDetail(intent, retrieval),
+            retrieval,
             items: results.map(contextSearchResultItem),
           });
         } catch (error) {

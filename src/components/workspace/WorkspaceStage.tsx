@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { GazeTarget } from "@/gaze/react/GazeTarget";
+import { SearchWorkspace } from "@/surfaces/search/SearchWorkspace";
 import { WorkspaceGrid } from "@/components/workspace/WorkspaceGrid";
 import type {
   CalendarPanelProps,
@@ -143,6 +144,10 @@ function renderWorkspaceSurface(surface: SurfaceInstance) {
 
   if (surface.kind === "chart") {
     return <ChartFrame props={surface.props as unknown as ChartFrameProps} />;
+  }
+
+  if (surface.kind === "search_results") {
+    return <SearchWorkspace props={surface.props} />;
   }
 
   if (isFoundationSurface(surface.kind)) {

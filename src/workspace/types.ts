@@ -1,3 +1,5 @@
+import type { CompiledRetrieval } from "@/context-fabric/types";
+
 export type SurfaceKind =
   | "email_draft"
   | "calendar"
@@ -251,6 +253,7 @@ export interface FoundationSurfaceProps {
   error?: string | null;
   permissionHint?: string;
   suggestedNextAction?: string;
+  retrieval?: CompiledRetrieval;
   approval?: {
     actionId: string;
     label: string;
