@@ -139,6 +139,26 @@ export interface BrowserBridgeStatus {
   effectiveLevel: PermissionLevel;
 }
 
+export type CalendarSyncRunStatus = "queued" | "running" | "completed" | "failed";
+
+export interface CalendarSyncSummary {
+  fetched: number;
+  indexed: number;
+  updated: number;
+  removed: number;
+  durationMs: number;
+}
+
+export interface CalendarSyncRunState {
+  runId: string;
+  sourceId: string;
+  status: CalendarSyncRunStatus;
+  startedAt: number;
+  completedAt: number | null;
+  lastSummary: CalendarSyncSummary | null;
+  error: string | null;
+}
+
 export interface SourceReadiness {
   source: ContextSource;
   effectiveLevel: PermissionLevel;

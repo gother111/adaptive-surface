@@ -3,6 +3,7 @@ import { isTauriRuntime } from "@/lib/tauri";
 import type {
   ContextQuery,
   BrowserBridgeStatus,
+  CalendarSyncRunState,
   ContextSourceWithGrantLevel,
   EnrichRunState,
   ExtractRunState,
@@ -63,6 +64,16 @@ export async function contextRevealPairingToken(): Promise<string> {
 export async function contextRotatePairingToken(): Promise<string> {
   ensureTauri("Browser bridge pairing token rotation is available only inside the Tauri desktop runtime.");
   return invoke<string>("context_rotate_pairing_token");
+}
+
+export async function contextSyncCalendar(): Promise<string> {
+  ensureTauri("Calendar sync is available only inside the Tauri desktop runtime.");
+  return invoke<string>("context_sync_calendar");
+}
+
+export async function contextGetCalendarSyncStatus(): Promise<CalendarSyncRunState | null> {
+  ensureTauri("Calendar sync status is available only inside the Tauri desktop runtime.");
+  return invoke<CalendarSyncRunState | null>("context_get_calendar_sync_status");
 }
 
 export async function contextRegisterFolderSource(path: string): Promise<FolderSourceRegistration> {

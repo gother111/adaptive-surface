@@ -472,6 +472,24 @@ fn context_reveal_pairing_token(
 }
 
 #[tauri::command]
+fn context_sync_calendar(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<String, String> {
+    state
+        .start_calendar_sync()
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_get_calendar_sync_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<Option<contextd::CalendarSyncRunState>, String> {
+    state
+        .get_calendar_sync_status()
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_register_folder_source(
     state: tauri::State<'_, contextd::ContextdService>,
     path: String,
@@ -660,6 +678,8 @@ pub fn run() {
             context_get_browser_bridge_status,
             context_rotate_pairing_token,
             context_reveal_pairing_token,
+            context_sync_calendar,
+            context_get_calendar_sync_status,
             context_register_folder_source,
             context_index_source,
             context_get_index_status,

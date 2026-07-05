@@ -1,5 +1,6 @@
 pub mod audit_log;
 pub mod browser_bridge;
+pub mod calendar_adapter;
 pub mod context_compiler;
 pub mod context_index;
 pub mod extractors;
@@ -15,6 +16,7 @@ pub use context_index::{
     ContextEvidence, ContextObject, ContextObjectFreshness, ContextObjectPrivacy,
     ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource, ContextObjectTime,
 };
+pub use calendar_adapter::{CalendarSyncRunState, CalendarSyncRunStatus, CalendarSyncSummary};
 pub use context_compiler::{
     CompiledRetrieval, PlanStep, RetrievalIntent, RetrievalPlan, RetrievalSurfaceHint,
     RetrievalTimeConstraint, RetrievalTimeConstraintKind, RetrieveTargetKind,
@@ -76,6 +78,7 @@ pub struct ContextdService {
     index: Mutex<ContextIndex>,
     index_path: Option<PathBuf>,
     index_run_registry: file_indexer::IndexRunRegistry,
+    calendar_sync_registry: calendar_adapter::CalendarSyncRegistry,
     extract_run_registry: extractors::ExtractRunRegistry,
     enrich_run_registry: metadata_spotlight::EnrichRunRegistry,
     watcher_manager: fs_events::WatcherManager,
@@ -98,6 +101,7 @@ impl ContextdService {
             index: Mutex::new(ContextIndex::open(path.clone())?),
             index_path: Some(path),
             index_run_registry: file_indexer::new_run_registry(),
+            calendar_sync_registry: calendar_adapter::new_sync_registry(),
             extract_run_registry: extractors::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),
             watcher_manager: fs_events::WatcherManager::new(),
@@ -113,6 +117,7 @@ impl ContextdService {
             ),
             index_path: None,
             index_run_registry: file_indexer::new_run_registry(),
+            calendar_sync_registry: calendar_adapter::new_sync_registry(),
             extract_run_registry: extractors::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),
             watcher_manager: fs_events::WatcherManager::new(),

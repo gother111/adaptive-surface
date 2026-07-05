@@ -203,11 +203,13 @@ fn append_filters(sql: &mut String, params: &mut Vec<SqlValue>, query: &ContextQ
     }
 
     if let Some(modified_after) = query.modified_after {
-        sql.push_str(" and o.modified_at >= ?");
+        sql.push_str(" and (o.modified_at >= ? or (o.kind = 'event' and o.event_start >= ?))");
+        params.push(SqlValue::Integer(modified_after as i64));
         params.push(SqlValue::Integer(modified_after as i64));
     }
     if let Some(modified_before) = query.modified_before {
-        sql.push_str(" and o.modified_at <= ?");
+        sql.push_str(" and (o.modified_at <= ? or (o.kind = 'event' and o.event_start <= ?))");
+        params.push(SqlValue::Integer(modified_before as i64));
         params.push(SqlValue::Integer(modified_before as i64));
     }
     if let Some(used_after) = query.used_after {

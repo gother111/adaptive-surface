@@ -25,13 +25,16 @@ import {
   contextListGrants,
   contextListSources,
   contextGetBrowserBridgeStatus,
+  contextGetCalendarSyncStatus,
   contextRevealPairingToken,
   contextRevokePermission,
   contextRotatePairingToken,
+  contextSyncCalendar,
 } from "@/context-fabric/fabric-api";
 import {
   PermissionLevel,
   type BrowserBridgeStatus,
+  type CalendarSyncRunState,
   type ContextSourceWithGrantLevel,
   type PermissionGrantRecord,
 } from "@/context-fabric/types";
@@ -93,6 +96,10 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const [browserBridgeError, setBrowserBridgeError] = useState<string | null>(null);
   const [browserBridgeToken, setBrowserBridgeToken] = useState<string | null>(null);
   const [browserBridgeTokenAction, setBrowserBridgeTokenAction] = useState<"reveal" | "rotate" | null>(null);
+  const [calendarSyncStatus, setCalendarSyncStatus] = useState<CalendarSyncRunState | null>(null);
+  const [calendarSyncState, setCalendarSyncState] = useState<LoadState>("idle");
+  const [calendarSyncError, setCalendarSyncError] = useState<string | null>(null);
+  const [calendarSyncAction, setCalendarSyncAction] = useState(false);
 
   useEffect(() => {
     void refreshLocalPreview();
@@ -105,6 +112,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   useEffect(() => {
     void refreshContextFabricSources();
     void refreshBrowserBridgeStatus();
+    void refreshCalendarSyncStatus();
     // The desktop runtime flag is fixed for the lifetime of the app session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -200,6 +208,47 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     } catch (error) {
       setBrowserBridgeState("error");
       setBrowserBridgeError(error instanceof Error ? error.message : "Failed to load browser bridge status.");
+    }
+  }
+
+  async function refreshCalendarSyncStatus() {
+    if (!desktopRuntime) {
+      setCalendarSyncState("idle");
+      setCalendarSyncError(null);
+      return;
+    }
+
+    setCalendarSyncState("loading");
+    setCalendarSyncError(null);
+
+    try {
+      const status = await contextGetCalendarSyncStatus();
+      setCalendarSyncStatus(status);
+      setCalendarSyncState("success");
+    } catch (error) {
+      setCalendarSyncState("error");
+      setCalendarSyncError(error instanceof Error ? error.message : "Failed to load Calendar sync status.");
+    }
+  }
+
+  async function syncCalendarNow() {
+    setCalendarSyncAction(true);
+    setCalendarSyncError(null);
+
+    try {
+      await contextSyncCalendar();
+      await Promise.all([
+        refreshCalendarSyncStatus(),
+        refreshContextFabricSources(),
+      ]);
+    } catch (error) {
+      setCalendarSyncError(error instanceof Error ? error.message : "Failed to start Calendar sync.");
+      await Promise.all([
+        refreshCalendarSyncStatus(),
+        refreshContextFabricSources(),
+      ]);
+    } finally {
+      setCalendarSyncAction(false);
     }
   }
 
@@ -435,10 +484,11 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
                 onClick={() => {
                   void refreshContextFabricSources();
                   void refreshBrowserBridgeStatus();
+                  void refreshCalendarSyncStatus();
                 }}
-                disabled={fabricState === "loading" || browserBridgeState === "loading"}
+                disabled={fabricState === "loading" || browserBridgeState === "loading" || calendarSyncState === "loading"}
               >
-                <RefreshCw className={fabricState === "loading" || browserBridgeState === "loading" ? "animate-spin" : undefined} />
+                <RefreshCw className={fabricState === "loading" || browserBridgeState === "loading" || calendarSyncState === "loading" ? "animate-spin" : undefined} />
                 Refresh sources
               </Button>
             ) : null}
@@ -458,6 +508,15 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               onRefresh={() => void refreshBrowserBridgeStatus()}
               onReveal={() => void revealBrowserBridgeToken()}
               onRotate={() => void rotateBrowserBridgeToken()}
+            />
+            <CalendarSyncRow
+              source={fabricSources.find((item) => item.source.id === "app:com.apple.iCal") ?? null}
+              status={calendarSyncStatus}
+              state={calendarSyncState}
+              error={calendarSyncError}
+              actionPending={calendarSyncAction}
+              onRefresh={() => void refreshCalendarSyncStatus()}
+              onSync={() => void syncCalendarNow()}
             />
 
             {fabricSources.length ? (
@@ -842,6 +901,80 @@ function BrowserBridgeRow({
   );
 }
 
+function CalendarSyncRow({
+  source,
+  status,
+  state,
+  error,
+  actionPending,
+  onRefresh,
+  onSync,
+}: {
+  source: ContextSourceWithGrantLevel | null;
+  status: CalendarSyncRunState | null;
+  state: LoadState;
+  error: string | null;
+  actionPending: boolean;
+  onRefresh: () => void;
+  onSync: () => void;
+}) {
+  const effectiveLevel = source?.effectiveLevel ?? PermissionLevel.Detected;
+  const isRunning = actionPending || status?.status === "queued" || status?.status === "running";
+  const summary = status?.lastSummary ?? null;
+
+  return (
+    <article className="mt-5 surface-subpanel p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-medium">Calendar</p>
+            <Badge variant={effectiveLevel >= PermissionLevel.Preview ? "secondary" : "outline"}>
+              {labelForPermissionLevel(effectiveLevel)}
+            </Badge>
+            {status ? <Badge variant="outline">{labelForCalendarSyncStatus(status.status)}</Badge> : null}
+          </div>
+          <p className="mt-1 text-sm leading-5 text-muted-foreground">
+            {source
+              ? `${source.source.label} | ${shortenPath(source.source.id)}`
+              : "app:com.apple.iCal"}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="secondary" size="sm" onClick={onSync} disabled={isRunning}>
+            <RefreshCw className={isRunning ? "animate-spin" : undefined} />
+            Sync now
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={onRefresh} disabled={state === "loading"}>
+            <RefreshCw className={state === "loading" ? "animate-spin" : undefined} />
+            Refresh
+          </Button>
+          <StatusBadge state={state} />
+        </div>
+      </div>
+
+      {summary ? (
+        <div className="mt-4 grid gap-3 text-sm md:grid-cols-5">
+          <MetricPill label="Fetched" value={summary.fetched.toLocaleString()} />
+          <MetricPill label="Indexed" value={summary.indexed.toLocaleString()} />
+          <MetricPill label="Updated" value={summary.updated.toLocaleString()} />
+          <MetricPill label="Removed" value={summary.removed.toLocaleString()} />
+          <MetricPill label="Duration" value={`${summary.durationMs.toLocaleString()}ms`} />
+        </div>
+      ) : (
+        <p className="mt-4 text-sm text-muted-foreground">No sync summary yet.</p>
+      )}
+
+      {status?.completedAt ? (
+        <p className="mt-3 text-xs text-muted-foreground">
+          Last completed {new Date(status.completedAt).toLocaleString()}
+        </p>
+      ) : null}
+      {status?.error ? <p className="mt-3 text-sm text-destructive">{status.error}</p> : null}
+      {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
+    </article>
+  );
+}
+
 function FabricSourceCard({
   item,
   grants,
@@ -904,6 +1037,15 @@ function FabricSourceCard({
         )}
       </div>
     </article>
+  );
+}
+
+function MetricPill({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="surface-row p-3">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="mt-1 text-sm font-medium text-foreground">{value}</p>
+    </div>
   );
 }
 
@@ -1074,6 +1216,19 @@ function labelForPermissionLevel(level: PermissionLevel) {
       return "Live context";
     case PermissionLevel.Action:
       return "Action";
+  }
+}
+
+function labelForCalendarSyncStatus(status: CalendarSyncRunState["status"]) {
+  switch (status) {
+    case "queued":
+      return "Queued";
+    case "running":
+      return "Running";
+    case "completed":
+      return "Synced";
+    case "failed":
+      return "Failed";
   }
 }
 
