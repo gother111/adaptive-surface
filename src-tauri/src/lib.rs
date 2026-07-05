@@ -458,6 +458,35 @@ fn context_register_folder_source(
     state.register_folder_source(path).map_err(|error| error.message)
 }
 
+#[tauri::command]
+fn context_index_source(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+) -> Result<String, String> {
+    state
+        .start_index_source(source_id)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_get_index_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+) -> Result<Option<contextd::IndexRunState>, String> {
+    state
+        .get_index_status(source_id)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_search_files(
+    state: tauri::State<'_, contextd::ContextdService>,
+    query: String,
+    limit: usize,
+) -> Result<Vec<contextd::ContextObject>, String> {
+    state.search_files(query, limit).map_err(|error| error.message)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let control_plane_service = control_plane::ControlPlaneService::new_app()
@@ -522,7 +551,10 @@ pub fn run() {
             context_grant_permission,
             context_list_grants,
             context_revoke_permission,
-            context_register_folder_source
+            context_register_folder_source,
+            context_index_source,
+            context_get_index_status,
+            context_search_files
         ])
         .run(tauri::generate_context!())
         .expect("error while running Adaptive Surface");

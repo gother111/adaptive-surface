@@ -2,7 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "@/lib/tauri";
 import type {
   ContextSourceWithGrantLevel,
+  ContextObject,
   FolderSourceRegistration,
+  IndexRunState,
   PermissionGrantRecord,
   PermissionGrantRequest,
   ReadinessMap,
@@ -43,6 +45,21 @@ export async function contextRevokePermission(grantId: string): Promise<Permissi
 export async function contextRegisterFolderSource(path: string): Promise<FolderSourceRegistration> {
   ensureTauri("Context Fabric folder registration is available only inside the Tauri desktop runtime.");
   return invoke<FolderSourceRegistration>("context_register_folder_source", { path });
+}
+
+export async function contextIndexSource(sourceId: string): Promise<string> {
+  ensureTauri("Context Fabric indexing is available only inside the Tauri desktop runtime.");
+  return invoke<string>("context_index_source", { sourceId });
+}
+
+export async function contextGetIndexStatus(sourceId: string): Promise<IndexRunState | null> {
+  ensureTauri("Context Fabric index status is available only inside the Tauri desktop runtime.");
+  return invoke<IndexRunState | null>("context_get_index_status", { sourceId });
+}
+
+export async function contextSearchFiles(query: string, limit = 25): Promise<ContextObject[]> {
+  ensureTauri("Context Fabric file search is available only inside the Tauri desktop runtime.");
+  return invoke<ContextObject[]>("context_search_files", { query, limit });
 }
 
 function ensureTauri(message: string) {

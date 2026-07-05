@@ -1,11 +1,13 @@
 use super::{ContextdError, ContextdResult};
+use rusqlite::types::Type;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-pub const CURRENT_CONTEXT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_CONTEXT_SCHEMA_VERSION: u32 = 2;
 
 pub struct ContextIndex {
     connection: Connection,
@@ -176,16 +178,334 @@ pub struct ContextObjectFreshness {
     pub last_verified_at: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextObjectUpsertStatus {
+    Inserted,
+    Updated,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContextObjectUpsertResult {
+    pub object: ContextObject,
+    pub status: ContextObjectUpsertStatus,
+}
+
+pub fn upsert_context_object(
+    connection: &Connection,
+    mut object: ContextObject,
+    fts_tokens: &[String],
+) -> ContextdResult<ContextObjectUpsertResult> {
+    let existing_id = connection
+        .query_row(
+            "select id
+             from context_objects
+             where adapter = ?1 and external_id = ?2",
+            params![&object.source.adapter, &object.source.external_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(sqlite_error("could not read existing context object"))?;
+
+    let status = if let Some(existing_id) = existing_id {
+        object.id = existing_id;
+        ContextObjectUpsertStatus::Updated
+    } else {
+        ContextObjectUpsertStatus::Inserted
+    };
+    let json_payload = serde_json::to_string(&object)
+        .map_err(json_error("could not serialize context object payload"))?;
+    let local_only = if object.privacy.local_only { 1_i64 } else { 0_i64 };
+
+    connection
+        .execute(
+            "insert into context_objects
+             (id, kind, adapter, external_id, uri, title, text_preview, summary,
+              json_payload, created_at, modified_at, event_start, event_end,
+              sensitivity, local_only, indexed_at, extractor_version, stale_after)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+             on conflict(adapter, external_id) do update set
+               kind = excluded.kind,
+               uri = excluded.uri,
+               title = excluded.title,
+               text_preview = excluded.text_preview,
+               summary = excluded.summary,
+               json_payload = excluded.json_payload,
+               created_at = excluded.created_at,
+               modified_at = excluded.modified_at,
+               event_start = excluded.event_start,
+               event_end = excluded.event_end,
+               sensitivity = excluded.sensitivity,
+               local_only = excluded.local_only,
+               indexed_at = excluded.indexed_at,
+               extractor_version = excluded.extractor_version,
+               stale_after = excluded.stale_after",
+            params![
+                &object.id,
+                &object.kind,
+                &object.source.adapter,
+                &object.source.external_id,
+                &object.source.uri,
+                &object.title,
+                &object.text_preview,
+                &object.summary,
+                &json_payload,
+                object.time.created_at.map(|value| value as i64),
+                object.time.modified_at.map(|value| value as i64),
+                object.time.event_start.map(|value| value as i64),
+                object.time.event_end.map(|value| value as i64),
+                &object.privacy.sensitivity,
+                local_only,
+                object.provenance.indexed_at as i64,
+                &object.provenance.extractor_version,
+                object.freshness.stale_after.map(|value| value as i64),
+            ],
+        )
+        .map_err(sqlite_error("could not upsert context object"))?;
+
+    sync_context_fts(connection, &object, fts_tokens)?;
+
+    Ok(ContextObjectUpsertResult { object, status })
+}
+
+pub fn finder_file_external_ids_under_root(
+    connection: &Connection,
+    canonical_root: &Path,
+) -> ContextdResult<Vec<String>> {
+    let root = canonical_root.to_string_lossy().to_string();
+    let child_prefix = format!("{}/%", root.trim_end_matches('/'));
+    let mut statement = connection
+        .prepare(
+            "select external_id
+             from context_objects
+             where kind = 'file'
+               and adapter = 'finder'
+               and (external_id = ?1 or external_id like ?2)",
+        )
+        .map_err(sqlite_error("could not prepare context object root listing"))?;
+    let rows = statement
+        .query_map(params![root, child_prefix], |row| row.get::<_, String>(0))
+        .map_err(sqlite_error("could not query context objects under root"))?;
+    let mut external_ids = Vec::new();
+    for row in rows {
+        external_ids.push(row.map_err(sqlite_error("could not read context object external id"))?);
+    }
+    Ok(external_ids)
+}
+
+pub fn delete_context_objects_by_external_ids(
+    connection: &Connection,
+    adapter: &str,
+    external_ids: &[String],
+) -> ContextdResult<usize> {
+    let mut deleted = 0usize;
+    for external_id in external_ids {
+        let object_id = connection
+            .query_row(
+                "select id
+                 from context_objects
+                 where adapter = ?1 and external_id = ?2",
+                params![adapter, external_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(sqlite_error("could not read context object before deletion"))?;
+        let Some(object_id) = object_id else {
+            continue;
+        };
+
+        connection
+            .execute("delete from context_fts where object_id = ?1", params![object_id])
+            .map_err(sqlite_error("could not delete context object FTS row"))?;
+        let rows = connection
+            .execute(
+                "delete from context_objects where adapter = ?1 and external_id = ?2",
+                params![adapter, external_id],
+            )
+            .map_err(sqlite_error("could not delete context object"))?;
+        deleted += rows;
+    }
+    Ok(deleted)
+}
+
+pub fn search_file_context_objects(
+    connection: &Connection,
+    query: &str,
+    limit: usize,
+) -> ContextdResult<Vec<ContextObject>> {
+    let bounded_limit = limit.clamp(1, 100);
+    let mut results = Vec::new();
+    let mut seen_ids = HashSet::new();
+    let fts_query = fts_match_query(query);
+
+    if let Some(fts_query) = fts_query {
+        let mut statement = connection
+            .prepare(
+                "select o.id, o.json_payload
+                 from context_fts
+                 join context_objects o on o.id = context_fts.object_id
+                 where context_fts match ?1
+                   and o.kind = 'file'
+                   and o.adapter = 'finder'
+                 order by bm25(context_fts), coalesce(o.modified_at, 0) desc
+                 limit ?2",
+            )
+            .map_err(sqlite_error("could not prepare context file FTS search"))?;
+        let rows = statement
+            .query_map(params![fts_query, bounded_limit as i64], row_to_id_and_context_object)
+            .map_err(sqlite_error("could not query context file FTS search"))?;
+        for row in rows {
+            let (id, object) = row.map_err(sqlite_error("could not read context file FTS row"))?;
+            if seen_ids.insert(id) {
+                results.push(object);
+            }
+        }
+    }
+
+    if results.len() < bounded_limit {
+        let like_pattern = format!("%{}%", escape_like(query.trim().to_lowercase().as_str()));
+        let remaining = bounded_limit - results.len();
+        let mut statement = connection
+            .prepare(
+                "select id, json_payload
+                 from context_objects
+                 where kind = 'file'
+                   and adapter = 'finder'
+                   and lower(title) like ?1 escape '\\'
+                 order by coalesce(modified_at, 0) desc, title asc
+                 limit ?2",
+            )
+            .map_err(sqlite_error("could not prepare context file LIKE search"))?;
+        let rows = statement
+            .query_map(params![like_pattern, remaining as i64], row_to_id_and_context_object)
+            .map_err(sqlite_error("could not query context file LIKE search"))?;
+        for row in rows {
+            let (id, object) = row.map_err(sqlite_error("could not read context file LIKE row"))?;
+            if seen_ids.insert(id) {
+                results.push(object);
+                if results.len() >= bounded_limit {
+                    break;
+                }
+            }
+        }
+    }
+
+    Ok(results)
+}
+
+fn sync_context_fts(
+    connection: &Connection,
+    object: &ContextObject,
+    fts_tokens: &[String],
+) -> ContextdResult<()> {
+    connection
+        .execute("delete from context_fts where object_id = ?1", params![&object.id])
+        .map_err(sqlite_error("could not clear context object FTS row"))?;
+    let token_text = fts_tokens.join(" ");
+    connection
+        .execute(
+            "insert into context_fts (object_id, title, text_preview, summary)
+             values (?1, ?2, ?3, ?4)",
+            params![
+                &object.id,
+                &object.title,
+                &token_text,
+                object.summary.clone().unwrap_or_default(),
+            ],
+        )
+        .map_err(sqlite_error("could not insert context object FTS row"))?;
+    Ok(())
+}
+
+fn row_to_id_and_context_object(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, ContextObject)> {
+    let id = row.get::<_, String>(0)?;
+    let json_payload = row.get::<_, String>(1)?;
+    let object = serde_json::from_str(&json_payload)
+        .map_err(|error| rusqlite::Error::FromSqlConversionFailure(1, Type::Text, Box::new(error)))?;
+    Ok((id, object))
+}
+
+fn fts_match_query(query: &str) -> Option<String> {
+    let tokens = tokenize_for_query(query);
+    if tokens.is_empty() {
+        return None;
+    }
+    Some(
+        tokens
+            .into_iter()
+            .map(|token| format!("{token}*"))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+fn tokenize_for_query(value: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    for character in value.chars() {
+        if character.is_alphanumeric() || character == '_' {
+            current.push(character.to_ascii_lowercase());
+        } else if !current.is_empty() {
+            tokens.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn escape_like(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(|character| match character {
+            '\\' | '%' | '_' => vec!['\\', character],
+            _ => vec![character],
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub(crate) fn count_context_objects(connection: &Connection) -> ContextdResult<usize> {
+    connection
+        .query_row("select count(*) from context_objects", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map(|count| count as usize)
+        .map_err(sqlite_error("could not count context objects"))
+}
+
+#[cfg(test)]
+pub(crate) fn list_context_objects(connection: &Connection) -> ContextdResult<Vec<ContextObject>> {
+    let mut statement = connection
+        .prepare("select id, json_payload from context_objects order by title asc")
+        .map_err(sqlite_error("could not prepare context object listing"))?;
+    let rows = statement
+        .query_map([], row_to_id_and_context_object)
+        .map_err(sqlite_error("could not query context object listing"))?;
+    let mut objects = Vec::new();
+    for row in rows {
+        let (_, object) = row.map_err(sqlite_error("could not read context object row"))?;
+        objects.push(object);
+    }
+    Ok(objects)
+}
+
 struct Migration {
     version: u32,
     sql: &'static str,
 }
 
 fn migrations() -> Vec<Migration> {
-    vec![Migration {
-        version: 1,
-        sql: MIGRATION_1,
-    }]
+    vec![
+        Migration {
+            version: 1,
+            sql: MIGRATION_1,
+        },
+        Migration {
+            version: 2,
+            sql: MIGRATION_2,
+        },
+    ]
 }
 
 fn read_schema_version(connection: &Connection) -> ContextdResult<u32> {
@@ -319,6 +639,11 @@ create table if not exists audit_events (
 
 create index if not exists audit_events_ts_idx on audit_events(ts);
 create index if not exists audit_events_source_idx on audit_events(source_id, ts);
+";
+
+const MIGRATION_2: &str = "
+create unique index if not exists context_objects_adapter_external_id_unique_idx
+  on context_objects(adapter, external_id);
 ";
 
 #[cfg(test)]

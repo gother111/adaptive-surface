@@ -126,3 +126,25 @@ export interface FolderSourceRegistration {
   source: ContextSource;
   grant: PermissionGrantRecord;
 }
+
+export type IndexRunStatus = "queued" | "running" | "completed" | "failed";
+
+export interface IndexRunSummary {
+  filesSeen: number;
+  indexed: number;
+  updated: number;
+  removed: number;
+  skipped: number;
+  truncated: boolean;
+  durationMs: number;
+}
+
+export interface IndexRunState {
+  runId: string;
+  sourceId: string;
+  status: IndexRunStatus;
+  startedAt: number;
+  completedAt: number | null;
+  lastSummary: IndexRunSummary | null;
+  error: string | null;
+}

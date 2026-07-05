@@ -1,5 +1,6 @@
 pub mod audit_log;
 pub mod context_index;
+pub mod file_indexer;
 pub mod permission_ledger;
 pub mod source_detector;
 pub mod source_registry;
@@ -8,6 +9,7 @@ pub use context_index::{
     ContextEvidence, ContextObject, ContextObjectFreshness, ContextObjectPrivacy,
     ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource, ContextObjectTime,
 };
+pub use file_indexer::{IndexRunState, IndexRunStatus, IndexRunSummary};
 pub use permission_ledger::{PermissionGrantRecord, PermissionGrantRequest, PermissionLevel};
 pub use source_registry::{ReadinessMap, SourceRecord, SourceWithGrantLevel};
 
@@ -15,6 +17,7 @@ use audit_log::AuditEventInput;
 use context_index::ContextIndex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,6 +60,8 @@ impl std::error::Error for ContextdError {}
 
 pub struct ContextdService {
     index: Mutex<ContextIndex>,
+    index_path: Option<PathBuf>,
+    index_run_registry: file_indexer::IndexRunRegistry,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -73,7 +78,9 @@ impl ContextdService {
 
     pub fn open(path: PathBuf) -> ContextdResult<Self> {
         Ok(Self {
-            index: Mutex::new(ContextIndex::open(path)?),
+            index: Mutex::new(ContextIndex::open(path.clone())?),
+            index_path: Some(path),
+            index_run_registry: file_indexer::new_run_registry(),
         })
     }
 
@@ -84,6 +91,8 @@ impl ContextdService {
                 ContextIndex::open_in_memory()
                     .unwrap_or_else(|error| panic!("in-memory context index should initialize: {error}")),
             ),
+            index_path: None,
+            index_run_registry: file_indexer::new_run_registry(),
         }
     }
 
@@ -199,6 +208,18 @@ impl ContextdService {
         self.index
             .lock()
             .map_err(|_| ContextdError::retryable("contextd index lock was poisoned"))
+    }
+
+    pub(crate) fn index_path(&self) -> Option<PathBuf> {
+        self.index_path.clone()
+    }
+
+    pub(crate) fn index_runs(
+        &self,
+    ) -> ContextdResult<MutexGuard<'_, HashMap<String, file_indexer::IndexRunState>>> {
+        self.index_run_registry
+            .lock()
+            .map_err(|_| ContextdError::retryable("contextd index run registry lock was poisoned"))
     }
 }
 
