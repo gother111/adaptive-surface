@@ -1,8 +1,15 @@
+mod docx;
 mod image;
+mod office_common;
 mod pdf;
+mod pptx;
+mod xlsx;
 
+use self::docx::DocxExtractor;
 use self::image::ImageExifExtractor;
 use self::pdf::PdfExtractor;
+use self::pptx::PptxExtractor;
+use self::xlsx::XlsxExtractor;
 use super::audit_log::{self, AuditEventInput};
 use super::context_index::{self, sqlite_error, ContextObject};
 use super::permission_ledger::PermissionLevel;
@@ -33,6 +40,9 @@ pub const MAX_EXTRACTION_ATTEMPTS: usize = 3;
 
 static PDF_EXTRACTOR: PdfExtractor = PdfExtractor;
 static IMAGE_EXIF_EXTRACTOR: ImageExifExtractor = ImageExifExtractor;
+static DOCX_EXTRACTOR: DocxExtractor = DocxExtractor;
+static PPTX_EXTRACTOR: PptxExtractor = PptxExtractor;
+static XLSX_EXTRACTOR: XlsxExtractor = XlsxExtractor;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -552,7 +562,13 @@ fn should_enqueue(
 }
 
 fn extractor_for_extension(extension: &str) -> Option<&'static dyn Extractor> {
-    let extractors: [&'static dyn Extractor; 2] = [&PDF_EXTRACTOR, &IMAGE_EXIF_EXTRACTOR];
+    let extractors: [&'static dyn Extractor; 5] = [
+        &PDF_EXTRACTOR,
+        &DOCX_EXTRACTOR,
+        &PPTX_EXTRACTOR,
+        &XLSX_EXTRACTOR,
+        &IMAGE_EXIF_EXTRACTOR,
+    ];
     extractors
         .into_iter()
         .find(|extractor| extractor.supports(extension))
@@ -565,6 +581,7 @@ fn is_supported_extension(extension: &str) -> bool {
 fn priority_for_extension(extension: &str) -> i64 {
     match extension {
         "pdf" => 50,
+        "docx" | "pptx" | "xlsx" => 45,
         "jpg" | "jpeg" | "tif" | "tiff" | "png" | "webp" | "heic" | "heif" => 40,
         _ => 0,
     }
@@ -754,9 +771,11 @@ mod tests {
     use exif::experimental::Writer;
     use serde_json::Value;
     use std::collections::HashMap;
-    use std::io::Cursor;
+    use std::io::{Cursor, Write};
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
 
     static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(1);
 
@@ -839,6 +858,136 @@ mod tests {
             .expect("FTS search should run");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "Long.pdf");
+    }
+
+    #[test]
+    fn docx_extraction_updates_text_headings_title_and_fts() {
+        let service = ContextdService::in_memory();
+        let fixture = TempFixture::new("docx-happy");
+        fixture.write_bytes("Plan.docx", &minimal_docx_bytes());
+        insert_finder_source(
+            &service,
+            "finder:extract-docx",
+            &fixture.root,
+            Some(PermissionLevel::Content),
+        );
+        index_fixture_source(&service, "finder:extract-docx");
+
+        let summary = extract_source(&service, "finder:extract-docx", Some(10))
+            .expect("docx extraction should run");
+
+        assert_eq!(summary.enqueued, 1);
+        assert_eq!(summary.succeeded, 1);
+        assert_eq!(summary.failed, 0);
+
+        let index = service.index().expect("index should lock");
+        let objects = list_context_objects(index.connection()).expect("objects should load");
+        assert_eq!(objects.len(), 1);
+        let object = &objects[0];
+        assert_eq!(object.title, "Quarterly Plan");
+        assert!(object
+            .text_preview
+            .as_deref()
+            .unwrap_or_default()
+            .contains("docxneedlephrase"));
+        assert_eq!(
+            object.media["contentExtraction"]["docx"]["headings"],
+            json!(["Quarterly Plan", "Execution Notes"])
+        );
+
+        let results =
+            context_index::search_file_context_objects(index.connection(), "docxneedlephrase", 10)
+                .expect("FTS search should run");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "Quarterly Plan");
+    }
+
+    #[test]
+    fn pptx_extraction_reads_slide_titles_and_notes_in_slide_order() {
+        let service = ContextdService::in_memory();
+        let fixture = TempFixture::new("pptx-happy");
+        fixture.write_bytes("Deck.pptx", &minimal_pptx_bytes());
+        insert_finder_source(
+            &service,
+            "finder:extract-pptx",
+            &fixture.root,
+            Some(PermissionLevel::Content),
+        );
+        index_fixture_source(&service, "finder:extract-pptx");
+
+        let summary = extract_source(&service, "finder:extract-pptx", Some(10))
+            .expect("pptx extraction should run");
+
+        assert_eq!(summary.enqueued, 1);
+        assert_eq!(summary.succeeded, 1);
+        assert_eq!(summary.failed, 0);
+
+        let index = service.index().expect("index should lock");
+        let objects = list_context_objects(index.connection()).expect("objects should load");
+        assert_eq!(objects.len(), 1);
+        let object = &objects[0];
+        assert_eq!(object.title, "Launch Overview");
+        assert_eq!(
+            object.media["contentExtraction"]["pptx"]["slide_count"].as_u64(),
+            Some(2)
+        );
+        assert_eq!(
+            object.media["contentExtraction"]["pptx"]["slide_titles"],
+            json!(["Launch Overview", "Roadmap Details"])
+        );
+        let text = object.text_preview.as_deref().expect("PPTX preview should exist");
+        let slide_one = text.find("Slide 1: Launch Overview").unwrap();
+        let note_one = text.find("Slide 1 notes:\nOpening speaker notes").unwrap();
+        let slide_two = text.find("Slide 2: Roadmap Details").unwrap();
+        let note_two = text.find("Slide 2 notes:\nSecond speaker notes").unwrap();
+        assert!(slide_one < note_one);
+        assert!(note_one < slide_two);
+        assert!(slide_two < note_two);
+    }
+
+    #[test]
+    fn xlsx_extraction_reads_sheet_names_and_header_row_only() {
+        let service = ContextdService::in_memory();
+        let fixture = TempFixture::new("xlsx-happy");
+        fixture.write_bytes("Workbook.xlsx", &minimal_xlsx_bytes());
+        insert_finder_source(
+            &service,
+            "finder:extract-xlsx",
+            &fixture.root,
+            Some(PermissionLevel::Content),
+        );
+        index_fixture_source(&service, "finder:extract-xlsx");
+
+        let summary = extract_source(&service, "finder:extract-xlsx", Some(10))
+            .expect("xlsx extraction should run");
+
+        assert_eq!(summary.enqueued, 1);
+        assert_eq!(summary.succeeded, 1);
+        assert_eq!(summary.failed, 0);
+
+        let index = service.index().expect("index should lock");
+        let objects = list_context_objects(index.connection()).expect("objects should load");
+        assert_eq!(objects.len(), 1);
+        let object = &objects[0];
+        let text = object.text_preview.as_deref().expect("XLSX preview should exist");
+        assert!(text.contains("Accounts"));
+        assert!(text.contains("Pipeline"));
+        assert!(text.contains("Customer"));
+        assert!(text.contains("Revenue"));
+        assert!(text.contains("Status"));
+        assert!(!text.contains("rowtwosecret"));
+        assert_eq!(
+            object.media["contentExtraction"]["xlsx"]["sheet_names"],
+            json!(["Accounts", "Pipeline"])
+        );
+        assert_eq!(
+            object.media["contentExtraction"]["xlsx"]["headers_by_sheet"]["Accounts"],
+            json!(["Customer", "Revenue"])
+        );
+        assert_eq!(
+            object.media["contentExtraction"]["xlsx"]["headers_by_sheet"]["Pipeline"],
+            json!(["Status"])
+        );
     }
 
     #[test]
@@ -990,6 +1139,45 @@ mod tests {
     }
 
     #[test]
+    fn malformed_office_zip_fails_without_blocking_other_files() {
+        let service = ContextdService::in_memory();
+        let fixture = TempFixture::new("office-zip-failure");
+        fixture.write_bytes("Good.docx", &minimal_docx_bytes());
+        fixture.write_bytes("Bad.docx", b"not a zip archive");
+        insert_finder_source(
+            &service,
+            "finder:extract-office-failure",
+            &fixture.root,
+            Some(PermissionLevel::Content),
+        );
+        index_fixture_source(&service, "finder:extract-office-failure");
+
+        assert_eq!(
+            enqueue_source(&service, "finder:extract-office-failure")
+                .expect("enqueue should run"),
+            2
+        );
+        let summary = drain(&service, "finder:extract-office-failure", Some(10))
+            .expect("drain should continue after malformed zip");
+
+        assert_eq!(summary.succeeded, 1);
+        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.remaining, 1);
+
+        let states = queue_states_by_title(&service);
+        assert_eq!(states["Quarterly Plan"].0, "succeeded");
+        assert_eq!(states["Bad.docx"].0, "queued");
+        assert_eq!(states["Bad.docx"].1, 1);
+
+        let index = service.index().expect("index should lock");
+        let results =
+            context_index::search_file_context_objects(index.connection(), "docxneedlephrase", 10)
+                .expect("FTS search should run");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "Quarterly Plan");
+    }
+
+    #[test]
     fn drain_budget_reports_remaining_and_later_run_finishes() {
         let service = ContextdService::in_memory();
         let fixture = TempFixture::new("budget");
@@ -1094,6 +1282,190 @@ mod tests {
             states.insert(title, (state, attempts));
         }
         states
+    }
+
+    fn minimal_docx_bytes() -> Vec<u8> {
+        office_zip_bytes(&[
+            (
+                "[Content_Types].xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+</Types>"#,
+            ),
+            (
+                "docProps/core.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:title>Core Fallback Title</dc:title>
+</cp:coreProperties>"#,
+            ),
+            (
+                "word/document.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
+      <w:r><w:t>Quarterly Plan</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:r><w:t>Body text with docxneedlephrase inside the document.</w:t></w:r>
+    </w:p>
+    <w:p>
+      <w:pPr><w:pStyle w:val="Heading 2"/></w:pPr>
+      <w:r><w:t>Execution Notes</w:t></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#,
+            ),
+        ])
+    }
+
+    fn minimal_pptx_bytes() -> Vec<u8> {
+        office_zip_bytes(&[
+            (
+                "[Content_Types].xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+</Types>"#,
+            ),
+            (
+                "docProps/core.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:title>Fallback Deck Title</dc:title>
+</cp:coreProperties>"#,
+            ),
+            (
+                "ppt/slides/slide1.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld><p:spTree>
+    <p:sp>
+      <p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+      <p:txBody><a:p><a:r><a:t>Launch Overview</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+  </p:spTree></p:cSld>
+</p:sld>"#,
+            ),
+            (
+                "ppt/slides/slide2.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld><p:spTree>
+    <p:sp>
+      <p:nvSpPr><p:nvPr/></p:nvSpPr>
+      <p:txBody><a:p><a:r><a:t>Roadmap Details</a:t></a:r></a:p></p:txBody>
+    </p:sp>
+  </p:spTree></p:cSld>
+</p:sld>"#,
+            ),
+            (
+                "ppt/notesSlides/notesSlide1.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Opening speaker notes</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>
+</p:notes>"#,
+            ),
+            (
+                "ppt/notesSlides/notesSlide2.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Second speaker notes</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld>
+</p:notes>"#,
+            ),
+        ])
+    }
+
+    fn minimal_xlsx_bytes() -> Vec<u8> {
+        office_zip_bytes(&[
+            (
+                "[Content_Types].xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+</Types>"#,
+            ),
+            (
+                "xl/workbook.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Accounts" sheetId="1" r:id="rId1"/>
+    <sheet name="Pipeline" sheetId="2" r:id="rId2"/>
+  </sheets>
+</workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+</Relationships>"#,
+            ),
+            (
+                "xl/sharedStrings.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <si><t>Customer</t></si>
+  <si><t>Revenue</t></si>
+  <si><t>rowtwosecret</t></si>
+  <si><t>Status</t></si>
+</sst>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>0</v></c>
+      <c r="B1" t="s"><v>1</v></c>
+    </row>
+    <row r="2">
+      <c r="A2" t="s"><v>2</v></c>
+    </row>
+  </sheetData>
+</worksheet>"#,
+            ),
+            (
+                "xl/worksheets/sheet2.xml",
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1" t="s"><v>3</v></c>
+    </row>
+  </sheetData>
+</worksheet>"#,
+            ),
+        ])
+    }
+
+    fn office_zip_bytes(entries: &[(&str, &str)]) -> Vec<u8> {
+        let cursor = Cursor::new(Vec::new());
+        let mut writer = ZipWriter::new(cursor);
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        for (name, contents) in entries {
+            writer
+                .start_file(*name, options)
+                .expect("zip entry should start");
+            writer
+                .write_all(contents.as_bytes())
+                .expect("zip entry should write");
+        }
+        writer
+            .finish()
+            .expect("zip should finish")
+            .into_inner()
     }
 
     fn minimal_pdf_bytes(text: &str) -> Vec<u8> {
