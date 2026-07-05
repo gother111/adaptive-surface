@@ -1,6 +1,7 @@
 pub mod audit_log;
 pub mod context_index;
 pub mod permission_ledger;
+pub mod source_detector;
 pub mod source_registry;
 
 pub use context_index::{
@@ -82,6 +83,12 @@ impl ContextdService {
 
     pub fn readiness_map(&self) -> ContextdResult<ReadinessMap> {
         let index = self.index()?;
+        source_registry::readiness_map(index.connection())
+    }
+
+    pub fn detect_sources(&self) -> ContextdResult<ReadinessMap> {
+        let index = self.index()?;
+        source_detector::detect_all(index.connection())?;
         source_registry::readiness_map(index.connection())
     }
 

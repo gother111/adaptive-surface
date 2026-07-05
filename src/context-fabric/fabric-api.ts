@@ -17,6 +17,11 @@ export async function contextGetReadinessMap(): Promise<ReadinessMap> {
   return invoke<ReadinessMap>("context_get_readiness_map");
 }
 
+export async function contextDetectSources(): Promise<ReadinessMap> {
+  ensureTauri("Context Fabric source detection is available only inside the Tauri desktop runtime.");
+  return invoke<ReadinessMap>("context_detect_sources");
+}
+
 export async function contextGrantPermission(
   request: PermissionGrantRequest,
 ): Promise<PermissionGrantRecord> {

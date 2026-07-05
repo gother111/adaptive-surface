@@ -420,6 +420,13 @@ fn context_get_readiness_map(
 }
 
 #[tauri::command]
+fn context_detect_sources(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<contextd::ReadinessMap, String> {
+    state.detect_sources().map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_grant_permission(
     state: tauri::State<'_, contextd::ContextdService>,
     request: PermissionGrantRequest,
@@ -495,6 +502,7 @@ pub fn run() {
             list_control_plane_capabilities,
             context_list_sources,
             context_get_readiness_map,
+            context_detect_sources,
             context_grant_permission,
             context_revoke_permission
         ])
