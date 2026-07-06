@@ -103,7 +103,7 @@ export function GazeCalibrationOverlay({
       <button
         type="button"
         aria-label="Calibration target"
-        className="no-drag absolute size-9 -translate-x-1/2 -translate-y-1/2 rounded-full border border-primary/40 bg-primary shadow-[0_0_38px_var(--surface-glow)]"
+        className="no-drag absolute size-9 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-primary/70 bg-primary"
         style={{ left: `${target.x * 100}%`, top: `${target.y * 100}%` }}
         onClick={(event) => {
           event.stopPropagation();

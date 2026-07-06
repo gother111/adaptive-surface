@@ -18,8 +18,8 @@ export function GazeFocusOverlay() {
       <div
         aria-hidden="true"
         className={armed
-          ? "pointer-events-none fixed z-30 rounded-lg border border-ring bg-accent/15 shadow-[0_0_32px_var(--surface-glow)] transition-[left,top,width,height,opacity] duration-150 motion-reduce:transition-none"
-          : "pointer-events-none fixed z-30 rounded-lg border border-primary/55 bg-primary/5 shadow-[0_0_32px_var(--surface-glow)] transition-[left,top,width,height,opacity] duration-150 motion-reduce:transition-none"}
+          ? "pointer-events-none fixed z-30 rounded-lg border-2 border-ring bg-accent/12 opacity-95 transition-opacity duration-150 motion-reduce:transition-none"
+          : "pointer-events-none fixed z-30 rounded-lg border border-primary/55 bg-primary/5 opacity-80 transition-opacity duration-150 motion-reduce:transition-none"}
         style={{
           left: rect.left - 4,
           top: rect.top - 4,
@@ -40,7 +40,7 @@ export function GazeFocusOverlay() {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed z-30 rounded-full border border-primary/45 bg-primary/10 shadow-[0_0_38px_var(--surface-glow)] transition-[left,top,width,height,opacity] duration-100 motion-reduce:transition-none"
+      className="pointer-events-none fixed z-30 rounded-full border border-primary/45 bg-primary/10 transition-opacity duration-100 motion-reduce:transition-none"
       style={{
         left: smoothedPoint.viewportX - size / 2,
         top: smoothedPoint.viewportY - size / 2,

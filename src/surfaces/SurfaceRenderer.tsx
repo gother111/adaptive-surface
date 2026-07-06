@@ -1,3 +1,6 @@
+import { m, useReducedMotion } from "motion/react";
+import { Presence } from "@/components/motion/Presence";
+import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
 import type { SurfaceConfig } from "@/types/surface";
 import { SurfaceRuntime } from "@/surface-engine/surface-runtime";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
@@ -16,9 +19,13 @@ interface SurfaceRendererProps {
 export function SurfaceRenderer({ config }: SurfaceRendererProps) {
   const setFocusedNode = useSurfaceStore((state) => state.setFocusedNode);
   const setSelectedNode = useSurfaceStore((state) => state.setSelectedNode);
+  const reducedMotion = useReducedMotion() === true;
+  const stageMorphVariants = getMotionPresetVariants("stage-morph");
+  const stageWillChange = useJustInTimeWillChange(reducedMotion ? "opacity" : "transform, opacity");
 
+  let content: React.ReactNode;
   if (config.blueprint) {
-    return (
+    content = (
       <SurfaceRuntime
         blueprint={config.blueprint}
         surfaceId={config.id}
@@ -26,29 +33,59 @@ export function SurfaceRenderer({ config }: SurfaceRendererProps) {
         onSelectNode={setSelectedNode}
       />
     );
+  } else {
+    switch (config.kind) {
+      case "brief":
+        content = <BriefSurface config={config} />;
+        break;
+      case "canvas":
+        content = <CanvasSurface config={config} />;
+        break;
+      case "decision":
+        content = <DecisionSurface config={config} />;
+        break;
+      case "approval":
+        content = <ApprovalSurface config={config} />;
+        break;
+      case "settings":
+        content = <SettingsSurface config={config} />;
+        break;
+      case "context_onboarding":
+        content = <OnboardingContextMap config={config} />;
+        break;
+      case "summary":
+      case "note":
+      case "research":
+      case "catch_up":
+      case "comparison":
+      case "email_draft":
+        content = <AdaptiveSurface config={config} />;
+        break;
+      default:
+        content = null;
+        break;
+    }
   }
 
-  switch (config.kind) {
-    case "brief":
-      return <BriefSurface config={config} />;
-    case "canvas":
-      return <CanvasSurface config={config} />;
-    case "decision":
-      return <DecisionSurface config={config} />;
-    case "approval":
-      return <ApprovalSurface config={config} />;
-    case "settings":
-      return <SettingsSurface config={config} />;
-    case "context_onboarding":
-      return <OnboardingContextMap config={config} />;
-    case "summary":
-    case "note":
-    case "research":
-    case "catch_up":
-    case "comparison":
-    case "email_draft":
-      return <AdaptiveSurface config={config} />;
-    default:
-      return null;
+  if (!content) {
+    return null;
   }
+
+  return (
+    <Presence mode="wait">
+      <m.div
+        key={config.kind}
+        className="h-full min-h-0"
+        variants={stageMorphVariants}
+        initial="initial"
+        animate="animate"
+        exit="exit"
+        style={{ willChange: stageWillChange.willChange }}
+        onAnimationStart={stageWillChange.onAnimationStart}
+        onAnimationComplete={stageWillChange.onAnimationComplete}
+      >
+        {content}
+      </m.div>
+    </Presence>
+  );
 }

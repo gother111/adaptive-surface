@@ -3,6 +3,7 @@ import { Toaster } from "sonner";
 import { AppShell } from "@/components/app/AppShell";
 import { CommandPalette } from "@/components/command/CommandPalette";
 import { DebugHUD } from "@/components/debug/DebugHUD";
+import { MotionProvider } from "@/components/motion/MotionProvider";
 import { FloatingMicButton } from "@/components/voice/FloatingMicButton";
 import { contextGetReadinessMap } from "@/context-fabric/fabric-api";
 import {
@@ -25,7 +26,9 @@ export function App() {
 
   return (
     <ThemePreferenceProvider>
-      <AppContent />
+      <MotionProvider>
+        <AppContent />
+      </MotionProvider>
     </ThemePreferenceProvider>
   );
 }

@@ -32,13 +32,6 @@
   --scrim: oklch(0.18 0.014 260 / 0.32);
   --shadow-surface: 0 16px 48px oklch(0.18 0.014 260 / 0.1);
   --shadow-elevated: 0 24px 80px oklch(0.18 0.014 260 / 0.16);
-  --motion-control-feedback: 110ms;
-  --motion-content-update: 170ms;
-  --motion-local-expand: 210ms;
-  --motion-structural: 260ms;
-  --motion-stage-morph: 360ms;
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
-  --ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .dark {
@@ -130,6 +123,14 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  /* Motion tokens are canonical here; TS mirrors read these CSS custom properties. */
+  --motion-control-feedback: 110ms;
+  --motion-content-update: 170ms;
+  --motion-local-expand: 210ms;
+  --motion-structural: 260ms;
+  --motion-stage-morph: 320ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-emphasized: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @layer base {
@@ -162,9 +163,7 @@
 
 @layer components {
   .surface-app {
-    background:
-      linear-gradient(180deg, color-mix(in oklch, var(--canvas-subtle) 72%, transparent), transparent 44%),
-      var(--canvas);
+    background: var(--canvas);
   }
 
   .surface-panel {
@@ -229,8 +228,7 @@
     color: var(--text-secondary);
     transition:
       color var(--motion-control-feedback) var(--ease-standard),
-      background-color var(--motion-control-feedback) var(--ease-standard),
-      box-shadow var(--motion-control-feedback) var(--ease-standard);
+      background-color var(--motion-control-feedback) var(--ease-standard);
   }
 
   .surface-segmented-item:hover,
@@ -243,8 +241,7 @@
     transition:
       color var(--motion-control-feedback) var(--ease-standard),
       background-color var(--motion-control-feedback) var(--ease-standard),
-      border-color var(--motion-control-feedback) var(--ease-standard),
-      box-shadow var(--motion-control-feedback) var(--ease-standard);
+      border-color var(--motion-control-feedback) var(--ease-standard);
   }
 
   .motion-content-update {
@@ -257,8 +254,7 @@
   .motion-structural {
     transition:
       transform var(--motion-structural) var(--ease-emphasized),
-      opacity var(--motion-structural) var(--ease-standard),
-      box-shadow var(--motion-structural) var(--ease-standard);
+      opacity var(--motion-structural) var(--ease-standard);
   }
 
   .adaptive-workspace-grid {
