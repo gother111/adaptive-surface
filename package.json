@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "m3:tokens": "node scripts/generate-m3-tokens.mjs",
     "test": "vitest run",
     "eval:golden": "tsx src/evals/run-golden-tasks.ts",
     "browser:build": "tsc -p adaptive-surface-browser/tsconfig.json",

@@ -1,65 +1,67 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "tldraw/tldraw.css";
+@import "./styles/m3-tokens.css";
 
 @custom-variant dark (&:is(.dark *));
 
 :root,
 .light {
   color-scheme: light;
-  --radius: 0.5rem;
-  --canvas: oklch(0.965 0.006 255);
-  --canvas-subtle: oklch(0.945 0.007 255);
-  --surface-1: oklch(0.995 0.002 255);
-  --surface-2: oklch(0.978 0.004 255);
-  --surface-elevated: oklch(1 0 0);
-  --surface-selected: oklch(0.93 0.028 278);
-  --text-primary: oklch(0.18 0.014 260);
-  --text-secondary: oklch(0.42 0.018 260);
-  --text-tertiary: oklch(0.58 0.016 260);
-  --text-inverse: oklch(0.98 0.004 255);
-  --border-subtle: oklch(0.87 0.01 260);
-  --border-strong: oklch(0.76 0.015 260);
-  --focus-ring: oklch(0.56 0.12 278);
-  --accent: oklch(0.5 0.115 278);
-  --accent-hover: oklch(0.45 0.125 278);
-  --accent-pressed: oklch(0.39 0.12 278);
-  --success: oklch(0.52 0.11 156);
-  --warning: oklch(0.65 0.13 75);
-  --error: oklch(0.56 0.18 25);
-  --info: oklch(0.55 0.11 250);
-  --selection: oklch(0.92 0.035 278);
-  --scrim: oklch(0.18 0.014 260 / 0.32);
-  --shadow-surface: 0 16px 48px oklch(0.18 0.014 260 / 0.1);
-  --shadow-elevated: 0 24px 80px oklch(0.18 0.014 260 / 0.16);
+  --m3-seed-mineral-indigo: #555ba3;
+  --radius: var(--m3-shape-sm);
+  --canvas: var(--m3-surface);
+  --canvas-subtle: var(--m3-surface-container-lowest);
+  --surface-1: var(--m3-surface-container-low);
+  --surface-2: var(--m3-surface-container);
+  --surface-elevated: var(--m3-surface-container-high);
+  --surface-selected: var(--m3-primary-container);
+  --text-primary: var(--m3-on-surface);
+  --text-secondary: var(--m3-on-surface-variant);
+  --text-tertiary: var(--m3-on-surface-variant);
+  --text-inverse: var(--m3-inverse-on-surface);
+  --border-subtle: var(--m3-outline-variant);
+  --border-strong: var(--m3-outline);
+  --focus-ring: var(--m3-primary);
+  --accent: var(--m3-primary);
+  --accent-hover: var(--m3-primary);
+  --accent-pressed: var(--m3-primary);
+  --success: var(--m3-tertiary);
+  --warning: var(--m3-secondary);
+  --error: var(--m3-error);
+  --info: var(--m3-primary);
+  --selection: var(--m3-primary-container);
+  --scrim: color-mix(in srgb, var(--m3-scrim) 32%, transparent);
+  --shadow-surface: none;
+  --shadow-elevated: none;
 }
 
 .dark {
   color-scheme: dark;
-  --canvas: oklch(0.205 0.009 260);
-  --canvas-subtle: oklch(0.17 0.009 260);
-  --surface-1: oklch(0.245 0.01 260);
-  --surface-2: oklch(0.285 0.011 260);
-  --surface-elevated: oklch(0.305 0.012 260);
-  --surface-selected: oklch(0.33 0.035 278);
-  --text-primary: oklch(0.925 0.006 255);
-  --text-secondary: oklch(0.75 0.011 260);
-  --text-tertiary: oklch(0.62 0.012 260);
-  --text-inverse: oklch(0.16 0.014 260);
-  --border-subtle: oklch(0.36 0.012 260);
-  --border-strong: oklch(0.47 0.014 260);
-  --focus-ring: oklch(0.72 0.105 278);
-  --accent: oklch(0.7 0.105 278);
-  --accent-hover: oklch(0.75 0.105 278);
-  --accent-pressed: oklch(0.63 0.105 278);
-  --success: oklch(0.68 0.12 156);
-  --warning: oklch(0.76 0.13 75);
-  --error: oklch(0.68 0.18 25);
-  --info: oklch(0.72 0.1 250);
-  --selection: oklch(0.38 0.038 278);
-  --scrim: oklch(0.08 0.006 260 / 0.48);
-  --shadow-surface: 0 18px 56px oklch(0 0 0 / 0.24);
-  --shadow-elevated: 0 28px 88px oklch(0 0 0 / 0.34);
+  --canvas: var(--m3-surface-dim);
+  --canvas-subtle: var(--m3-surface);
+  --surface-1: var(--m3-surface-container-low);
+  --surface-2: var(--m3-surface-container);
+  --surface-elevated: var(--m3-surface-container-high);
+  --surface-selected: var(--m3-primary-container);
+  --text-primary: var(--m3-on-surface);
+  --text-secondary: var(--m3-on-surface-variant);
+  --text-tertiary: var(--m3-on-surface-variant);
+  --text-inverse: var(--m3-inverse-on-surface);
+  --border-subtle: var(--m3-outline-variant);
+  --border-strong: var(--m3-outline);
+  --focus-ring: var(--m3-primary);
+  --accent: var(--m3-primary);
+  --accent-hover: var(--m3-primary);
+  --accent-pressed: var(--m3-primary);
+  --success: var(--m3-tertiary);
+  --warning: var(--m3-secondary);
+  --error: var(--m3-error);
+  --info: var(--m3-primary);
+  --selection: var(--m3-primary-container);
+  --scrim: color-mix(in srgb, var(--m3-scrim) 48%, transparent);
+  --shadow-surface: none;
+  --shadow-elevated: none;
 }
 
 :root {
@@ -70,12 +72,12 @@
   --popover: var(--surface-elevated);
   --popover-foreground: var(--text-primary);
   --primary: var(--accent);
-  --primary-foreground: var(--text-inverse);
-  --secondary: var(--surface-2);
-  --secondary-foreground: var(--text-primary);
+  --primary-foreground: var(--m3-on-primary);
+  --secondary: var(--m3-secondary-container);
+  --secondary-foreground: var(--m3-on-secondary-container);
   --muted: var(--canvas-subtle);
   --muted-foreground: var(--text-secondary);
-  --accent-foreground: var(--text-primary);
+  --accent-foreground: var(--m3-on-primary);
   --destructive: var(--error);
   --border: var(--border-subtle);
   --input: var(--border-subtle);
@@ -119,10 +121,85 @@
   --color-info: var(--info);
   --color-selection: var(--selection);
   --color-scrim: var(--scrim);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --m3-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --m3-shape-xs: 4px;
+  --m3-shape-sm: 8px;
+  --m3-shape-md: 12px;
+  --m3-shape-lg: 16px;
+  --m3-shape-xl: 28px;
+  --m3-shape-full: 9999px;
+  --m3-state-hover: 0.08;
+  --m3-state-focus: 0.10;
+  --m3-state-press: 0.12;
+  --m3-elevation-0: var(--m3-surface-container-lowest);
+  --m3-elevation-1: var(--m3-surface-container-low);
+  --m3-elevation-2: var(--m3-surface-container);
+  --m3-elevation-3: var(--m3-surface-container-high);
+  --m3-elevation-4: var(--m3-surface-container-highest);
+  --m3-type-display-l-size: 57px;
+  --m3-type-display-l-line-height: 64px;
+  --m3-type-display-l-weight: 400;
+  --m3-type-display-l-tracking: 0;
+  --m3-type-display-m-size: 45px;
+  --m3-type-display-m-line-height: 52px;
+  --m3-type-display-m-weight: 400;
+  --m3-type-display-m-tracking: 0;
+  --m3-type-display-s-size: 36px;
+  --m3-type-display-s-line-height: 44px;
+  --m3-type-display-s-weight: 400;
+  --m3-type-display-s-tracking: 0;
+  --m3-type-headline-l-size: 32px;
+  --m3-type-headline-l-line-height: 40px;
+  --m3-type-headline-l-weight: 400;
+  --m3-type-headline-l-tracking: 0;
+  --m3-type-headline-m-size: 28px;
+  --m3-type-headline-m-line-height: 36px;
+  --m3-type-headline-m-weight: 400;
+  --m3-type-headline-m-tracking: 0;
+  --m3-type-headline-s-size: 24px;
+  --m3-type-headline-s-line-height: 32px;
+  --m3-type-headline-s-weight: 400;
+  --m3-type-headline-s-tracking: 0;
+  --m3-type-title-l-size: 22px;
+  --m3-type-title-l-line-height: 28px;
+  --m3-type-title-l-weight: 400;
+  --m3-type-title-l-tracking: 0;
+  --m3-type-title-m-size: 16px;
+  --m3-type-title-m-line-height: 24px;
+  --m3-type-title-m-weight: 500;
+  --m3-type-title-m-tracking: 0.15px;
+  --m3-type-title-s-size: 14px;
+  --m3-type-title-s-line-height: 20px;
+  --m3-type-title-s-weight: 500;
+  --m3-type-title-s-tracking: 0.1px;
+  --m3-type-body-l-size: 16px;
+  --m3-type-body-l-line-height: 24px;
+  --m3-type-body-l-weight: 400;
+  --m3-type-body-l-tracking: 0.5px;
+  --m3-type-body-m-size: 14px;
+  --m3-type-body-m-line-height: 20px;
+  --m3-type-body-m-weight: 400;
+  --m3-type-body-m-tracking: 0.25px;
+  --m3-type-body-s-size: 12px;
+  --m3-type-body-s-line-height: 16px;
+  --m3-type-body-s-weight: 400;
+  --m3-type-body-s-tracking: 0.4px;
+  --m3-type-label-l-size: 14px;
+  --m3-type-label-l-line-height: 20px;
+  --m3-type-label-l-weight: 500;
+  --m3-type-label-l-tracking: 0.1px;
+  --m3-type-label-m-size: 12px;
+  --m3-type-label-m-line-height: 16px;
+  --m3-type-label-m-weight: 500;
+  --m3-type-label-m-tracking: 0.5px;
+  --m3-type-label-s-size: 11px;
+  --m3-type-label-s-line-height: 16px;
+  --m3-type-label-s-weight: 500;
+  --m3-type-label-s-tracking: 0.5px;
+  --radius-sm: var(--m3-shape-xs);
+  --radius-md: var(--m3-shape-sm);
+  --radius-lg: var(--m3-shape-md);
+  --radius-xl: var(--m3-shape-lg);
   /* Motion tokens are canonical here; TS mirrors read these CSS custom properties. */
   --motion-control-feedback: 110ms;
   --motion-content-update: 170ms;
@@ -147,8 +224,7 @@
 
   body {
     @apply bg-background text-foreground antialiased;
-    font-family:
-      -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+    font-family: var(--m3-font-family);
     letter-spacing: 0;
     overflow: hidden;
   }
@@ -173,30 +249,30 @@
 
   .surface-panel {
     border: 1px solid var(--border-subtle);
-    background: color-mix(in oklch, var(--surface-1) 88%, transparent);
+    background: var(--m3-elevation-1);
     box-shadow: var(--shadow-surface);
     color: var(--text-primary);
-    border-radius: var(--radius-lg);
+    border-radius: var(--m3-shape-md);
   }
 
   .surface-panel-elevated {
     border: 1px solid var(--border-subtle);
-    background: color-mix(in oklch, var(--surface-elevated) 94%, transparent);
+    background: var(--m3-elevation-4);
     box-shadow: var(--shadow-elevated);
     color: var(--text-primary);
-    border-radius: var(--radius-lg);
+    border-radius: var(--m3-shape-lg);
   }
 
   .surface-subpanel {
     border: 1px solid var(--border-subtle);
-    background: color-mix(in oklch, var(--surface-2) 82%, transparent);
-    border-radius: calc(var(--radius) - 0.125rem);
+    background: var(--m3-elevation-2);
+    border-radius: var(--m3-shape-md);
   }
 
   .surface-row {
     border: 1px solid var(--border-subtle);
-    background: color-mix(in oklch, var(--surface-2) 72%, transparent);
-    border-radius: calc(var(--radius) - 0.125rem);
+    background: var(--m3-elevation-2);
+    border-radius: var(--m3-shape-sm);
   }
 
   .surface-muted-text {
@@ -209,17 +285,17 @@
 
   .surface-toolbar {
     border: 1px solid var(--border-subtle);
-    background: color-mix(in oklch, var(--surface-elevated) 86%, transparent);
+    background: var(--m3-elevation-3);
     box-shadow: var(--shadow-surface);
-    backdrop-filter: blur(18px);
+    backdrop-filter: none;
   }
 
   .surface-segmented {
     display: inline-flex;
     gap: 0.125rem;
     border: 1px solid var(--border-subtle);
-    background: color-mix(in oklch, var(--surface-2) 82%, transparent);
-    border-radius: var(--radius-lg);
+    background: var(--m3-elevation-2);
+    border-radius: var(--m3-shape-lg);
     padding: 0.1875rem;
   }
 
@@ -229,7 +305,7 @@
     width: 1.875rem;
     align-items: center;
     justify-content: center;
-    border-radius: calc(var(--radius) - 0.1875rem);
+    border-radius: var(--m3-shape-md);
     color: var(--text-secondary);
     transition:
       color var(--motion-control-feedback) var(--ease-standard),
@@ -414,9 +490,9 @@
 
   .glass-panel {
     border: 1px solid var(--border-subtle);
-    background: color-mix(in oklch, var(--surface-elevated) 88%, transparent);
+    background: var(--m3-elevation-4);
     box-shadow: var(--shadow-elevated);
-    backdrop-filter: blur(22px);
+    backdrop-filter: none;
   }
 }
 
@@ -454,6 +530,126 @@
 }
 
 @layer utilities {
+  .m3-display-l {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-display-l-size);
+    font-weight: var(--m3-type-display-l-weight);
+    line-height: var(--m3-type-display-l-line-height);
+    letter-spacing: var(--m3-type-display-l-tracking);
+  }
+
+  .m3-display-m {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-display-m-size);
+    font-weight: var(--m3-type-display-m-weight);
+    line-height: var(--m3-type-display-m-line-height);
+    letter-spacing: var(--m3-type-display-m-tracking);
+  }
+
+  .m3-display-s {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-display-s-size);
+    font-weight: var(--m3-type-display-s-weight);
+    line-height: var(--m3-type-display-s-line-height);
+    letter-spacing: var(--m3-type-display-s-tracking);
+  }
+
+  .m3-headline-l {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-headline-l-size);
+    font-weight: var(--m3-type-headline-l-weight);
+    line-height: var(--m3-type-headline-l-line-height);
+    letter-spacing: var(--m3-type-headline-l-tracking);
+  }
+
+  .m3-headline-m {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-headline-m-size);
+    font-weight: var(--m3-type-headline-m-weight);
+    line-height: var(--m3-type-headline-m-line-height);
+    letter-spacing: var(--m3-type-headline-m-tracking);
+  }
+
+  .m3-headline-s {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-headline-s-size);
+    font-weight: var(--m3-type-headline-s-weight);
+    line-height: var(--m3-type-headline-s-line-height);
+    letter-spacing: var(--m3-type-headline-s-tracking);
+  }
+
+  .m3-title-l {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-title-l-size);
+    font-weight: var(--m3-type-title-l-weight);
+    line-height: var(--m3-type-title-l-line-height);
+    letter-spacing: var(--m3-type-title-l-tracking);
+  }
+
+  .m3-title-m {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-title-m-size);
+    font-weight: var(--m3-type-title-m-weight);
+    line-height: var(--m3-type-title-m-line-height);
+    letter-spacing: var(--m3-type-title-m-tracking);
+  }
+
+  .m3-title-s {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-title-s-size);
+    font-weight: var(--m3-type-title-s-weight);
+    line-height: var(--m3-type-title-s-line-height);
+    letter-spacing: var(--m3-type-title-s-tracking);
+  }
+
+  .m3-body-l {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-body-l-size);
+    font-weight: var(--m3-type-body-l-weight);
+    line-height: var(--m3-type-body-l-line-height);
+    letter-spacing: var(--m3-type-body-l-tracking);
+  }
+
+  .m3-body-m {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-body-m-size);
+    font-weight: var(--m3-type-body-m-weight);
+    line-height: var(--m3-type-body-m-line-height);
+    letter-spacing: var(--m3-type-body-m-tracking);
+  }
+
+  .m3-body-s {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-body-s-size);
+    font-weight: var(--m3-type-body-s-weight);
+    line-height: var(--m3-type-body-s-line-height);
+    letter-spacing: var(--m3-type-body-s-tracking);
+  }
+
+  .m3-label-l {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-label-l-size);
+    font-weight: var(--m3-type-label-l-weight);
+    line-height: var(--m3-type-label-l-line-height);
+    letter-spacing: var(--m3-type-label-l-tracking);
+  }
+
+  .m3-label-m {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-label-m-size);
+    font-weight: var(--m3-type-label-m-weight);
+    line-height: var(--m3-type-label-m-line-height);
+    letter-spacing: var(--m3-type-label-m-tracking);
+  }
+
+  .m3-label-s {
+    font-family: var(--m3-font-family);
+    font-size: var(--m3-type-label-s-size);
+    font-weight: var(--m3-type-label-s-weight);
+    line-height: var(--m3-type-label-s-line-height);
+    letter-spacing: var(--m3-type-label-s-tracking);
+  }
+
   .traffic-light-safe {
     padding-left: max(1rem, env(titlebar-area-x, 0px));
   }
