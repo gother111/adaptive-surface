@@ -166,6 +166,11 @@
     background: var(--canvas);
   }
 
+  :root[data-summon="active"] .surface-app {
+    animation: surface-summon-enter 200ms var(--ease-standard) both;
+    will-change: transform, opacity;
+  }
+
   .surface-panel {
     border: 1px solid var(--border-subtle);
     background: color-mix(in oklch, var(--surface-1) 88%, transparent);
@@ -426,6 +431,28 @@
   }
 }
 
+@keyframes surface-summon-enter {
+  from {
+    opacity: 0.86;
+    transform: scale(0.99);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes surface-summon-fade {
+  from {
+    opacity: 0.86;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
 @layer utilities {
   .traffic-light-safe {
     padding-left: max(1rem, env(titlebar-area-x, 0px));
@@ -453,5 +480,10 @@
   .mic-listening-waveform > span {
     animation: none !important;
     transform: scaleY(0.68);
+  }
+
+  :root[data-summon="active"] .surface-app {
+    animation-name: surface-summon-fade !important;
+    animation-duration: 120ms !important;
   }
 }

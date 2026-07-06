@@ -4,6 +4,38 @@ import { isTauriRuntime } from "@/lib/tauri";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 
 const SHORTCUT = "CommandOrControl+Shift+Space";
+export const SUMMON_ATTRIBUTE = "data-summon";
+export const SUMMON_ATTRIBUTE_VALUE = "active";
+export const SUMMON_ANIMATION_MS = 200;
+
+let summonTimeoutId: ReturnType<typeof setTimeout> | null = null;
+let activeSummonRoot: HTMLElement | null = null;
+
+export function pulseSummonAttribute(root = typeof document === "undefined" ? null : document.documentElement) {
+  if (!root) {
+    return;
+  }
+
+  if (summonTimeoutId !== null) {
+    clearTimeout(summonTimeoutId);
+    summonTimeoutId = null;
+  }
+
+  if (activeSummonRoot && activeSummonRoot !== root) {
+    activeSummonRoot.removeAttribute(SUMMON_ATTRIBUTE);
+  }
+
+  activeSummonRoot = root;
+  root.setAttribute(SUMMON_ATTRIBUTE, SUMMON_ATTRIBUTE_VALUE);
+
+  summonTimeoutId = setTimeout(() => {
+    root.removeAttribute(SUMMON_ATTRIBUTE);
+    if (activeSummonRoot === root) {
+      activeSummonRoot = null;
+    }
+    summonTimeoutId = null;
+  }, SUMMON_ANIMATION_MS);
+}
 
 export function useGlobalShortcut() {
   const toggleListeningRequested = useSurfaceStore((state) => state.toggleListeningRequested);
@@ -40,6 +72,17 @@ export function useGlobalShortcut() {
     }
 
     let disposed = false;
+    const appWindow = getCurrentWindow();
+
+    const focusCleanup = appWindow
+      .onFocusChanged(({ payload: focused }) => {
+        if (focused) {
+          pulseSummonAttribute();
+        }
+      })
+      .catch((error) => {
+        console.error("Failed to listen for window focus changes", error);
+      });
 
     async function registerShortcut() {
       const { isRegistered, register, unregister } = await import("@tauri-apps/plugin-global-shortcut");
@@ -53,10 +96,10 @@ export function useGlobalShortcut() {
           return;
         }
 
-        const appWindow = getCurrentWindow();
         await appWindow.show();
         await appWindow.unminimize();
         await appWindow.setFocus();
+        pulseSummonAttribute();
         toggleListeningRequested();
       });
 
@@ -74,6 +117,9 @@ export function useGlobalShortcut() {
     return () => {
       window.removeEventListener("keydown", handleLocalShortcut);
       disposed = true;
+      void focusCleanup.then((unlisten) => unlisten?.()).catch((error) => {
+        console.error("Failed to remove window focus listener", error);
+      });
       void cleanup.then((unregister) => unregister?.());
     };
   }, [toggleListeningRequested]);

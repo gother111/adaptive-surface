@@ -1,4 +1,6 @@
 import { ArrowRight, Gauge } from "lucide-react";
+import { StaggerGroup } from "@/components/motion/StaggerGroup";
+import { StaggerItem } from "@/components/motion/StaggerItem";
 import { Button } from "@/components/ui/button";
 import { SurfaceHeader } from "@/surfaces/shared/SurfaceHeader";
 import type { SurfaceConfig } from "@/types/surface";
@@ -14,10 +16,11 @@ export function DecisionSurface({ config }: DecisionSurfaceProps) {
     <div className="mx-auto flex h-[calc(100vh-13rem)] max-w-5xl flex-col gap-8 overflow-y-auto px-8 pb-8 pt-8">
       <SurfaceHeader title={config.title} subtitle={config.subtitle} status={config.streamStatus} />
 
-      <div className="grid gap-4">
+      <StaggerGroup className="grid gap-4">
         {options.map((option) => (
-          <article
+          <StaggerItem
             key={option.id}
+            layout
             className="surface-panel grid gap-5 p-5 md:grid-cols-[1fr_180px]"
           >
             <div>
@@ -33,9 +36,9 @@ export function DecisionSurface({ config }: DecisionSurfaceProps) {
                 <ArrowRight className="size-4" />
               </Button>
             </div>
-          </article>
+          </StaggerItem>
         ))}
-      </div>
+      </StaggerGroup>
 
       <div className="rounded-md border border-primary/20 bg-primary/10 p-5">
         <p className="text-sm leading-6 text-primary">

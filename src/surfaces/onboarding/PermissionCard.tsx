@@ -1,4 +1,8 @@
+import { m } from "motion/react";
 import { Loader2 } from "lucide-react";
+import { Presence } from "@/components/motion/Presence";
+import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
+import { StaggerItem } from "@/components/motion/StaggerItem";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { METADATA_ONLY_PROMISE, type ContextPack } from "@/context-fabric/context-packs";
@@ -10,6 +14,7 @@ interface PermissionCardProps {
   eligibleSourceCount: number;
   busy: boolean;
   onEnable: () => void;
+  staggerIndex?: number;
 }
 
 export function PermissionCard({
@@ -19,14 +24,17 @@ export function PermissionCard({
   eligibleSourceCount,
   busy,
   onEnable,
+  staggerIndex,
 }: PermissionCardProps) {
   const disabled = pack.availability === "disabled";
   const enabled = !disabled && matchedSourceCount > 0 && eligibleSourceCount === 0;
   const canEnable = !disabled && eligibleSourceCount > 0 && !busy;
   const status = statusForPack(pack, matchedSourceCount, enabled);
+  const controlFeedbackVariants = getMotionPresetVariants("control-feedback");
+  const statusWillChange = useJustInTimeWillChange("opacity");
 
   return (
-    <article className="surface-subpanel flex min-h-[260px] flex-col justify-between p-4">
+    <StaggerItem staggerIndex={staggerIndex} layout className="surface-subpanel flex min-h-[260px] flex-col justify-between p-4">
       <div>
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -45,10 +53,22 @@ export function PermissionCard({
           />
         </div>
 
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Badge variant={enabled ? "secondary" : "outline"}>{status}</Badge>
-          <Badge variant="outline">Level 1 Metadata</Badge>
-        </div>
+        <Presence mode="wait">
+          <m.div
+            key={`${status}-${enabled ? "enabled" : "pending"}-${busy ? "busy" : "idle"}`}
+            className="mt-4 flex flex-wrap gap-2"
+            variants={controlFeedbackVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            style={{ willChange: statusWillChange.willChange }}
+            onAnimationStart={statusWillChange.onAnimationStart}
+            onAnimationComplete={statusWillChange.onAnimationComplete}
+          >
+            <Badge variant={enabled ? "secondary" : "outline"}>{status}</Badge>
+            <Badge variant="outline">Level 1 Metadata</Badge>
+          </m.div>
+        </Presence>
 
         <p className="mt-4 text-sm leading-6 text-muted-foreground">{pack.whatIsIndexed}</p>
         <p className="mt-3 text-sm leading-6 text-muted-foreground">
@@ -63,14 +83,23 @@ export function PermissionCard({
         </div>
         <p>{pack.storageNote}</p>
         <p>{pack.revokeNote}</p>
-        {busy ? (
-          <div className="flex items-center gap-2 text-foreground">
-            <Loader2 className="size-4 animate-spin" />
-            Recording metadata grant
-          </div>
-        ) : null}
+        <Presence>
+          {busy ? (
+            <m.div
+              key="recording-metadata-grant"
+              className="flex items-center gap-2 text-foreground"
+              variants={controlFeedbackVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+            >
+              <Loader2 className="size-4 animate-spin" />
+              Recording metadata grant
+            </m.div>
+          ) : null}
+        </Presence>
       </div>
-    </article>
+    </StaggerItem>
   );
 }
 

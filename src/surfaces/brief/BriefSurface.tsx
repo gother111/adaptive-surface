@@ -1,4 +1,6 @@
 import { CheckCircle2, CircleAlert, RadioTower } from "lucide-react";
+import { StaggerGroup } from "@/components/motion/StaggerGroup";
+import { StaggerItem } from "@/components/motion/StaggerItem";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SurfaceHeader } from "@/surfaces/shared/SurfaceHeader";
 import type { BriefBlock, SurfaceConfig } from "@/types/surface";
@@ -21,11 +23,11 @@ export function BriefSurface({ config }: BriefSurfaceProps) {
       <div className="mx-auto flex max-w-5xl flex-col gap-8 px-8 pb-8 pt-8">
         <SurfaceHeader title={config.title} subtitle={config.subtitle} status={config.streamStatus} />
 
-        <div className="grid gap-4 lg:grid-cols-3">
+        <StaggerGroup className="grid gap-4 lg:grid-cols-3">
           {blocks.map((block) => (
             <BriefCard key={block.id} block={block} />
           ))}
-        </div>
+        </StaggerGroup>
 
         <section className="surface-panel p-6">
           <div className="flex items-center gap-2 text-sm font-medium">
@@ -52,16 +54,16 @@ export function BriefSurface({ config }: BriefSurfaceProps) {
   );
 }
 
-function BriefCard({ block }: { block: BriefBlock }) {
+function BriefCard({ block, staggerIndex }: { block: BriefBlock; staggerIndex?: number }) {
   const Icon = statusIcon[block.status ?? "fresh"];
 
   return (
-    <article className="surface-panel p-5">
+    <StaggerItem staggerIndex={staggerIndex} layout className="surface-panel p-5">
       <div className="flex items-center justify-between gap-3">
         <h4 className="text-sm font-semibold">{block.title}</h4>
         <Icon className="size-4 text-primary" />
       </div>
       <p className="mt-4 text-sm leading-6 text-muted-foreground">{block.body}</p>
-    </article>
+    </StaggerItem>
   );
 }

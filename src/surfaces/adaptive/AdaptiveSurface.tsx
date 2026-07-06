@@ -9,6 +9,8 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
+import { StaggerGroup } from "@/components/motion/StaggerGroup";
+import { StaggerItem } from "@/components/motion/StaggerItem";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -35,7 +37,7 @@ export function AdaptiveSurface({ config }: AdaptiveSurfaceProps) {
   return (
     <ScrollArea className="h-[calc(100vh-13rem)]">
       <div className="mx-auto flex max-w-6xl flex-col gap-7 px-8 pb-8 pt-8">
-        <div className="rounded-xl border border-primary/20 bg-primary/[0.07] p-5 shadow-[0_24px_90px_rgba(0,0,0,0.18)]">
+        <div className="rounded-xl border border-primary/20 bg-primary/[0.07] p-5 [box-shadow:var(--shadow-elevated)]">
           <div className="flex items-center justify-between gap-4">
             <div className="flex min-w-0 items-center gap-4">
               <div className="surface-subpanel flex size-12 items-center justify-center text-primary">
@@ -87,12 +89,12 @@ export function AdaptiveSurface({ config }: AdaptiveSurfaceProps) {
 
 function SectionGrid({ sections }: { sections: NonNullable<SurfaceConfig["sections"]> }) {
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      {sections.map((section, index) => (
-        <article
+    <StaggerGroup className="grid gap-4 lg:grid-cols-2">
+      {sections.map((section) => (
+        <StaggerItem
           key={section.id}
-          className="surface-panel motion-content-update p-5 animate-in fade-in-0 slide-in-from-bottom-2"
-          style={{ animationDelay: `${index * 35}ms` }}
+          layout
+          className="surface-panel motion-content-update p-5"
         >
           <div className="flex items-center justify-between gap-3">
             <h4 className="text-sm font-semibold">{section.title}</h4>
@@ -106,9 +108,9 @@ function SectionGrid({ sections }: { sections: NonNullable<SurfaceConfig["sectio
               </li>
             ))}
           </ul>
-        </article>
+        </StaggerItem>
       ))}
-    </div>
+    </StaggerGroup>
   );
 }
 

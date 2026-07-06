@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { m } from "motion/react";
 import { Activity, RefreshCw } from "lucide-react";
+import { Presence } from "@/components/motion/Presence";
+import { getMotionPresetVariants } from "@/components/motion/presets";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -65,6 +68,7 @@ export function IndexingProgress({ variant = "full" }: IndexingProgressProps) {
   }, [refresh, snapshot?.hasActiveRuns, visible]);
 
   const compact = variant === "compact";
+  const contentUpdateVariants = getMotionPresetVariants("content-update");
 
   return (
     <section
@@ -96,33 +100,84 @@ export function IndexingProgress({ variant = "full" }: IndexingProgressProps) {
         </Button>
       </div>
 
-      {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
+      <Presence>
+        {error ? (
+          <m.p
+            key="indexing-progress-error"
+            className="mt-3 text-sm text-destructive"
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+          >
+            {error}
+          </m.p>
+        ) : null}
+      </Presence>
 
-      {snapshot ? (
-        snapshot.activities.length ? (
-          <div className="mt-4 space-y-2">
-            {snapshot.activities.map((activity) => (
-              <ActivityRow key={activity.id} activity={activity} />
-            ))}
-          </div>
+      <Presence mode="wait">
+        {snapshot ? (
+          snapshot.activities.length ? (
+            <m.div
+              key="indexing-activities"
+              className="mt-4 space-y-2"
+              variants={contentUpdateVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+            >
+              <Presence>
+                {snapshot.activities.map((activity) => (
+                  <ActivityRow key={activity.id} activity={activity} variants={contentUpdateVariants} />
+                ))}
+              </Presence>
+            </m.div>
+          ) : (
+            <m.p
+              key="indexing-quiet"
+              className="mt-4 rounded-md border border-border-subtle bg-surface-2 px-3 py-2 text-sm text-muted-foreground"
+              variants={contentUpdateVariants}
+              initial="initial"
+              animate="animate"
+              exit="exit"
+            >
+              Index is quiet — watching {snapshot.watchingFolderCount.toLocaleString()}{" "}
+              {snapshot.watchingFolderCount === 1 ? "folder" : "folders"}
+            </m.p>
+          )
         ) : (
-          <p className="mt-4 rounded-md border border-border-subtle bg-surface-2 px-3 py-2 text-sm text-muted-foreground">
-            Index is quiet — watching {snapshot.watchingFolderCount.toLocaleString()}{" "}
-            {snapshot.watchingFolderCount === 1 ? "folder" : "folders"}
-          </p>
-        )
-      ) : (
-        <p className="mt-4 rounded-md border border-border-subtle bg-surface-2 px-3 py-2 text-sm text-muted-foreground">
-          Loading indexing progress.
-        </p>
-      )}
+          <m.p
+            key="indexing-loading"
+            className="mt-4 rounded-md border border-border-subtle bg-surface-2 px-3 py-2 text-sm text-muted-foreground"
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+          >
+            Loading indexing progress.
+          </m.p>
+        )}
+      </Presence>
     </section>
   );
 }
 
-function ActivityRow({ activity }: { activity: IndexingActivity }) {
+function ActivityRow({
+  activity,
+  variants,
+}: {
+  activity: IndexingActivity;
+  variants: ReturnType<typeof getMotionPresetVariants>;
+}) {
   return (
-    <div className="surface-row flex flex-wrap items-center gap-3 px-3 py-2">
+    <m.div
+      layout
+      className="surface-row flex flex-wrap items-center gap-3 px-3 py-2"
+      variants={variants}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+    >
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <p className="text-sm font-medium text-foreground">{activity.label}</p>
@@ -133,7 +188,7 @@ function ActivityRow({ activity }: { activity: IndexingActivity }) {
         </div>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">{activity.summary}</p>
       </div>
-    </div>
+    </m.div>
   );
 }
 

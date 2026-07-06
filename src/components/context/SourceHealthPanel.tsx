@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { m } from "motion/react";
 import { ArrowRight, RefreshCw, ShieldCheck } from "lucide-react";
+import { Presence } from "@/components/motion/Presence";
+import { getMotionPresetVariants } from "@/components/motion/presets";
 import { Button } from "@/components/ui/button";
 import {
   loadSourceHealth,
@@ -55,6 +58,7 @@ export function SourceHealthPanel({
   }, [refresh]);
 
   const compact = variant === "compact";
+  const contentUpdateVariants = getMotionPresetVariants("content-update");
 
   return (
     <section
@@ -87,43 +91,79 @@ export function SourceHealthPanel({
         </Button>
       </div>
 
-      {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
+      <Presence>
+        {error ? (
+          <m.p
+            key="source-health-error"
+            className="mt-3 text-sm text-destructive"
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+          >
+            {error}
+          </m.p>
+        ) : null}
+      </Presence>
 
-      {snapshot ? (
-        <ul className={cn("mt-4 grid gap-2", compact ? "md:grid-cols-1" : "xl:grid-cols-5")}>
-          {snapshot.lines.map((line) => (
-            <li
-              key={line.kind}
-              className="flex min-w-0 items-center gap-2 rounded-md border border-border-subtle bg-surface-2 px-3 py-2"
-            >
-              <StatusDot status={line.status} />
-              <p className="min-w-0 flex-1 truncate text-sm">
-                <span className="font-medium text-foreground">{line.label}:</span>{" "}
-                <span className={line.unavailable ? "text-muted-foreground" : "text-foreground"}>
-                  {line.summary}
-                </span>
-              </p>
-              {onJumpToSettingsTarget ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="size-7 shrink-0"
-                  onClick={() => onJumpToSettingsTarget(line.targetId)}
-                  title={`Open ${line.label} settings`}
+      <Presence mode="wait">
+        {snapshot ? (
+          <m.ul
+            key="source-health-lines"
+            className={cn("mt-4 grid gap-2", compact ? "md:grid-cols-1" : "xl:grid-cols-5")}
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+          >
+            <Presence>
+              {snapshot.lines.map((line) => (
+                <m.li
+                  key={`${line.kind}-${line.status}-${line.summary}`}
+                  layout
+                  className="flex min-w-0 items-center gap-2 rounded-md border border-border-subtle bg-surface-2 px-3 py-2"
+                  variants={contentUpdateVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
                 >
-                  <ArrowRight className="size-3.5" />
-                  <span className="sr-only">Open {line.label} settings</span>
-                </Button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <div className="mt-4 rounded-md border border-border-subtle bg-surface-2 px-3 py-2 text-sm text-muted-foreground">
-          Loading source health.
-        </div>
-      )}
+                  <StatusDot status={line.status} />
+                  <p className="min-w-0 flex-1 truncate text-sm">
+                    <span className="font-medium text-foreground">{line.label}:</span>{" "}
+                    <span className={line.unavailable ? "text-muted-foreground" : "text-foreground"}>
+                      {line.summary}
+                    </span>
+                  </p>
+                  {onJumpToSettingsTarget ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 shrink-0"
+                      onClick={() => onJumpToSettingsTarget(line.targetId)}
+                      title={`Open ${line.label} settings`}
+                    >
+                      <ArrowRight className="size-3.5" />
+                      <span className="sr-only">Open {line.label} settings</span>
+                    </Button>
+                  ) : null}
+                </m.li>
+              ))}
+            </Presence>
+          </m.ul>
+        ) : (
+          <m.div
+            key="source-health-loading"
+            className="mt-4 rounded-md border border-border-subtle bg-surface-2 px-3 py-2 text-sm text-muted-foreground"
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+          >
+            Loading source health.
+          </m.div>
+        )}
+      </Presence>
     </section>
   );
 }

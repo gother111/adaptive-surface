@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { m } from "motion/react";
 import {
   CalendarDays,
   File,
@@ -12,6 +13,10 @@ import {
   Presentation,
   Search,
 } from "lucide-react";
+import { Presence } from "@/components/motion/Presence";
+import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
+import { StaggerGroup } from "@/components/motion/StaggerGroup";
+import { StaggerItem } from "@/components/motion/StaggerItem";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SourceHealthPanel } from "@/components/context/SourceHealthPanel";
@@ -44,6 +49,8 @@ export function SearchWorkspace({ props }: SearchWorkspaceProps) {
   );
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null);
   const selectedResult = viewModel.results.find((result) => result.id === selectedResultId) ?? null;
+  const contentUpdateVariants = getMotionPresetVariants("content-update");
+  const contentWillChange = useJustInTimeWillChange("opacity");
 
   if (viewModel.status === "not_implemented") {
     return <UnavailableSearchState viewModel={viewModel} />;
@@ -56,50 +63,92 @@ export function SearchWorkspace({ props }: SearchWorkspaceProps) {
         onPresentationModeChange={(mode) => setSearchPresentationModeOverride(viewModel.presentationOverrideKey, mode)}
       />
 
-      {viewModel.results.length ? (
-        <div className="grid min-h-0 flex-1 gap-4 overflow-hidden p-4 xl:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="min-h-0 overflow-auto pr-1">
-            <div className="space-y-4">
-              {viewModel.eventGroups.length ? (
-                <EventGroupsSection
-                  groups={viewModel.eventGroups}
-                  selectedResultId={selectedResultId}
-                  onSelectResult={setSelectedResultId}
-                />
-              ) : null}
-              {viewModel.presentation === "catchup" ? (
-                <>
-                  {viewModel.eventGroups.length && viewModel.catchupGroups.length ? <OtherMatchesDivider label="Changed items" /> : null}
-                  <CatchupSection
-                    groups={viewModel.catchupGroups}
+      <Presence mode="wait">
+        {viewModel.results.length ? (
+          <m.div
+            key="results"
+            className="grid min-h-0 flex-1 gap-4 overflow-hidden p-4 xl:grid-cols-[minmax(0,1fr)_380px]"
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            style={{ willChange: contentWillChange.willChange }}
+            onAnimationStart={contentWillChange.onAnimationStart}
+            onAnimationComplete={contentWillChange.onAnimationComplete}
+          >
+            <div className="min-h-0 overflow-auto pr-1">
+              <div className="space-y-4">
+                {viewModel.eventGroups.length ? (
+                  <EventGroupsSection
+                    groups={viewModel.eventGroups}
                     selectedResultId={selectedResultId}
                     onSelectResult={setSelectedResultId}
                   />
-                </>
-              ) : (
-                <>
-                  {viewModel.eventGroups.length && (viewModel.mediaResults.length || viewModel.groups.length) ? <OtherMatchesDivider /> : null}
-                  {viewModel.presentationMode === "asset-grid" && viewModel.mediaResults.length ? (
-                    <AssetGridSection
-                      results={viewModel.mediaResults}
-                      selectedResultId={selectedResultId}
-                      onSelectResult={setSelectedResultId}
-                    />
-                  ) : null}
-                  <ResultGroupsSection
-                    groups={viewModel.groups}
-                    selectedResultId={selectedResultId}
-                    onSelectResult={setSelectedResultId}
-                  />
-                </>
-              )}
+                ) : null}
+                <Presence mode="wait">
+                  {viewModel.presentation === "catchup" ? (
+                    <m.div
+                      key="catchup"
+                      layout
+                      className="space-y-4"
+                      variants={contentUpdateVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                    >
+                      {viewModel.eventGroups.length && viewModel.catchupGroups.length ? <OtherMatchesDivider label="Changed items" /> : null}
+                      <CatchupSection
+                        groups={viewModel.catchupGroups}
+                        selectedResultId={selectedResultId}
+                        onSelectResult={setSelectedResultId}
+                      />
+                    </m.div>
+                  ) : (
+                    <m.div
+                      key={`results-${viewModel.presentationMode}`}
+                      layout
+                      className="space-y-4"
+                      variants={contentUpdateVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                    >
+                      {viewModel.eventGroups.length && (viewModel.mediaResults.length || viewModel.groups.length) ? <OtherMatchesDivider /> : null}
+                      {viewModel.presentationMode === "asset-grid" && viewModel.mediaResults.length ? (
+                        <AssetGridSection
+                          results={viewModel.mediaResults}
+                          selectedResultId={selectedResultId}
+                          onSelectResult={setSelectedResultId}
+                        />
+                      ) : null}
+                      <ResultGroupsSection
+                        groups={viewModel.groups}
+                        selectedResultId={selectedResultId}
+                        onSelectResult={setSelectedResultId}
+                      />
+                    </m.div>
+                  )}
+                </Presence>
+              </div>
             </div>
-          </div>
-          <EvidenceDrawer result={selectedResult} planSteps={viewModel.planSteps} />
-        </div>
-      ) : (
-        <SearchEmptyState viewModel={viewModel} />
-      )}
+            <EvidenceDrawer result={selectedResult} planSteps={viewModel.planSteps} />
+          </m.div>
+        ) : (
+          <m.div
+            key="empty"
+            className="min-h-0 flex-1"
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            style={{ willChange: contentWillChange.willChange }}
+            onAnimationStart={contentWillChange.onAnimationStart}
+            onAnimationComplete={contentWillChange.onAnimationComplete}
+          >
+            <SearchEmptyState viewModel={viewModel} />
+          </m.div>
+        )}
+      </Presence>
     </section>
   );
 }
@@ -114,7 +163,7 @@ function EventGroupsSection({
   onSelectResult: (resultId: string) => void;
 }) {
   return (
-    <section className="space-y-3" aria-label={groups[0]?.label ?? "Found likely event"}>
+    <StaggerGroup className="space-y-3" aria-label={groups[0]?.label ?? "Found likely event"}>
       {groups.map((group) => (
         <EventGroupCard
           key={group.id}
@@ -123,7 +172,7 @@ function EventGroupsSection({
           onSelectResult={onSelectResult}
         />
       ))}
-    </section>
+    </StaggerGroup>
   );
 }
 
@@ -131,13 +180,15 @@ function EventGroupCard({
   group,
   selectedResultId,
   onSelectResult,
+  staggerIndex,
 }: {
   group: SearchEventGroupViewModel;
   selectedResultId: string | null;
   onSelectResult: (resultId: string) => void;
+  staggerIndex?: number;
 }) {
   return (
-    <article className="surface-subpanel p-3">
+    <StaggerItem staggerIndex={staggerIndex} layout className="surface-subpanel p-3">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{group.label}</p>
@@ -184,7 +235,7 @@ function EventGroupCard({
       ) : (
         <p className="text-xs leading-5 text-muted-foreground">No grouped matches for this event.</p>
       )}
-    </article>
+    </StaggerItem>
   );
 }
 
@@ -269,33 +320,34 @@ function AssetGridSection({
         </div>
         <Badge variant="outline">{results.length}</Badge>
       </div>
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 2xl:grid-cols-4">
+      <StaggerGroup className="grid grid-cols-2 gap-2 md:grid-cols-3 2xl:grid-cols-4">
         {results.map((result) => (
-          <button
-            key={result.id}
-            type="button"
-            onClick={() => onSelectResult(result.id)}
-            className={cn(
-              "motion-control min-h-[132px] rounded-md border border-border-subtle bg-surface-2 p-3 text-left hover:border-primary/40 focus-visible:ring-[3px] focus-visible:ring-ring/50",
-              selectedResultId === result.id ? "border-primary/50 bg-primary/10" : undefined,
-            )}
-            aria-pressed={selectedResultId === result.id}
-          >
-            <div className="flex aspect-[4/3] items-center justify-center rounded-md border border-border-subtle bg-primary/10 text-primary">
-              <FileImage className="size-7" />
-            </div>
-            <div className="mt-2 flex items-center gap-2">
-              {result.extension ? (
-                <Badge variant="outline" className="text-[10px] uppercase">
-                  {result.extension}
-                </Badge>
-              ) : null}
-              <span className="min-w-0 truncate text-xs surface-meta-text">{result.modifiedLabel}</span>
-            </div>
-            <p className="mt-1 line-clamp-2 text-sm font-medium leading-5 text-foreground">{result.title}</p>
-          </button>
+          <StaggerItem key={result.id} layout>
+            <button
+              type="button"
+              onClick={() => onSelectResult(result.id)}
+              className={cn(
+                "motion-control min-h-[132px] w-full rounded-md border border-border-subtle bg-surface-2 p-3 text-left hover:border-primary/40 focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                selectedResultId === result.id ? "border-primary/50 bg-primary/10" : undefined,
+              )}
+              aria-pressed={selectedResultId === result.id}
+            >
+              <div className="flex aspect-[4/3] items-center justify-center rounded-md border border-border-subtle bg-primary/10 text-primary">
+                <FileImage className="size-7" />
+              </div>
+              <div className="mt-2 flex items-center gap-2">
+                {result.extension ? (
+                  <Badge variant="outline" className="text-[10px] uppercase">
+                    {result.extension}
+                  </Badge>
+                ) : null}
+                <span className="min-w-0 truncate text-xs surface-meta-text">{result.modifiedLabel}</span>
+              </div>
+              <p className="mt-1 line-clamp-2 text-sm font-medium leading-5 text-foreground">{result.title}</p>
+            </button>
+          </StaggerItem>
         ))}
-      </div>
+      </StaggerGroup>
     </section>
   );
 }
@@ -310,9 +362,9 @@ function ResultGroupsSection({
   onSelectResult: (resultId: string) => void;
 }) {
   return (
-    <>
+    <StaggerGroup className="space-y-3">
       {groups.map((group) => (
-        <section key={group.id} className="surface-subpanel p-3">
+        <StaggerItem key={group.id} layout className="surface-subpanel p-3">
           <div className="mb-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <ResultGroupIcon groupId={group.id} className="size-4 text-primary" />
@@ -330,9 +382,9 @@ function ResultGroupsSection({
               />
             ))}
           </div>
-        </section>
+        </StaggerItem>
       ))}
-    </>
+    </StaggerGroup>
   );
 }
 
@@ -346,9 +398,9 @@ function CatchupSection({
   onSelectResult: (resultId: string) => void;
 }) {
   return (
-    <section className="space-y-3" aria-label="Catch-up changes">
+    <StaggerGroup className="space-y-3" aria-label="Catch-up changes">
       {groups.map((group) => (
-        <section key={group.id} className="surface-subpanel p-3">
+        <StaggerItem key={group.id} layout className="surface-subpanel p-3">
           <div className="mb-3 flex items-center justify-between gap-3">
             <p className="text-sm font-semibold">{group.label}</p>
             <Badge variant="outline">{group.results.length}</Badge>
@@ -363,9 +415,9 @@ function CatchupSection({
               />
             ))}
           </div>
-        </section>
+        </StaggerItem>
       ))}
-    </section>
+    </StaggerGroup>
   );
 }
 

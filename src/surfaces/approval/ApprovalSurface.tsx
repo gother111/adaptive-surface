@@ -1,5 +1,8 @@
 import { Play, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
+import { getMotionPresetVariants } from "@/components/motion/presets";
+import { StaggerGroup } from "@/components/motion/StaggerGroup";
+import { StaggerItem } from "@/components/motion/StaggerItem";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { SurfaceHeader } from "@/surfaces/shared/SurfaceHeader";
@@ -17,16 +20,23 @@ const riskVariant: Record<ApprovalAction["risk"], "default" | "secondary" | "des
 
 export function ApprovalSurface({ config }: ApprovalSurfaceProps) {
   const actions = config.approvalActions ?? [];
+  const commitEnterVariants = getMotionPresetVariants("commit-enter");
+  const commitExitVariants = getMotionPresetVariants("commit-exit");
+  const approvalRowVariants = {
+    initial: commitEnterVariants.initial,
+    animate: commitEnterVariants.animate,
+    exit: commitExitVariants.exit,
+  };
 
   return (
     <div className="mx-auto flex h-[calc(100vh-13rem)] max-w-5xl flex-col gap-8 overflow-y-auto px-8 pb-8 pt-8">
       <SurfaceHeader title={config.title} subtitle={config.subtitle} status={config.streamStatus} />
 
-      <div className="grid gap-4">
+      <StaggerGroup className="grid gap-4" presence popLayout>
         {actions.map((action) => (
-          <ApprovalRow key={action.id} action={action} />
+          <ApprovalRow key={action.id} action={action} variants={approvalRowVariants} />
         ))}
-      </div>
+      </StaggerGroup>
 
       <div className="surface-panel p-5 text-sm leading-6 text-muted-foreground">
         Write actions stay disabled until the app can show the exact action, target, permission
@@ -36,13 +46,26 @@ export function ApprovalSurface({ config }: ApprovalSurfaceProps) {
   );
 }
 
-function ApprovalRow({ action }: { action: ApprovalAction }) {
+function ApprovalRow({
+  action,
+  staggerIndex,
+  variants,
+}: {
+  action: ApprovalAction;
+  staggerIndex?: number;
+  variants: ReturnType<typeof getMotionPresetVariants>;
+}) {
   const runPlaceholder = async () => {
     toast.info("Write actions are disabled for this local read-only pass.");
   };
 
   return (
-    <article className="surface-panel grid gap-4 p-5 md:grid-cols-[1fr_auto] md:items-center">
+    <StaggerItem
+      staggerIndex={staggerIndex}
+      layout
+      variants={variants}
+      className="surface-panel grid gap-4 p-5 md:grid-cols-[1fr_auto] md:items-center"
+    >
       <div>
         <div className="flex flex-wrap items-center gap-3">
           <h4 className="text-base font-semibold">{action.label}</h4>
@@ -57,6 +80,6 @@ function ApprovalRow({ action }: { action: ApprovalAction }) {
         <Play className="size-4" />
         Approve
       </Button>
-    </article>
+    </StaggerItem>
   );
 }

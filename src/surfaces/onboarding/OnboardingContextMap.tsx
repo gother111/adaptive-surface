@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { m } from "motion/react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   CheckCircle2,
@@ -10,6 +11,10 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Presence } from "@/components/motion/Presence";
+import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
+import { StaggerGroup } from "@/components/motion/StaggerGroup";
+import { StaggerItem } from "@/components/motion/StaggerItem";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -69,6 +74,8 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
     () => contextPacks.map((pack) => createPackStats(pack, readiness?.sources ?? [])),
     [readiness],
   );
+  const contentUpdateVariants = getMotionPresetVariants("content-update");
+  const contentWillChange = useJustInTimeWillChange("opacity");
 
   async function scanSources() {
     if (!desktopRuntime) {
@@ -168,21 +175,42 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
         </div>
       </section>
 
-      {!desktopRuntime ? (
-        <section className="surface-panel p-5">
-          <div className="flex items-start gap-3">
-            <MapIcon className="mt-0.5 size-5 text-primary" />
-            <div>
-              <h4 className="text-sm font-semibold">Context Readiness Map</h4>
-              <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                The Context Fabric source controls are available inside the Tauri desktop runtime.
-                Browser dev mode does not scan your Mac, register folders, or call native grant commands.
-              </p>
+      <Presence mode="wait">
+        {!desktopRuntime ? (
+          <m.section
+            key="browser-dev"
+            className="surface-panel p-5"
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            style={{ willChange: contentWillChange.willChange }}
+            onAnimationStart={contentWillChange.onAnimationStart}
+            onAnimationComplete={contentWillChange.onAnimationComplete}
+          >
+            <div className="flex items-start gap-3">
+              <MapIcon className="mt-0.5 size-5 text-primary" />
+              <div>
+                <h4 className="text-sm font-semibold">Context Readiness Map</h4>
+                <p className="mt-3 text-sm leading-6 text-muted-foreground">
+                  The Context Fabric source controls are available inside the Tauri desktop runtime.
+                  Browser dev mode does not scan your Mac, register folders, or call native grant commands.
+                </p>
+              </div>
             </div>
-          </div>
-        </section>
-      ) : (
-        <>
+          </m.section>
+        ) : (
+          <m.div
+            key="desktop-runtime"
+            className="flex flex-col gap-6"
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            style={{ willChange: contentWillChange.willChange }}
+            onAnimationStart={contentWillChange.onAnimationStart}
+            onAnimationComplete={contentWillChange.onAnimationComplete}
+          >
           <section className="surface-panel p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex items-start gap-3">
@@ -207,25 +235,55 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
               </div>
             </div>
 
-            {error ? <p className="mt-4 text-sm text-destructive">{error}</p> : null}
+            <Presence>
+              {error ? (
+                <m.p
+                  key="context-onboarding-error"
+                  className="mt-4 text-sm text-destructive"
+                  variants={contentUpdateVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                >
+                  {error}
+                </m.p>
+              ) : null}
+            </Presence>
 
-            {readiness ? (
-              <div className="mt-5 space-y-4">
-                <div className="flex flex-wrap gap-2">
-                  <Badge variant="outline">{readiness.detectedSourceCount} detected</Badge>
-                  <Badge variant={readiness.grantedSourceCount > 0 ? "secondary" : "outline"}>
-                    {readiness.grantedSourceCount} granted
-                  </Badge>
-                </div>
-                <div className="grid gap-4 xl:grid-cols-2">
-                  {sourceGroups.map((group) => (
-                    <DetectedSourceGroup key={group.id} title={group.label} items={groupedSources[group.id]} />
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <EmptyPanel body="Run source detection to build the readiness map." />
-            )}
+            <Presence mode="wait">
+              {readiness ? (
+                <m.div
+                  key="scan-results"
+                  className="mt-5 space-y-4"
+                  variants={contentUpdateVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                >
+                  <div className="flex flex-wrap gap-2">
+                    <Badge variant="outline">{readiness.detectedSourceCount} detected</Badge>
+                    <Badge variant={readiness.grantedSourceCount > 0 ? "secondary" : "outline"}>
+                      {readiness.grantedSourceCount} granted
+                    </Badge>
+                  </div>
+                  <StaggerGroup className="grid gap-4 xl:grid-cols-2">
+                    {sourceGroups.map((group) => (
+                      <DetectedSourceGroup key={group.id} title={group.label} items={groupedSources[group.id]} />
+                    ))}
+                  </StaggerGroup>
+                </m.div>
+              ) : (
+                <m.div
+                  key="scan-empty"
+                  variants={contentUpdateVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                >
+                  <EmptyPanel body="Run source detection to build the readiness map." />
+                </m.div>
+              )}
+            </Presence>
           </section>
 
           <section className="surface-panel p-5">
@@ -245,7 +303,7 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
               </Button>
             </div>
 
-            <div className="mt-5 grid gap-4 xl:grid-cols-2">
+            <StaggerGroup className="mt-5 grid gap-4 xl:grid-cols-2">
               {packStats.map(({ pack, matchedSourceCount, grantedSourceCount, eligibleSourceCount }) => (
                 <PermissionCard
                   key={pack.id}
@@ -257,10 +315,11 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
                   onEnable={() => void enablePack(pack)}
                 />
               ))}
-            </div>
+            </StaggerGroup>
           </section>
-        </>
-      )}
+          </m.div>
+        )}
+      </Presence>
     </div>
   );
 }
@@ -277,27 +336,35 @@ function createPackStats(pack: ContextPack, sources: SourceReadiness[]) {
   };
 }
 
-function DetectedSourceGroup({ title, items }: { title: string; items: SourceReadiness[] }) {
+function DetectedSourceGroup({
+  title,
+  items,
+  staggerIndex,
+}: {
+  title: string;
+  items: SourceReadiness[];
+  staggerIndex?: number;
+}) {
   return (
-    <div className="surface-subpanel p-4">
+    <StaggerItem staggerIndex={staggerIndex} layout className="surface-subpanel p-4">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-medium">{title}</p>
         <Badge variant="outline">{items.length}</Badge>
       </div>
-      <div className="mt-3 space-y-3">
-        {items.length ? (
-          items.map((item) => <DetectedSourceRow key={item.source.id} item={item} />)
-        ) : (
-          <p className="text-sm text-muted-foreground">No sources detected.</p>
-        )}
-      </div>
-    </div>
+      {items.length ? (
+        <StaggerGroup className="mt-3 space-y-3">
+          {items.map((item) => <DetectedSourceRow key={item.source.id} item={item} />)}
+        </StaggerGroup>
+      ) : (
+        <p className="mt-3 text-sm text-muted-foreground">No sources detected.</p>
+      )}
+    </StaggerItem>
   );
 }
 
-function DetectedSourceRow({ item }: { item: SourceReadiness }) {
+function DetectedSourceRow({ item, staggerIndex }: { item: SourceReadiness; staggerIndex?: number }) {
   return (
-    <article className="surface-row p-3">
+    <StaggerItem staggerIndex={staggerIndex} layout className="surface-row p-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-sm font-medium text-foreground">{item.source.label}</p>
@@ -308,7 +375,7 @@ function DetectedSourceRow({ item }: { item: SourceReadiness }) {
         </Badge>
       </div>
       <p className="mt-3 text-sm leading-5 text-muted-foreground">{item.recommendedNextStep}</p>
-    </article>
+    </StaggerItem>
   );
 }
 

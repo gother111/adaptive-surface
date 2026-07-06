@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { m } from "motion/react";
 import {
   BadgeAlert,
   BrainCircuit,
@@ -17,6 +18,8 @@ import {
   ScrollText,
   ShieldCheck,
 } from "lucide-react";
+import { Presence } from "@/components/motion/Presence";
+import { getMotionPresetVariants } from "@/components/motion/presets";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IndexingProgress } from "@/components/context/IndexingProgress";
@@ -118,6 +121,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const [photosSyncError, setPhotosSyncError] = useState<string | null>(null);
   const [photosSyncAction, setPhotosSyncAction] = useState(false);
   const [photosAccessAction, setPhotosAccessAction] = useState(false);
+  const contentUpdateVariants = getMotionPresetVariants("content-update");
 
   useEffect(() => {
     void refreshLocalPreview();
@@ -628,7 +632,20 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               <SourceHealthPanel onJumpToSettingsTarget={jumpToContextSourceTarget} />
               <IndexingProgress />
             </div>
-            {fabricError ? <p className="mt-4 text-sm text-destructive">{fabricError}</p> : null}
+            <Presence>
+              {fabricError ? (
+                <m.p
+                  key="context-source-error"
+                  className="mt-4 text-sm text-destructive"
+                  variants={contentUpdateVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                >
+                  {fabricError}
+                </m.p>
+              ) : null}
+            </Presence>
             <BrowserBridgeRow
               status={browserBridgeStatus}
               state={browserBridgeState}
@@ -666,23 +683,42 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               onSync={() => void syncPhotosNow()}
             />
 
-            {fabricSources.length ? (
-              <div id="context-source-files" tabIndex={-1} className="mt-5 grid gap-4 xl:grid-cols-2">
-                {fabricSources.map((item) => (
-                  <FabricSourceCard
-                    key={item.source.id}
-                    item={item}
-                    grants={fabricGrants[item.source.id] ?? []}
-                    revokingGrantId={revokingGrantId}
-                    onRevoke={(grantId) => void revokeContextGrant(grantId)}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div id="context-source-files" tabIndex={-1}>
-                <EmptyState body="No Context Fabric sources are registered yet. Open the Context Map and scan this Mac." />
-              </div>
-            )}
+            <Presence mode="wait">
+              {fabricSources.length ? (
+                <m.div
+                  key="context-source-files-populated"
+                  id="context-source-files"
+                  tabIndex={-1}
+                  className="mt-5 grid gap-4 xl:grid-cols-2"
+                  variants={contentUpdateVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                >
+                  {fabricSources.map((item) => (
+                    <FabricSourceCard
+                      key={item.source.id}
+                      item={item}
+                      grants={fabricGrants[item.source.id] ?? []}
+                      revokingGrantId={revokingGrantId}
+                      onRevoke={(grantId) => void revokeContextGrant(grantId)}
+                    />
+                  ))}
+                </m.div>
+              ) : (
+                <m.div
+                  key="context-source-files-empty"
+                  id="context-source-files"
+                  tabIndex={-1}
+                  variants={contentUpdateVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                >
+                  <EmptyState body="No Context Fabric sources are registered yet. Open the Context Map and scan this Mac." />
+                </m.div>
+              )}
+            </Presence>
           </>
         ) : (
           <EmptyState body="Context Fabric source controls are available inside the Tauri desktop app. Browser dev mode does not call native source or grant commands." />
@@ -1251,6 +1287,7 @@ function FabricSourceCard({
   const activeGrants = grants.filter(
     (grant) => grant.revokedAt === null && grant.level > PermissionLevel.Detected,
   );
+  const contentUpdateVariants = getMotionPresetVariants("content-update");
 
   return (
     <article className="surface-subpanel p-4">
@@ -1272,32 +1309,72 @@ function FabricSourceCard({
         <Badge variant="outline">Health: {item.source.health}</Badge>
       </div>
 
-      <div className="mt-4 space-y-3">
+      <Presence mode="wait">
         {activeGrants.length ? (
-          activeGrants.map((grant) => (
-            <div key={grant.id} className="surface-row flex flex-wrap items-center justify-between gap-3 p-3">
-              <div>
-                <p className="text-sm font-medium text-foreground">{labelForPermissionLevel(grant.level)}</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {grant.grantedVia ?? "manual grant"} | {new Date(grant.grantedAt).toLocaleString()}
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                onClick={() => onRevoke(grant.id)}
-                disabled={revokingGrantId === grant.id}
-              >
-                {revokingGrantId === grant.id ? <RefreshCw className="animate-spin" /> : null}
-                Revoke
-              </Button>
-            </div>
-          ))
+          <m.div
+            key="active-grants"
+            className="mt-4 space-y-3"
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+          >
+            <Presence>
+              {activeGrants.map((grant) => (
+                <m.div
+                  key={grant.id}
+                  layout
+                  className="surface-row flex flex-wrap items-center justify-between gap-3 p-3"
+                  variants={contentUpdateVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-foreground">{labelForPermissionLevel(grant.level)}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {grant.grantedVia ?? "manual grant"} | {new Date(grant.grantedAt).toLocaleString()}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => onRevoke(grant.id)}
+                    disabled={revokingGrantId === grant.id}
+                  >
+                    <Presence initial={false}>
+                      {revokingGrantId === grant.id ? (
+                        <m.span
+                          key="revoking"
+                          variants={contentUpdateVariants}
+                          initial="initial"
+                          animate="animate"
+                          exit="exit"
+                        >
+                          <RefreshCw className="animate-spin" />
+                        </m.span>
+                      ) : null}
+                    </Presence>
+                    Revoke
+                  </Button>
+                </m.div>
+              ))}
+            </Presence>
+          </m.div>
         ) : (
-          <p className="text-sm text-muted-foreground">No active grants.</p>
+          <m.p
+            key="no-active-grants"
+            className="mt-4 text-sm text-muted-foreground"
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+          >
+            No active grants.
+          </m.p>
         )}
-      </div>
+      </Presence>
     </article>
   );
 }
