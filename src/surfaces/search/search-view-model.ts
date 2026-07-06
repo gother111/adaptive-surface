@@ -11,6 +11,8 @@ import type {
 
 export type SearchResultGroupId = "documents" | "presentations" | "spreadsheets" | "pdfs" | "images" | "other";
 export type EvidenceCategory = "match" | "freshness" | "provenance" | "other";
+export type SearchPresentationMode = "asset-grid" | "list";
+export type SearchWorkspacePresentation = "catchup" | "results";
 
 export interface SearchResultViewModel {
   id: string;
@@ -22,6 +24,7 @@ export interface SearchResultViewModel {
   groupId: SearchResultGroupId;
   modifiedAt: number | null;
   modifiedLabel: string;
+  modifiedTimeLabel: string;
   evidence: EvidenceEntryViewModel[];
   planStepRationales: string[];
 }
@@ -65,6 +68,12 @@ export interface SearchEmptyStateViewModel {
   contextMapSurfaceId: "context-map";
 }
 
+export interface SearchCatchupDayGroupViewModel {
+  id: string;
+  label: string;
+  results: SearchResultViewModel[];
+}
+
 export interface SearchWorkspaceViewModel {
   title: string;
   status: string;
@@ -77,6 +86,12 @@ export interface SearchWorkspaceViewModel {
   resultCountLabel: string;
   durationLabel: string | null;
   eventGroupsLabel: string | null;
+  presentation: SearchWorkspacePresentation;
+  presentationMode: SearchPresentationMode;
+  defaultPresentationMode: SearchPresentationMode;
+  presentationOverrideKey: string;
+  mediaResults: SearchResultViewModel[];
+  catchupGroups: SearchCatchupDayGroupViewModel[];
   eventGroups: SearchEventGroupViewModel[];
   groups: SearchResultGroupViewModel[];
   results: SearchResultViewModel[];
@@ -167,7 +182,15 @@ const EVIDENCE_KIND_ORDER = [
   "sensitivity-penalty",
 ];
 
-export function createSearchWorkspaceViewModel(payload: unknown): SearchWorkspaceViewModel {
+export interface SearchWorkspaceViewModelOptions {
+  now?: Date;
+  presentationModeOverride?: SearchPresentationMode | null;
+}
+
+export function createSearchWorkspaceViewModel(
+  payload: unknown,
+  options: SearchWorkspaceViewModelOptions = {},
+): SearchWorkspaceViewModel {
   const payloadRecord = isRecord(payload) ? payload : {};
   const retrieval = readCompiledRetrieval(payload) ?? readCompiledRetrieval(payloadRecord.retrieval) ?? readCompiledRetrieval(payloadRecord.compiledRetrieval);
   const detail = isRecord(payloadRecord.detail) ? payloadRecord.detail : {};
@@ -182,9 +205,17 @@ export function createSearchWorkspaceViewModel(payload: unknown): SearchWorkspac
     : results;
   const resultCount = results.length;
   const interpretedIntent = formatRetrievalIntent(intent);
+  const presentation = intent?.presentation === "catchup" ? "catchup" : "results";
+  const defaultPresentationMode = presentation === "catchup" ? "list" : decidePresentationMode(intent, flatResults);
+  const presentationMode = options.presentationModeOverride ?? defaultPresentationMode;
+  const mediaResults = presentationMode === "asset-grid" ? flatResults.filter(isMediaResult) : [];
+  const rowResults = presentationMode === "asset-grid" ? flatResults.filter((result) => !isMediaResult(result)) : flatResults;
+  const title = presentation === "catchup"
+    ? formatCatchupTitle(intent)
+    : readString(payloadRecord.title) ?? "Context search";
 
   return {
-    title: readString(payloadRecord.title) ?? "Context search",
+    title,
     status: readString(payloadRecord.status) ?? (resultCount > 0 ? "available" : "empty"),
     summary: readString(payloadRecord.summary),
     suggestedNextAction: readString(payloadRecord.suggestedNextAction),
@@ -195,12 +226,56 @@ export function createSearchWorkspaceViewModel(payload: unknown): SearchWorkspac
     resultCountLabel: formatCount(resultCount, "result"),
     durationLabel: formatDuration(readDurationMs(payloadRecord, detail, retrieval)),
     eventGroupsLabel: formatEventGroupsLabel(eventGroups.length),
+    presentation,
+    presentationMode,
+    defaultPresentationMode,
+    presentationOverrideKey: searchPresentationOverrideKey(payloadRecord, intent, interpretedIntent),
+    mediaResults,
+    catchupGroups: presentation === "catchup" ? groupCatchupResults(results, options.now ?? new Date()) : [],
     eventGroups,
-    groups: groupSearchResults(flatResults),
+    groups: groupSearchResults(rowResults),
     results,
     planSteps,
     emptyState: createSearchEmptyState(interpretedIntent, planSteps),
   };
+}
+
+export function decidePresentationMode(
+  intent: Partial<RetrievalIntent> | null | undefined,
+  results: SearchResultViewModel[],
+): SearchPresentationMode {
+  if (intent?.surfaceHint === "asset_browser") {
+    return "asset-grid";
+  }
+
+  const countableResults = results.filter((result) => normalizeKind(result.kind) !== "event");
+  if (!countableResults.length) {
+    return "list";
+  }
+
+  const mediaCount = countableResults.filter(isMediaResult).length;
+  return mediaCount / countableResults.length >= 0.5 ? "asset-grid" : "list";
+}
+
+export function groupCatchupResults(
+  results: SearchResultViewModel[],
+  now: Date = new Date(),
+): SearchCatchupDayGroupViewModel[] {
+  const sorted = [...results].sort((left, right) => sortableModifiedAt(right) - sortableModifiedAt(left));
+  const groups = new Map<string, SearchResultViewModel[]>();
+
+  for (const result of sorted) {
+    const key = catchupDayKey(result.modifiedAt);
+    const existing = groups.get(key) ?? [];
+    existing.push(result);
+    groups.set(key, existing);
+  }
+
+  return Array.from(groups.entries()).map(([id, dayResults]) => ({
+    id,
+    label: formatCatchupDayLabel(id, now),
+    results: dayResults,
+  }));
 }
 
 export function groupForExtension(extension: string | null | undefined): SearchResultGroupId {
@@ -414,6 +489,10 @@ export function truncateMiddle(value: string, maxLength = 84): string {
 }
 
 export function formatRetrievalIntent(intent: Partial<RetrievalIntent> | null | undefined): string {
+  if (intent?.presentation === "catchup") {
+    return formatCatchupTitle(intent);
+  }
+
   const targets = readStringArray(intent?.targetKinds)
     .map((kind) => TARGET_LABELS[kind] ?? kind)
     .filter(Boolean);
@@ -435,6 +514,17 @@ export function formatModifiedDate(epochMs: number | null): string {
     month: "short",
     day: "numeric",
     year: "numeric",
+  }).format(new Date(epochMs));
+}
+
+export function formatModifiedTime(epochMs: number | null): string {
+  if (typeof epochMs !== "number" || !Number.isFinite(epochMs)) {
+    return "Time unknown";
+  }
+
+  return new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
   }).format(new Date(epochMs));
 }
 
@@ -464,6 +554,7 @@ function resultFromRankedResult(result: RankedResult, index: number): SearchResu
     groupId,
     modifiedAt: object.time.modifiedAt,
     modifiedLabel: formatModifiedDate(object.time.modifiedAt),
+    modifiedTimeLabel: formatModifiedTime(object.time.modifiedAt),
     evidence,
     planStepRationales: evidence
       .filter((entry) => entry.kind === "plan-step")
@@ -493,6 +584,7 @@ function legacyResultFromItem(item: unknown, index: number): SearchResultViewMod
       groupId: groupForResult(kind, extension),
       modifiedAt: readNumber(item.timestamp) ?? readNumber(item.modifiedAt),
       modifiedLabel: formatModifiedDate(readNumber(item.timestamp) ?? readNumber(item.modifiedAt)),
+      modifiedTimeLabel: formatModifiedTime(readNumber(item.timestamp) ?? readNumber(item.modifiedAt)),
       evidence,
       planStepRationales: evidence
         .filter((entry) => entry.kind === "plan-step")
@@ -523,6 +615,73 @@ function groupForResult(kind: string | null | undefined, extension: string | nul
     default:
       return "other";
   }
+}
+
+function isMediaResult(result: SearchResultViewModel): boolean {
+  const kind = normalizeKind(result.kind);
+  return result.groupId === "images" || kind === "photo" || kind === "image" || kind === "screenshot";
+}
+
+function searchPresentationOverrideKey(
+  payloadRecord: Record<string, unknown>,
+  intent: Partial<RetrievalIntent> | null | undefined,
+  interpretedIntent: string,
+) {
+  const raw =
+    readString(payloadRecord.command) ??
+    readString(intent?.rawUtterance) ??
+    interpretedIntent ??
+    "context-search";
+  return `search:${raw.toLowerCase().replace(/\s+/g, " ").trim()}`;
+}
+
+function formatCatchupTitle(intent: Partial<RetrievalIntent> | null | undefined) {
+  const label = readString(intent?.timeConstraint?.label) ?? "yesterday";
+  return `What changed since ${label}`;
+}
+
+function sortableModifiedAt(result: SearchResultViewModel) {
+  return typeof result.modifiedAt === "number" && Number.isFinite(result.modifiedAt)
+    ? result.modifiedAt
+    : Number.NEGATIVE_INFINITY;
+}
+
+function catchupDayKey(epochMs: number | null) {
+  if (typeof epochMs !== "number" || !Number.isFinite(epochMs)) {
+    return "unknown";
+  }
+
+  const date = new Date(epochMs);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatCatchupDayLabel(dayKey: string, now: Date) {
+  if (dayKey === "unknown") {
+    return "Date unknown";
+  }
+
+  const [year, month, day] = dayKey.split("-").map(Number);
+  const date = new Date(year, month - 1, day, 0, 0, 0, 0);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  const yesterday = new Date(today.getTime());
+  yesterday.setDate(yesterday.getDate() - 1);
+
+  if (date.getTime() === today.getTime()) {
+    return "Today";
+  }
+
+  if (date.getTime() === yesterday.getTime()) {
+    return "Yesterday";
+  }
+
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  }).format(date);
 }
 
 function readPlanSteps(retrieval: CompiledRetrieval | null, detail: Record<string, unknown>): SearchPlanStepViewModel[] {
@@ -580,6 +739,7 @@ function readIntentFromDetail(detail: Record<string, unknown>): Partial<Retrieva
       kind: timeLabel && timeLabel !== "none" ? "relative" : "none",
       label: timeLabel && timeLabel !== "none" ? timeLabel : undefined,
     },
+    presentation: readString(detail.presentation) === "catchup" ? "catchup" : "results",
   };
 }
 
@@ -608,6 +768,7 @@ function readCompiledRetrieval(value: unknown): CompiledRetrieval | null {
     qualifiers: [],
     timeConstraint: { kind: "none" },
     surfaceHint: "none",
+    presentation: "results",
     confidence: 0,
     rawUtterance: "",
   } satisfies RetrievalIntent);

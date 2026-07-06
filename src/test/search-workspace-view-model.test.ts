@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import type { CompiledRetrieval, ContextObject, EventGroup, JsonValue, RankedResult } from "@/context-fabric/types";
 import {
   createSearchWorkspaceViewModel,
+  decidePresentationMode,
   emptyStatePlanMessages,
   formatEventDateRange,
+  groupCatchupResults,
   groupEvidenceByKind,
   groupForExtension,
   planStepSurfacedResult,
@@ -238,6 +240,108 @@ describe("search workspace view model", () => {
     expect(viewModel.groups[0]?.results.map((groupResult) => groupResult.id)).toEqual(["ctx-pricing"]);
   });
 
+  it("chooses asset-grid or list presentation from hints, media dominance, and overrides", () => {
+    const image = rankedResult({
+      id: "ctx-image",
+      title: "Launch photo.heic",
+      extension: "heic",
+      modifiedAt: new Date("2025-10-15T12:00:00Z").getTime(),
+      evidence: [],
+    });
+    const pdf = rankedResult({
+      id: "ctx-pdf",
+      title: "Launch brief.pdf",
+      extension: "pdf",
+      modifiedAt: new Date("2025-10-15T13:00:00Z").getTime(),
+      evidence: [],
+    });
+    const doc = rankedResult({
+      id: "ctx-doc",
+      title: "Launch notes.docx",
+      extension: "docx",
+      modifiedAt: new Date("2025-10-15T14:00:00Z").getTime(),
+      evidence: [],
+    });
+
+    const assetHint = createSearchWorkspaceViewModel(compiledRetrieval([pdf], [], { surfaceHint: "asset_browser" }));
+    expect(assetHint.defaultPresentationMode).toBe("asset-grid");
+    expect(assetHint.presentationMode).toBe("asset-grid");
+
+    const mediaDominant = createSearchWorkspaceViewModel(compiledRetrieval([image, pdf], [], { surfaceHint: "search_workspace" }));
+    expect(mediaDominant.presentationMode).toBe("asset-grid");
+    expect(mediaDominant.mediaResults.map((result) => result.id)).toEqual(["ctx-image"]);
+    expect(mediaDominant.groups.map((group) => group.id)).toEqual(["pdfs"]);
+
+    const docsDominant = createSearchWorkspaceViewModel(compiledRetrieval([image, pdf, doc], [], { surfaceHint: "search_workspace" }));
+    expect(docsDominant.presentationMode).toBe("list");
+    expect(docsDominant.mediaResults).toEqual([]);
+    expect(docsDominant.groups.map((group) => group.id)).toEqual(["documents", "pdfs", "images"]);
+
+    const overridden = createSearchWorkspaceViewModel(
+      compiledRetrieval([image, pdf], [], { surfaceHint: "asset_browser" }),
+      { presentationModeOverride: "list" },
+    );
+    expect(overridden.defaultPresentationMode).toBe("asset-grid");
+    expect(overridden.presentationMode).toBe("list");
+
+    expect(decidePresentationMode({ surfaceHint: "search_workspace" }, docsDominant.results)).toBe("list");
+  });
+
+  it("groups catch-up results by day with the newest rows first", () => {
+    const now = new Date(2026, 6, 5, 12, 0, 0, 0);
+    const todayMorning = rankedResult({
+      id: "ctx-today-morning",
+      title: "Today morning.md",
+      extension: "md",
+      modifiedAt: new Date(2026, 6, 5, 9, 30, 0, 0).getTime(),
+      evidence: [],
+    });
+    const todayAfternoon = rankedResult({
+      id: "ctx-today-afternoon",
+      title: "Today afternoon.pdf",
+      extension: "pdf",
+      modifiedAt: new Date(2026, 6, 5, 11, 15, 0, 0).getTime(),
+      evidence: [],
+    });
+    const yesterday = rankedResult({
+      id: "ctx-yesterday",
+      title: "Yesterday photo.jpg",
+      extension: "jpg",
+      modifiedAt: new Date(2026, 6, 4, 14, 0, 0, 0).getTime(),
+      evidence: [],
+    });
+    const older = rankedResult({
+      id: "ctx-older",
+      title: "Older deck.key",
+      extension: "key",
+      modifiedAt: new Date(2026, 6, 3, 10, 0, 0, 0).getTime(),
+      evidence: [],
+    });
+
+    const viewModel = createSearchWorkspaceViewModel(
+      compiledRetrieval([todayMorning, yesterday, todayAfternoon, older], [], {
+        presentation: "catchup",
+        timeConstraint: {
+          kind: "relative",
+          start: new Date(2026, 6, 4, 0, 0, 0, 0).getTime(),
+          end: now.getTime(),
+          label: "yesterday",
+        },
+      }),
+      { now },
+    );
+
+    expect(viewModel.presentation).toBe("catchup");
+    expect(viewModel.title).toBe("What changed since yesterday");
+    expect(viewModel.presentationMode).toBe("list");
+    expect(viewModel.catchupGroups.map((group) => group.label)).toEqual(["Today", "Yesterday", "Jul 3"]);
+    expect(viewModel.catchupGroups[0]?.results.map((result) => result.id)).toEqual([
+      "ctx-today-afternoon",
+      "ctx-today-morning",
+    ]);
+    expect(groupCatchupResults(viewModel.results, now)[1]?.results[0]?.modifiedTimeLabel).toBe("2:00 PM");
+  });
+
   it("formats event date ranges for same day, same month, and cross month", () => {
     expect(formatEventDateRange(
       new Date("2025-10-14T09:00:00Z").getTime(),
@@ -254,7 +358,11 @@ describe("search workspace view model", () => {
   });
 });
 
-function compiledRetrieval(results: RankedResult[], eventGroups: EventGroup[] = []): CompiledRetrieval {
+function compiledRetrieval(
+  results: RankedResult[],
+  eventGroups: EventGroup[] = [],
+  intentOverrides: Partial<CompiledRetrieval["plan"]["intent"]> = {},
+): CompiledRetrieval {
   return {
     plan: {
       intent: {
@@ -268,8 +376,10 @@ function compiledRetrieval(results: RankedResult[], eventGroups: EventGroup[] = 
           label: "October 2025",
         },
         surfaceHint: "search_workspace",
+        presentation: "results",
         confidence: 0.88,
         rawUtterance: "find documents and pictures from October 2025 about conference",
+        ...intentOverrides,
       },
       steps: [
         {

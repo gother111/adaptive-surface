@@ -38,6 +38,7 @@ import { getActiveObjective } from "@/objectives/objective-memory";
 import { applyObjectiveRouting, attachObjectsToObjectiveFrame, createObjectiveFrame } from "@/objectives/objective-reducer";
 import { routeUtteranceToObjectiveFrame } from "@/objectives/objective-router";
 import type { ObjectiveFrame, ObjectiveRoutingDecision } from "@/objectives/objective-types";
+import type { SearchPresentationMode } from "@/surfaces/search/search-view-model";
 import { applySurfacePatch, applySurfacePatches } from "@/surface-engine/patch-reducer";
 import type { SurfacePatch } from "@/surface-engine/patch-types";
 import type { SurfaceSession, SurfaceSessionPatch } from "@/surface-engine/session-manager";
@@ -179,6 +180,7 @@ interface SurfaceState {
   lastGoldenEvalStatus: string | null;
   modelRouting: ModelRoutingState;
   emailGeneration: { phase: "idle" | "streaming" | "error"; error: string | null };
+  searchPresentationModeOverrides: Record<string, SearchPresentationMode>;
   foundationCommandMemory: FoundationCommandMemory;
   controlPlane: ControlPlaneProjection;
   draftSurface: SurfaceConfig | null;
@@ -210,6 +212,7 @@ interface SurfaceState {
   setAppleContextBundle: (bundle: AppleContextBundle) => void;
   refreshAppleContext: () => Promise<void>;
   clearAppleContextError: () => void;
+  setSearchPresentationModeOverride: (key: string, mode: SearchPresentationMode) => void;
   refreshLocalModelStatus: () => Promise<void>;
   ingestWorkObjects: (objects: WorkObject[]) => void;
   createObjectiveFromVoice: (text: string) => ObjectiveFrame;
@@ -261,6 +264,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
     lastError: null,
   },
   emailGeneration: { phase: "idle", error: null },
+  searchPresentationModeOverrides: {},
   foundationCommandMemory: {},
   controlPlane: createControlPlaneProjection(),
   draftSurface: null,
@@ -381,6 +385,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       controlPlane: createControlPlaneProjection(),
       modelRouting: { ...state.modelRouting, phase: "idle", requestId: null },
       emailGeneration: { phase: "idle", error: null },
+      searchPresentationModeOverrides: {},
       debugHudOpen: false,
     })),
   clearWorkspace: () =>
@@ -407,6 +412,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       controlPlane: createControlPlaneProjection(),
       modelRouting: { ...state.modelRouting, phase: "idle", requestId: null },
       emailGeneration: { phase: "idle", error: null },
+      searchPresentationModeOverrides: {},
       transcript: commitTranscript(state.transcript, "clear workspace"),
     })),
   appendTranscript: (text) =>
@@ -459,6 +465,13 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
   clearAppleContextError: () =>
     set((state) => ({
       appleContext: { ...state.appleContext, error: null },
+    })),
+  setSearchPresentationModeOverride: (key, mode) =>
+    set((state) => ({
+      searchPresentationModeOverrides: {
+        ...state.searchPresentationModeOverrides,
+        [key]: mode,
+      },
     })),
   refreshLocalModelStatus: async () => {
     try {

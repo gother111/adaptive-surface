@@ -18,6 +18,7 @@ describe("foundation command router", () => {
     expect(routeFoundationCommand("Create a text document from the latest email summary")?.kind).toBe("create_email_summary_artifact");
     expect(routeFoundationCommand("Show today's calendar")?.adapter).toBe("load_calendar_events");
     expect(routeFoundationCommand("Show me my calendar")?.kind).toBe("show_today_calendar");
+    expect(routeFoundationCommand("What's on my calendar today?")?.kind).toBe("show_today_calendar");
     expect(routeFoundationCommand("Can you pull up my calendar")?.kind).toBe("show_today_calendar");
     expect(routeFoundationCommand("Show my reminders")?.adapter).toBe("load_reminders");
     expect(routeFoundationCommand("Show me my reminders")?.kind).toBe("show_reminders");
@@ -92,6 +93,21 @@ describe("foundation command router", () => {
   it("keeps local context phrases in the foundation path even when unsupported", () => {
     expect(routeFoundationCommand("Find recent notes about Adaptive Surface.")?.kind).toBe("show_recent_notes");
     expect(routeFoundationCommand("Do something with folders")?.kind).toBe("unsupported_local_context");
+  });
+
+  it("routes catch-up phrases to Context Fabric without stealing calendar commands", () => {
+    const catchup = routeFoundationCommand("What changed since yesterday?", new Date(2026, 6, 5, 12, 0, 0, 0));
+    expect(catchup?.kind).toBe("retrieve_context");
+    expect(catchup?.payload.intent).toMatchObject({
+      presentation: "catchup",
+      qualifiers: [],
+      timeConstraint: {
+        kind: "relative",
+        label: "yesterday",
+      },
+    });
+
+    expect(routeFoundationCommand("What's on my calendar today?", new Date(2026, 6, 5, 12, 0, 0, 0))?.kind).toBe("show_today_calendar");
   });
 
   it("does not treat generic task words as local context commands", () => {

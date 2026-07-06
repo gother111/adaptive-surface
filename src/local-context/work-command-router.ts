@@ -52,6 +52,13 @@ export function routeFoundationCommand(utterance: string, now: Date = new Date()
     });
   }
 
+  const earlyRetrieveIntent = parseRetrieveIntent(utterance, now);
+  if (earlyRetrieveIntent?.presentation === "catchup" && !isEmailCatchupContext(text)) {
+    return command("retrieve_context", utterance, "search_results", "context_retrieve", false, {
+      intent: earlyRetrieveIntent,
+    });
+  }
+
   const unsupportedEmailAction = unsupportedEmailActionPayload(utterance);
   if (unsupportedEmailAction && !isImplementedEmailReadCommand(text)) {
     return command("unsupported_email_action", utterance, "unsupported_context", "email_intent_guard", false, unsupportedEmailAction);
@@ -62,7 +69,9 @@ export function routeFoundationCommand(utterance: string, now: Date = new Date()
   }
 
   const intent = classifyFoundationIntent(utterance);
-  const retrieveIntent = shouldTryRetrieveIntent(intent?.intent) ? parseRetrieveIntent(utterance, now) : null;
+  const retrieveIntent = shouldTryRetrieveIntent(intent?.intent)
+    ? (earlyRetrieveIntent?.presentation === "catchup" && isEmailCatchupContext(text) ? null : earlyRetrieveIntent ?? parseRetrieveIntent(utterance, now))
+    : null;
   if (retrieveIntent) {
     return command("retrieve_context", utterance, "search_results", "context_retrieve", false, {
       intent: retrieveIntent,
@@ -211,6 +220,10 @@ function inferEmailTriageMode(text: string) {
   if (/\b(organize|context)\b/.test(text)) return "organize_context";
   if (/\b(decisions?|records?|requests?|key)\b/.test(text)) return "extract_records";
   return "catch_up";
+}
+
+function isEmailCatchupContext(text: string) {
+  return /\b(email|emails|mail|inbox|message|messages|thread|conversation)\b/.test(text);
 }
 
 function unsupportedEmailActionPayload(utterance: string) {

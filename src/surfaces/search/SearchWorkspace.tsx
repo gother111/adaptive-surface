@@ -5,6 +5,8 @@ import {
   FileImage,
   FileSpreadsheet,
   FileText,
+  LayoutGrid,
+  List as ListIcon,
   Map as MapIcon,
   MapPin,
   Presentation,
@@ -18,6 +20,7 @@ import { EvidenceDrawer } from "@/surfaces/search/EvidenceDrawer";
 import {
   createSearchWorkspaceViewModel,
   type SearchEventGroupViewModel,
+  type SearchPresentationMode,
   type SearchResultGroupId,
   type SearchResultViewModel,
   type SearchWorkspaceViewModel,
@@ -28,7 +31,15 @@ interface SearchWorkspaceProps {
 }
 
 export function SearchWorkspace({ props }: SearchWorkspaceProps) {
-  const viewModel = useMemo(() => createSearchWorkspaceViewModel(props), [props]);
+  const baseViewModel = useMemo(() => createSearchWorkspaceViewModel(props), [props]);
+  const presentationOverride = useSurfaceStore(
+    (state) => state.searchPresentationModeOverrides[baseViewModel.presentationOverrideKey],
+  );
+  const setSearchPresentationModeOverride = useSurfaceStore((state) => state.setSearchPresentationModeOverride);
+  const viewModel = useMemo(
+    () => createSearchWorkspaceViewModel(props, { presentationModeOverride: presentationOverride }),
+    [presentationOverride, props],
+  );
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null);
   const selectedResult = viewModel.results.find((result) => result.id === selectedResultId) ?? null;
 
@@ -38,7 +49,10 @@ export function SearchWorkspace({ props }: SearchWorkspaceProps) {
 
   return (
     <section className="surface-panel flex h-full min-h-[520px] flex-col overflow-hidden">
-      <SearchHeader viewModel={viewModel} />
+      <SearchHeader
+        viewModel={viewModel}
+        onPresentationModeChange={(mode) => setSearchPresentationModeOverride(viewModel.presentationOverrideKey, mode)}
+      />
 
       {viewModel.results.length ? (
         <div className="grid min-h-0 flex-1 gap-4 overflow-hidden p-4 xl:grid-cols-[minmax(0,1fr)_380px]">
@@ -51,28 +65,32 @@ export function SearchWorkspace({ props }: SearchWorkspaceProps) {
                   onSelectResult={setSelectedResultId}
                 />
               ) : null}
-              {viewModel.eventGroups.length && viewModel.groups.length ? <OtherMatchesDivider /> : null}
-              {viewModel.groups.map((group) => (
-                <section key={group.id} className="surface-subpanel p-3">
-                  <div className="mb-3 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 text-sm font-semibold">
-                      <ResultGroupIcon groupId={group.id} className="size-4 text-primary" />
-                      {group.label}
-                    </div>
-                    <Badge variant="outline">{group.count}</Badge>
-                  </div>
-                  <div className="space-y-2">
-                    {group.results.map((result) => (
-                      <ResultRow
-                        key={result.id}
-                        result={result}
-                        selected={selectedResultId === result.id}
-                        onSelect={() => setSelectedResultId(result.id)}
-                      />
-                    ))}
-                  </div>
-                </section>
-              ))}
+              {viewModel.presentation === "catchup" ? (
+                <>
+                  {viewModel.eventGroups.length && viewModel.catchupGroups.length ? <OtherMatchesDivider label="Changed items" /> : null}
+                  <CatchupSection
+                    groups={viewModel.catchupGroups}
+                    selectedResultId={selectedResultId}
+                    onSelectResult={setSelectedResultId}
+                  />
+                </>
+              ) : (
+                <>
+                  {viewModel.eventGroups.length && (viewModel.mediaResults.length || viewModel.groups.length) ? <OtherMatchesDivider /> : null}
+                  {viewModel.presentationMode === "asset-grid" && viewModel.mediaResults.length ? (
+                    <AssetGridSection
+                      results={viewModel.mediaResults}
+                      selectedResultId={selectedResultId}
+                      onSelectResult={setSelectedResultId}
+                    />
+                  ) : null}
+                  <ResultGroupsSection
+                    groups={viewModel.groups}
+                    selectedResultId={selectedResultId}
+                    onSelectResult={setSelectedResultId}
+                  />
+                </>
+              )}
             </div>
           </div>
           <EvidenceDrawer result={selectedResult} planSteps={viewModel.planSteps} />
@@ -168,17 +186,23 @@ function EventGroupCard({
   );
 }
 
-function OtherMatchesDivider() {
+function OtherMatchesDivider({ label = "Other matches" }: { label?: string }) {
   return (
     <div className="flex items-center gap-3 py-1">
       <div className="h-px flex-1 bg-border-subtle" />
-      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Other matches</p>
+      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{label}</p>
       <div className="h-px flex-1 bg-border-subtle" />
     </div>
   );
 }
 
-function SearchHeader({ viewModel }: { viewModel: SearchWorkspaceViewModel }) {
+function SearchHeader({
+  viewModel,
+  onPresentationModeChange,
+}: {
+  viewModel: SearchWorkspaceViewModel;
+  onPresentationModeChange?: (mode: SearchPresentationMode) => void;
+}) {
   return (
     <header className="border-b border-border-subtle px-5 py-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -190,12 +214,191 @@ function SearchHeader({ viewModel }: { viewModel: SearchWorkspaceViewModel }) {
           <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">{viewModel.interpretedIntent}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {viewModel.presentation === "results" && onPresentationModeChange ? (
+            <div className="flex items-center gap-1 rounded-md border border-border-subtle bg-surface-2 p-1" aria-label="Presentation mode">
+              <Button
+                type="button"
+                variant={viewModel.presentationMode === "asset-grid" ? "secondary" : "ghost"}
+                size="icon"
+                title="Asset grid"
+                aria-pressed={viewModel.presentationMode === "asset-grid"}
+                onClick={() => onPresentationModeChange("asset-grid")}
+              >
+                <LayoutGrid />
+                <span className="sr-only">Asset grid</span>
+              </Button>
+              <Button
+                type="button"
+                variant={viewModel.presentationMode === "list" ? "secondary" : "ghost"}
+                size="icon"
+                title="List"
+                aria-pressed={viewModel.presentationMode === "list"}
+                onClick={() => onPresentationModeChange("list")}
+              >
+                <ListIcon />
+                <span className="sr-only">List</span>
+              </Button>
+            </div>
+          ) : null}
           <Badge variant={viewModel.resultCount > 0 ? "secondary" : "outline"}>{viewModel.resultCountLabel}</Badge>
           {viewModel.durationLabel ? <Badge variant="outline">{viewModel.durationLabel}</Badge> : null}
         </div>
       </div>
       {viewModel.summary ? <p className="mt-3 text-sm leading-6 text-muted-foreground">{viewModel.summary}</p> : null}
     </header>
+  );
+}
+
+function AssetGridSection({
+  results,
+  selectedResultId,
+  onSelectResult,
+}: {
+  results: SearchResultViewModel[];
+  selectedResultId: string | null;
+  onSelectResult: (resultId: string) => void;
+}) {
+  return (
+    <section className="surface-subpanel p-3" aria-label="Media assets">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <FileImage className="size-4 text-primary" />
+          Assets
+        </div>
+        <Badge variant="outline">{results.length}</Badge>
+      </div>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-3 2xl:grid-cols-4">
+        {results.map((result) => (
+          <button
+            key={result.id}
+            type="button"
+            onClick={() => onSelectResult(result.id)}
+            className={cn(
+              "motion-control min-h-[132px] rounded-md border border-border-subtle bg-surface-2 p-3 text-left hover:border-primary/40 focus-visible:ring-[3px] focus-visible:ring-ring/50",
+              selectedResultId === result.id ? "border-primary/50 bg-primary/10" : undefined,
+            )}
+            aria-pressed={selectedResultId === result.id}
+          >
+            <div className="flex aspect-[4/3] items-center justify-center rounded-md border border-border-subtle bg-primary/10 text-primary">
+              <FileImage className="size-7" />
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+              {result.extension ? (
+                <Badge variant="outline" className="text-[10px] uppercase">
+                  {result.extension}
+                </Badge>
+              ) : null}
+              <span className="min-w-0 truncate text-xs surface-meta-text">{result.modifiedLabel}</span>
+            </div>
+            <p className="mt-1 line-clamp-2 text-sm font-medium leading-5 text-foreground">{result.title}</p>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function ResultGroupsSection({
+  groups,
+  selectedResultId,
+  onSelectResult,
+}: {
+  groups: SearchWorkspaceViewModel["groups"];
+  selectedResultId: string | null;
+  onSelectResult: (resultId: string) => void;
+}) {
+  return (
+    <>
+      {groups.map((group) => (
+        <section key={group.id} className="surface-subpanel p-3">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <ResultGroupIcon groupId={group.id} className="size-4 text-primary" />
+              {group.label}
+            </div>
+            <Badge variant="outline">{group.count}</Badge>
+          </div>
+          <div className="space-y-2">
+            {group.results.map((result) => (
+              <ResultRow
+                key={result.id}
+                result={result}
+                selected={selectedResultId === result.id}
+                onSelect={() => onSelectResult(result.id)}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
+    </>
+  );
+}
+
+function CatchupSection({
+  groups,
+  selectedResultId,
+  onSelectResult,
+}: {
+  groups: SearchWorkspaceViewModel["catchupGroups"];
+  selectedResultId: string | null;
+  onSelectResult: (resultId: string) => void;
+}) {
+  return (
+    <section className="space-y-3" aria-label="Catch-up changes">
+      {groups.map((group) => (
+        <section key={group.id} className="surface-subpanel p-3">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <p className="text-sm font-semibold">{group.label}</p>
+            <Badge variant="outline">{group.results.length}</Badge>
+          </div>
+          <div className="space-y-2">
+            {group.results.map((result) => (
+              <CatchupRow
+                key={result.id}
+                result={result}
+                selected={selectedResultId === result.id}
+                onSelect={() => onSelectResult(result.id)}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
+    </section>
+  );
+}
+
+function CatchupRow({
+  result,
+  selected,
+  onSelect,
+}: {
+  result: SearchResultViewModel;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={cn(
+        "surface-row motion-control flex w-full items-center gap-3 p-3 text-left hover:border-primary/30 focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        selected ? "border-primary/40 bg-primary/10" : undefined,
+      )}
+      aria-pressed={selected}
+    >
+      <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-surface-2 text-primary">
+        <ResultGroupIcon groupId={result.groupId} extension={result.extension} className="size-4" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{result.title}</h3>
+          <Badge variant="outline" className="text-[10px] uppercase">
+            {formatCatchupKind(result.kind)}
+          </Badge>
+        </div>
+        <p className="mt-1 text-xs leading-5 surface-meta-text">{result.modifiedTimeLabel}</p>
+      </div>
+    </button>
   );
 }
 
@@ -320,4 +523,8 @@ function ResultGroupIcon({
   }
 
   return <File className={className} />;
+}
+
+function formatCatchupKind(kind: string) {
+  return kind.replace(/[_-]+/g, " ").trim() || "item";
 }

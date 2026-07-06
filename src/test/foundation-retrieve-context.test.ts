@@ -72,6 +72,53 @@ describe("foundation retrieve context command", () => {
     ]);
   });
 
+  it("runs catch-up retrieval with a time window and no text terms", async () => {
+    fabricMocks.contextRetrieve.mockResolvedValueOnce(compiledRetrieval([
+      rankedResult({
+        id: "ctx-catchup",
+        title: "Updated notes.md",
+        extension: "md",
+        modifiedAt: new Date(2026, 6, 5, 10, 0, 0, 0).getTime(),
+      }),
+    ], {
+      action: "retrieve",
+      targetKinds: ["any"],
+      qualifiers: [],
+      timeConstraint: {
+        kind: "relative",
+        start: new Date(2026, 6, 4, 0, 0, 0, 0).getTime(),
+        end: NOW.getTime(),
+        label: "yesterday",
+      },
+      surfaceHint: "search_workspace",
+      presentation: "catchup",
+      confidence: 0.85,
+      rawUtterance: "what changed since yesterday?",
+    }));
+
+    const command = routeFoundationCommand("what changed since yesterday?", NOW);
+    expect(command?.kind).toBe("retrieve_context");
+
+    const result = await runFoundationCommand(command!, createInitialWorkspaceSession(), {});
+    const next = applyWorkspacePatches(createInitialWorkspaceSession(), result.patches);
+    const props = next.surfaces[0]?.props;
+
+    expect(fabricMocks.contextRetrieve).toHaveBeenCalledWith(expect.objectContaining({
+      presentation: "catchup",
+      qualifiers: [],
+      timeConstraint: expect.objectContaining({
+        start: new Date(2026, 6, 4, 0, 0, 0, 0).getTime(),
+        end: NOW.getTime(),
+      }),
+    }));
+    expect(props.title).toBe("What changed since yesterday");
+    expect(props.detail).toMatchObject({
+      presentation: "catchup",
+      qualifiers: "none",
+      timeConstraint: "yesterday",
+    });
+  });
+
   it("degrades to an informational surface outside the Tauri runtime", async () => {
     fabricMocks.contextRetrieve.mockRejectedValueOnce(new Error("Context Fabric retrieval is available only inside the Tauri desktop runtime."));
     const command = routeFoundationCommand("screenshots from yesterday", NOW);
@@ -86,18 +133,22 @@ describe("foundation retrieve context command", () => {
   });
 });
 
-function compiledRetrieval(results: RankedResult[]): CompiledRetrieval {
+function compiledRetrieval(
+  results: RankedResult[],
+  intent: CompiledRetrieval["plan"]["intent"] = {
+    action: "retrieve",
+    targetKinds: ["pdf"],
+    qualifiers: ["pricing"],
+    timeConstraint: { kind: "none" },
+    surfaceHint: "search_workspace",
+    presentation: "results",
+    confidence: 0.8,
+    rawUtterance: "find the PDF about pricing",
+  },
+): CompiledRetrieval {
   return {
     plan: {
-      intent: {
-        action: "retrieve",
-        targetKinds: ["pdf"],
-        qualifiers: ["pricing"],
-        timeConstraint: { kind: "none" },
-        surfaceHint: "search_workspace",
-        confidence: 0.8,
-        rawUtterance: "find the PDF about pricing",
-      },
+      intent,
       steps: [
         {
           index: 0,

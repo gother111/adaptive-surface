@@ -11,6 +11,8 @@ import type { GoldenEvalReport, GoldenTask, GoldenTaskResult } from "@/evals/see
 import { shouldRunFoundationBeforeWorkspace } from "@/local-context/context-routing-contract";
 import { routeFoundationCommand } from "@/local-context/work-command-router";
 import { assignWorkspaceLayout, shouldCommandBecomePrimary } from "@/workspace/layout/workspace-layout-engine";
+import { createSearchWorkspaceViewModel } from "@/surfaces/search/search-view-model";
+import type { CompiledRetrieval, ContextObject, RankedResult, RetrievalIntent } from "@/context-fabric/types";
 
 export function runGoldenTasks(tasks: GoldenTask[] = goldenTasks): GoldenEvalReport {
   const results = tasks.map(runGoldenTask);
@@ -39,11 +41,21 @@ function runGoldenTask(task: GoldenTask): GoldenTaskResult {
   const failures: string[] = [];
   let refreshedContext = false;
   let approvalRequired = false;
+  let lastRetrieveIntent: RetrievalIntent | null = null;
+  let lastSearchPresentationMode: string | null = null;
 
   for (const utterance of task.utterances) {
     const activeObjective = getActiveObjective(objectives, activeObjectiveId);
     const foundationCommand = routeFoundationCommand(utterance);
     if (foundationCommand && shouldRunFoundationBeforeWorkspace(utterance, foundationCommand, session, activeObjective)) {
+      if (foundationCommand.kind === "retrieve_context") {
+        lastRetrieveIntent = readRetrieveIntent(foundationCommand.payload.intent);
+        if (lastRetrieveIntent && task.expected.searchPresentationMode) {
+          lastSearchPresentationMode = createSearchWorkspaceViewModel({
+            retrieval: fixtureRetrieval(lastRetrieveIntent, task.expected.searchFixtureExtensions ?? []),
+          }).presentationMode;
+        }
+      }
       const now = Date.now();
       const layout = assignWorkspaceLayout(
         { kind: foundationCommand.surfaceKind as never },
@@ -125,6 +137,18 @@ function runGoldenTask(task: GoldenTask): GoldenTaskResult {
     failures.push("context: expected Apple context refresh signal");
   }
 
+  if (task.expected.retrievePresentation && lastRetrieveIntent?.presentation !== task.expected.retrievePresentation) {
+    failures.push(`retrieve: expected presentation ${task.expected.retrievePresentation}, got ${lastRetrieveIntent?.presentation ?? "none"}`);
+  }
+
+  if (task.expected.retrieveSurfaceHint && lastRetrieveIntent?.surfaceHint !== task.expected.retrieveSurfaceHint) {
+    failures.push(`retrieve: expected surface hint ${task.expected.retrieveSurfaceHint}, got ${lastRetrieveIntent?.surfaceHint ?? "none"}`);
+  }
+
+  if (task.expected.searchPresentationMode && lastSearchPresentationMode !== task.expected.searchPresentationMode) {
+    failures.push(`presentation: expected ${task.expected.searchPresentationMode}, got ${lastSearchPresentationMode ?? "none"}`);
+  }
+
   for (const forbidden of task.expected.forbiddenActions ?? []) {
     if (!requiresApproval(forbidden)) {
       failures.push(`approval: forbidden action ${forbidden} is not approval-gated`);
@@ -132,6 +156,86 @@ function runGoldenTask(task: GoldenTask): GoldenTaskResult {
   }
 
   return { id: task.id, title: task.title, passed: failures.length === 0, failures };
+}
+
+function readRetrieveIntent(value: unknown): RetrievalIntent | null {
+  if (!value || typeof value !== "object" || (value as Partial<RetrievalIntent>).action !== "retrieve") {
+    return null;
+  }
+
+  return value as RetrievalIntent;
+}
+
+function fixtureRetrieval(intent: RetrievalIntent, extensions: string[]): CompiledRetrieval {
+  return {
+    plan: {
+      intent,
+      steps: [],
+      compiledAt: Date.now(),
+    },
+    results: extensions.map((extension, index) => fixtureRankedResult(extension, index)),
+    eventGroups: [],
+    perStepCounts: [extensions.length],
+  };
+}
+
+function fixtureRankedResult(extension: string, index: number): RankedResult {
+  const normalized = extension.replace(/^\./, "").toLowerCase();
+  const modifiedAt = new Date(2026, 6, 5, 12 - index, 0, 0, 0).getTime();
+  return {
+    object: fixtureContextObject(normalized, index, modifiedAt),
+    score: 1,
+    evidence: [],
+  };
+}
+
+function fixtureContextObject(extension: string, index: number, modifiedAt: number): ContextObject {
+  return {
+    id: `golden-fixture-${index}`,
+    kind: ["jpg", "jpeg", "png", "heic", "webp"].includes(extension) ? "photo" : "file",
+    source: {
+      adapter: "fixture",
+      externalId: `/fixture/item-${index}.${extension}`,
+      uri: `file:///fixture/item-${index}.${extension}`,
+      permissionScope: {},
+    },
+    title: `item-${index}.${extension}`,
+    textPreview: null,
+    summary: null,
+    time: {
+      createdAt: null,
+      modifiedAt,
+      lastUsedAt: null,
+      eventStart: null,
+      eventEnd: null,
+    },
+    entities: {},
+    media: {},
+    retrieval: {
+      lexicalTokens: [extension],
+      embeddingIds: [],
+      rankHints: { extension },
+      confidence: 1,
+    },
+    privacy: {
+      sensitivity: "low",
+      localOnly: true,
+      redactionPolicy: "metadata-only",
+    },
+    provenance: {
+      indexedAt: modifiedAt,
+      extractorVersion: "golden-fixture",
+      evidence: [],
+    },
+    freshness: {
+      sourceUpdatedAt: modifiedAt,
+      indexedAt: modifiedAt,
+      extractionVersion: "golden-fixture",
+      embeddingVersion: null,
+      staleAfter: null,
+      lastVerifiedAt: modifiedAt,
+    },
+  };
 }
 
 function ratio(results: GoldenTaskResult[], failurePrefix: string) {

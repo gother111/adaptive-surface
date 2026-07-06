@@ -50,6 +50,7 @@ describe("retrieve context intent parser", () => {
       expect(intent.targetKinds).toEqual(testCase.kinds);
       expect(intent.qualifiers).toEqual(testCase.qualifiers);
       expect(intent.timeConstraint.kind).toBe(testCase.timeKind);
+      expect(intent.presentation).toBe("results");
       if (testCase.label) {
         expect(intent.timeConstraint.label).toBe(testCase.label);
         expect(intent.timeConstraint.start).toEqual(expect.any(Number));
@@ -78,6 +79,43 @@ describe("retrieve context intent parser", () => {
     expect(parseRetrieveIntent("Search my Documents for markdown files", NOW)).toBeNull();
     expect(parseRetrieveIntent("Search my project folder for the latest PDF", NOW)).toBeNull();
     expect(parseRetrieveIntent("Show Google Drive files", NOW)).toBeNull();
+    expect(parseRetrieveIntent("What's on my calendar today?", NOW)).toBeNull();
+  });
+
+  it("parses catch-up phrases with default and explicit time windows", () => {
+    const sinceYesterday = parse("what changed since yesterday?");
+    expect(sinceYesterday).toMatchObject({
+      targetKinds: ["any"],
+      qualifiers: [],
+      surfaceHint: "search_workspace",
+      presentation: "catchup",
+      timeConstraint: {
+        kind: "relative",
+        start: new Date(2026, 6, 4, 0, 0, 0, 0).getTime(),
+        end: NOW.getTime(),
+        label: "yesterday",
+      },
+    });
+
+    const defaultRecentChanges = parse("recent changes");
+    expect(defaultRecentChanges.presentation).toBe("catchup");
+    expect(defaultRecentChanges.timeConstraint).toMatchObject({
+      kind: "relative",
+      start: new Date(2026, 6, 4, 0, 0, 0, 0).getTime(),
+      end: NOW.getTime(),
+      label: "yesterday",
+    });
+
+    const lastWeek = parse("what did I work on last week");
+    expect(lastWeek.presentation).toBe("catchup");
+    expect(lastWeek.timeConstraint).toMatchObject({
+      kind: "relative",
+      start: new Date(2026, 5, 22, 0, 0, 0, 0).getTime(),
+      end: new Date(2026, 5, 29, 0, 0, 0, 0).getTime(),
+      label: "last week",
+    });
+
+    expect(parse("catch me up").presentation).toBe("catchup");
   });
 });
 
@@ -114,5 +152,14 @@ describe("intent to ContextQuery mapping", () => {
     const query = intentToContextQuery(parse("the deck from last week"));
     expect(query.modifiedAfter).toBe(new Date(2026, 5, 22, 0, 0, 0, 0).getTime());
     expect(query.modifiedBefore).toBe(new Date(2026, 5, 29, 0, 0, 0, 0).getTime());
+  });
+
+  it("maps catch-up intents to a time-only query with no text", () => {
+    expect(intentToContextQuery(parse("what changed since yesterday?"))).toEqual({
+      text: null,
+      limit: 50,
+      modifiedAfter: new Date(2026, 6, 4, 0, 0, 0, 0).getTime(),
+      modifiedBefore: NOW.getTime(),
+    });
   });
 });

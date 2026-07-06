@@ -22,12 +22,15 @@ export interface RetrieveContextIntent {
     label?: string;
   };
   surfaceHint: "asset_browser" | "search_workspace" | "none";
+  presentation: "catchup" | "results";
   confidence: number;
   rawUtterance: string;
 }
 
 const RETRIEVE_TRIGGER_RE =
   /\b(show(?: me)?|find|where (?:is|are)|search(?: for)?|look for|pull up|bring up|open(?: my| the)?|locate)\b/;
+const CATCHUP_TRIGGER_RE =
+  /\b(what changed|what did i work on|catch me up|recent changes)\b/;
 const CONNECTOR_RE = /\b(gmail|google mail|google calendar|google drive|drive files|google docs)\b/;
 const IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "heic", "heif", "gif", "tiff", "tif", "webp"];
 
@@ -86,8 +89,11 @@ export function parseRetrieveIntent(utterance: string, now: Date): RetrieveConte
     return null;
   }
 
+  const isCatchup = CATCHUP_TRIGGER_RE.test(normalized);
   const targetKinds = extractTargetKinds(normalized);
-  const timeWindow = resolveSpokenDateWindow(normalized, now);
+  const timeWindow = isCatchup
+    ? resolveCatchupTimeConstraint(normalized, now)
+    : resolveSpokenDateWindow(normalized, now);
   const timeConstraint: RetrieveContextIntent["timeConstraint"] = timeWindow
     ? {
         kind: timeWindow.kind,
@@ -96,8 +102,21 @@ export function parseRetrieveIntent(utterance: string, now: Date): RetrieveConte
         label: timeWindow.label,
       }
     : { kind: "none" };
-  const qualifiers = extractQualifiers(normalized, timeWindow?.matched);
+  const qualifiers = isCatchup ? [] : extractQualifiers(normalized, timeWindow?.matched);
   const hasTrigger = RETRIEVE_TRIGGER_RE.test(normalized);
+
+  if (isCatchup) {
+    return {
+      action: "retrieve",
+      targetKinds: targetKinds.length ? targetKinds : ["any"],
+      qualifiers,
+      timeConstraint,
+      surfaceHint: inferSurfaceHint(targetKinds),
+      presentation: "catchup",
+      confidence: confidenceFor({ hasTrigger: true, hasKind: true, hasTime: timeConstraint.kind !== "none", hasQualifier: false }),
+      rawUtterance: utterance,
+    };
+  }
 
   if (isTrustedRootFileCommand(normalized) && timeConstraint.kind === "none") {
     return null;
@@ -117,12 +136,25 @@ export function parseRetrieveIntent(utterance: string, now: Date): RetrieveConte
     qualifiers,
     timeConstraint,
     surfaceHint: inferSurfaceHint(targetKinds),
+    presentation: "results",
     confidence: confidenceFor({ hasTrigger, hasKind: targetKinds.length > 0, hasTime: timeConstraint.kind !== "none", hasQualifier: qualifiers.length > 0 }),
     rawUtterance: utterance,
   };
 }
 
 export function intentToContextQuery(intent: RetrieveContextIntent): ContextQuery {
+  if (intent.presentation === "catchup") {
+    const query: ContextQuery = {
+      text: null,
+      limit: 50,
+    };
+    if (intent.timeConstraint.kind !== "none") {
+      query.modifiedAfter = intent.timeConstraint.start ?? null;
+      query.modifiedBefore = intent.timeConstraint.end ?? null;
+    }
+    return query;
+  }
+
   const kinds = new Set<string>();
   const extensions = new Set<string>();
   const textTerms = [...intent.qualifiers];
@@ -226,6 +258,30 @@ function inferSurfaceHint(targetKinds: RetrieveTargetKind[]): RetrieveContextInt
     return "asset_browser";
   }
   return "search_workspace";
+}
+
+function resolveCatchupTimeConstraint(text: string, now: Date) {
+  const timeWindow = resolveSpokenDateWindow(text, now);
+  if (!timeWindow || /\bsince\s+yesterday\b/.test(text)) {
+    return sinceYesterdayWindow(now);
+  }
+
+  if (timeWindow.label === "today") {
+    return { ...timeWindow, end: now.getTime() };
+  }
+
+  return timeWindow;
+}
+
+function sinceYesterdayWindow(now: Date) {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0, 0);
+  return {
+    kind: "relative" as const,
+    start: start.getTime(),
+    end: now.getTime(),
+    label: "yesterday",
+    matched: "since yesterday",
+  };
 }
 
 function isTrustedRootFileCommand(text: string) {

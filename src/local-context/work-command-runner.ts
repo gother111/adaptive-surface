@@ -383,18 +383,19 @@ export async function runFoundationCommand(
       }
       case "retrieve_context": {
         const intent = retrieveIntentFromPayload(command.payload);
+        const retrievalIntent = intent.presentation === "catchup" ? { ...intent, qualifiers: [] } : intent;
         try {
-          const retrieval = await withTimeout(contextRetrieve(intent), command.adapter);
+          const retrieval = await withTimeout(contextRetrieve(retrievalIntent), command.adapter);
           const results = retrieval.results;
           return result(session, command, memory, {
-            title: intent.surfaceHint === "asset_browser" ? "Context assets" : "Context search",
+            title: retrievalTitle(retrievalIntent),
             status: results.length ? "available" : "empty",
             command: command.utterance,
             adapter: command.adapter,
             summary: results.length
               ? `${results.length} Context Fabric results returned from ${retrieval.plan.steps.length} planned steps.`
               : "Context Fabric returned no matching indexed results.",
-            detail: contextRetrievalDetail(intent, retrieval),
+            detail: contextRetrievalDetail(retrievalIntent, retrieval),
             retrieval,
             items: results.map(contextSearchResultItem),
           });
@@ -455,6 +456,14 @@ export async function runFoundationCommand(
   }
 }
 
+function retrievalTitle(intent: RetrieveContextIntent) {
+  if (intent.presentation === "catchup") {
+    return `What changed since ${intent.timeConstraint.label ?? "yesterday"}`;
+  }
+
+  return intent.surfaceHint === "asset_browser" ? "Context assets" : "Context search";
+}
+
 function retrieveIntentFromPayload(payload: Record<string, unknown>): RetrieveContextIntent {
   const intent = payload.intent;
   if (!intent || typeof intent !== "object" || (intent as Partial<RetrieveContextIntent>).action !== "retrieve") {
@@ -469,6 +478,7 @@ function contextRetrievalDetail(intent: RetrieveContextIntent, retrieval?: Compi
     qualifiers: intent.qualifiers.join(", ") || "none",
     timeConstraint: intent.timeConstraint.label ?? intent.timeConstraint.kind,
     surfaceHint: intent.surfaceHint,
+    presentation: intent.presentation,
     confidence: intent.confidence,
     compiledAt: retrieval?.plan.compiledAt ?? null,
     planSteps: retrieval?.plan.steps.map((step) => ({
