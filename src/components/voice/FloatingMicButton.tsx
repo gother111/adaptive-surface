@@ -87,25 +87,28 @@ export function FloatingMicButton() {
         </Presence>
       </m.div>
 
-      <Button
-        size="lg"
-        className={cn(
-          "motion-control h-16 rounded-md border border-border-subtle px-7 text-primary-foreground shadow-[var(--shadow-surface)] hover:bg-primary/90",
-          listeningRequested || listening
-            ? "bg-primary ring-4 ring-primary/10"
-            : "bg-primary/90",
-        )}
-        onClick={() => {
-          if (!supported) {
-            toast.info("Dictation is unavailable in this browser. Run the native app (npm run tauri:dev) for local macOS dictation.");
-          }
-          toggle();
-        }}
-      >
-        {listeningRequested ? <MicOff className="size-5" /> : <Mic className="size-5" />}
-        {presentation.buttonLabel}
-        {presentation.showWaveform ? <ListeningWaveform /> : null}
-      </Button>
+      {/* Idle dictation now starts from the mic inside the command bar
+          (M3 WP-D2 iteration): the floating button appears only while a
+          session is requested/active, acting as status + stop control. */}
+      {listeningRequested || listening ? (
+        <Button
+          size="lg"
+          className={cn(
+            "motion-control h-16 rounded-md border border-border-subtle px-7 text-primary-foreground shadow-[var(--shadow-surface)] hover:bg-primary/90",
+            "bg-primary ring-4 ring-primary/10",
+          )}
+          onClick={() => {
+            if (!supported) {
+              toast.info("Dictation is unavailable in this browser. Run the native app (npm run tauri:dev) for local macOS dictation.");
+            }
+            toggle();
+          }}
+        >
+          {listeningRequested ? <MicOff className="size-5" /> : <Mic className="size-5" />}
+          {presentation.buttonLabel}
+          {presentation.showWaveform ? <ListeningWaveform /> : null}
+        </Button>
+      ) : null}
     </div>
   );
 }

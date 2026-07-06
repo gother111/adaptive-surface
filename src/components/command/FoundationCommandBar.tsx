@@ -1,11 +1,16 @@
-import { Search, SendHorizontal } from "lucide-react";
+import { Mic, MicOff, Search, SendHorizontal } from "lucide-react";
 import { FormEvent, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 
 export function FoundationCommandBar() {
   const [value, setValue] = useState("");
   const receiveVoiceFinal = useSurfaceStore((state) => state.receiveVoiceFinal);
+  const voiceSupported = useSurfaceStore((state) => state.voiceSupported);
+  const listeningRequested = useSurfaceStore((state) => state.listeningRequested);
+  const toggleListening = useSurfaceStore((state) => state.toggleListeningRequested);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -29,6 +34,21 @@ export function FoundationCommandBar() {
         placeholder="Ask about your files, calendar, or anything on this Mac"
         className="min-w-0 flex-1 bg-transparent px-1 py-2 text-sm outline-none placeholder:text-muted-foreground"
       />
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        aria-label={listeningRequested ? "Stop dictation" : "Start dictation"}
+        className={cn("rounded-full", listeningRequested ? "text-primary" : "text-muted-foreground")}
+        onClick={() => {
+          if (!voiceSupported) {
+            toast.info("Dictation is unavailable in this browser. Run the native app for local macOS dictation.");
+          }
+          toggleListening();
+        }}
+      >
+        {listeningRequested ? <MicOff className="size-4" /> : <Mic className="size-4" />}
+      </Button>
       <Button type="submit" size="icon" aria-label="Run command" className="rounded-full">
         <SendHorizontal className="size-4" />
       </Button>

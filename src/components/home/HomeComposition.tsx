@@ -70,9 +70,9 @@ export function HomeComposition() {
         ))}
       </div>
 
-      <div className="no-drag mx-auto mt-10 max-w-xl text-left">
+      <div className="no-drag mx-auto mt-10 max-w-md">
         <SourceHealthPanel
-          variant="compact"
+          variant="minimal"
           onJumpToSettingsTarget={() => setActiveSurface("settings")}
         />
       </div>

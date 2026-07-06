@@ -13,8 +13,28 @@ import {
 import { cn } from "@/lib/utils";
 
 interface SourceHealthPanelProps {
-  variant?: "full" | "compact";
+  variant?: "full" | "compact" | "minimal";
   onJumpToSettingsTarget?: (targetId: SourceHealthSettingsTargetId) => void;
+}
+
+/** One quiet line for the home: active sources named, the rest counted. */
+export function summarizeSourceHealthLine(
+  lines: Array<{ label: string; summary: string; status: SourceHealthStatus }>,
+): string {
+  const active = lines.filter((line) => line.status !== "off");
+  const offCount = lines.length - active.length;
+
+  if (active.length === 0) {
+    return "No sources connected yet";
+  }
+
+  const named = active
+    .slice(0, 2)
+    .map((line) => `${line.label}: ${line.summary}`)
+    .join(" · ");
+  const extraActive = active.length > 2 ? ` · +${active.length - 2} active` : "";
+  const available = offCount > 0 ? ` · ${offCount} more available` : "";
+  return `${named}${extraActive}${available}`;
 }
 
 type PanelState = "loading" | "ready" | "error";
@@ -59,6 +79,31 @@ export function SourceHealthPanel({
 
   const compact = variant === "compact";
   const contentUpdateVariants = getMotionPresetVariants("content-update");
+
+  if (variant === "minimal") {
+    const lines = snapshot?.lines ?? [];
+    const jumpTarget = (lines.find((line) => line.status !== "off") ?? lines[0])?.targetId;
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          if (jumpTarget && onJumpToSettingsTarget) {
+            onJumpToSettingsTarget(jumpTarget);
+          }
+        }}
+        className="surface-row group flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:border-[var(--m3-outline,var(--border-subtle))]"
+        aria-label="Open context sources"
+      >
+        <ShieldCheck className="size-4 shrink-0 text-primary" />
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          {state === "loading" && !snapshot
+            ? "Checking what the fabric can see…"
+            : summarizeSourceHealthLine(lines)}
+        </span>
+        <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+      </button>
+    );
+  }
 
   return (
     <section
