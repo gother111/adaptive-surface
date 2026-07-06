@@ -1,8 +1,11 @@
+use super::audit_log::{self, AuditEventInput};
 use super::context_index::{self, ContextEvidence, ContextObject};
 use super::{epoch_ms, ContextdResult, ContextdService};
 use rusqlite::types::{Type, Value as SqlValue};
 use rusqlite::{params_from_iter, Connection};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::path::Path;
 
 /// Hybrid retrieval scoring constants for WP2.5.
 ///
@@ -87,13 +90,23 @@ enum TextMode {
 }
 
 pub fn search(connection: &Connection, query: ContextQuery) -> ContextdResult<Vec<RankedResult>> {
-    search_at(connection, query, epoch_ms())
+    search_internal(connection, query, epoch_ms(), true)
 }
 
+#[cfg(test)]
 pub(crate) fn search_at(
     connection: &Connection,
     query: ContextQuery,
     now_ms: u64,
+) -> ContextdResult<Vec<RankedResult>> {
+    search_internal(connection, query, now_ms, false)
+}
+
+fn search_internal(
+    connection: &Connection,
+    query: ContextQuery,
+    now_ms: u64,
+    verify_on_access: bool,
 ) -> ContextdResult<Vec<RankedResult>> {
     let limit = bounded_limit(query.limit);
     let text_mode = text_mode(query.text.as_deref());
@@ -119,7 +132,11 @@ pub(crate) fn search_at(
             .then_with(|| left.object.id.cmp(&right.object.id))
     });
     ranked.truncate(limit);
-    Ok(ranked)
+    if verify_on_access {
+        verify_ranked_results_on_access(connection, ranked, now_ms)
+    } else {
+        Ok(ranked)
+    }
 }
 
 impl ContextdService {
@@ -303,6 +320,59 @@ fn rank_candidates(
             }
         })
         .collect()
+}
+
+pub(crate) fn verify_ranked_results_on_access(
+    connection: &Connection,
+    results: Vec<RankedResult>,
+    now_ms: u64,
+) -> ContextdResult<Vec<RankedResult>> {
+    let mut vanished_object_ids = Vec::new();
+    let mut vanished_external_ids = Vec::new();
+    let mut survivor_object_ids = Vec::new();
+    let mut verified_results = Vec::with_capacity(results.len());
+
+    for mut result in results {
+        if !is_file_result(&result.object) {
+            verified_results.push(result);
+            continue;
+        }
+
+        if !Path::new(&result.object.source.external_id).exists() {
+            vanished_external_ids.push(result.object.source.external_id.clone());
+            vanished_object_ids.push(result.object.id.clone());
+            continue;
+        }
+
+        result.object.freshness.last_verified_at = Some(now_ms);
+        survivor_object_ids.push(result.object.id.clone());
+        verified_results.push(result);
+    }
+
+    if !vanished_object_ids.is_empty() {
+        context_index::delete_context_objects_by_ids(connection, &vanished_object_ids)?;
+        audit_log::append(
+            connection,
+            AuditEventInput {
+                actor: "contextd".to_string(),
+                action: "freshness.vanished".to_string(),
+                object_id: None,
+                source_id: None,
+                details: json!({
+                    "count": vanished_object_ids.len(),
+                    "ids": vanished_object_ids,
+                    "externalIds": vanished_external_ids,
+                }),
+            },
+        )?;
+    }
+
+    context_index::touch_context_objects_verified_at(connection, &survivor_object_ids, now_ms)?;
+    Ok(verified_results)
+}
+
+fn is_file_result(object: &ContextObject) -> bool {
+    object.kind == "file"
 }
 
 fn lexical_score(rank: Option<f64>, min_rank: Option<f64>, max_rank: Option<f64>) -> f64 {
@@ -531,10 +601,15 @@ mod tests {
         upsert_context_object, ContextIndex, ContextObjectFreshness, ContextObjectPrivacy,
         ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource, ContextObjectTime,
     };
+    use crate::contextd::{audit_log, context_index};
     use serde_json::json;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     const NOW: u64 = 1_788_000_000_000;
     const DAY_MS: u64 = 86_400_000;
+    static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(1);
 
     #[test]
     fn text_search_respects_bm25_title_over_body_ordering() {
@@ -835,6 +910,58 @@ mod tests {
             .contains("october"));
     }
 
+    #[test]
+    fn verify_on_access_drops_vanished_files_and_touches_survivors() {
+        let fixture = TempFixture::new("verify");
+        let survivor = fixture.write("Survivor.txt", "needle survivor");
+        let vanished = fixture.write("Vanished.txt", "needle vanished");
+        fs::remove_file(&vanished).expect("fixture vanished file should be removed");
+
+        let index = fixture_index();
+        insert_path_object(&index, "ctx-survivor", &survivor, "needle survivor", Some(1));
+        insert_path_object(&index, "ctx-vanished", &vanished, "needle vanished", Some(1));
+
+        let results = search(
+            index.connection(),
+            ContextQuery {
+                text: Some("needle".to_string()),
+                kinds: vec!["file".to_string()],
+                limit: 10,
+                ..ContextQuery::default()
+            },
+        )
+        .expect("search should verify file freshness");
+
+        assert_eq!(result_ids(&results), vec!["ctx-survivor"]);
+        assert!(results[0].object.freshness.last_verified_at.unwrap_or(0) > 1);
+        assert!(context_index::get_context_object_by_id(index.connection(), "ctx-vanished")
+            .expect("vanished lookup should run")
+            .is_none());
+
+        let fts_count: i64 = index
+            .connection()
+            .query_row(
+                "select count(*) from context_fts where object_id = 'ctx-vanished'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("FTS row count should query");
+        assert_eq!(fts_count, 0);
+
+        let survivor = context_index::get_context_object_by_id(index.connection(), "ctx-survivor")
+            .expect("survivor lookup should run")
+            .expect("survivor should remain indexed");
+        assert!(survivor.freshness.last_verified_at.unwrap_or(0) > 1);
+
+        let events = audit_log::query_recent(index.connection(), 10).expect("audit should query");
+        let vanished_event = events
+            .iter()
+            .find(|event| event.action == "freshness.vanished")
+            .expect("vanished audit should be recorded");
+        assert_eq!(vanished_event.details["count"].as_u64(), Some(1));
+        assert_eq!(vanished_event.details["ids"], json!(["ctx-vanished"]));
+    }
+
     fn fixture_index() -> ContextIndex {
         ContextIndex::open_in_memory().expect("in-memory index should initialize")
     }
@@ -850,6 +977,108 @@ mod tests {
             .iter()
             .map(|result| result.object.id.as_str())
             .collect()
+    }
+
+    struct TempFixture {
+        root: PathBuf,
+    }
+
+    impl TempFixture {
+        fn new(label: &str) -> Self {
+            let id = NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!(
+                "adaptive-surface-retrieval-{label}-{}-{id}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&root).expect("fixture root should be created");
+            Self { root }
+        }
+
+        fn write(&self, relative: &str, contents: &str) -> PathBuf {
+            let path = self.root.join(relative);
+            fs::write(&path, contents).expect("fixture file should be written");
+            path.canonicalize().expect("fixture file should canonicalize")
+        }
+    }
+
+    impl Drop for TempFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn insert_path_object(
+        index: &ContextIndex,
+        id: &str,
+        path: &Path,
+        body: &str,
+        last_verified_at: Option<u64>,
+    ) {
+        let title = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("Fixture.txt")
+            .to_string();
+        let external_id = path.to_string_lossy().to_string();
+        let object = ContextObject {
+            id: id.to_string(),
+            kind: "file".to_string(),
+            source: ContextObjectSource {
+                adapter: "finder".to_string(),
+                external_id: external_id.clone(),
+                uri: Some(format!("file://{external_id}")),
+                permission_scope: json!({
+                    "sourceId": "source-a",
+                    "level": "content",
+                }),
+            },
+            title: title.clone(),
+            text_preview: Some(body.to_string()),
+            summary: None,
+            time: ContextObjectTime {
+                created_at: None,
+                modified_at: Some(1),
+                last_used_at: None,
+                event_start: None,
+                event_end: None,
+            },
+            entities: json!({}),
+            media: json!({}),
+            retrieval: ContextObjectRetrieval {
+                lexical_tokens: vec![title.to_ascii_lowercase(), body.to_string()],
+                embedding_ids: Vec::new(),
+                rank_hints: json!({
+                    "extension": "txt",
+                    "sourceId": "source-a",
+                }),
+                confidence: 1.0,
+            },
+            privacy: ContextObjectPrivacy {
+                sensitivity: "low".to_string(),
+                local_only: true,
+                redaction_policy: "metadata-only".to_string(),
+            },
+            provenance: ContextObjectProvenance {
+                indexed_at: 1,
+                extractor_version: "content-v1".to_string(),
+                evidence: vec![ContextEvidence {
+                    kind: "fixture-provenance".to_string(),
+                    label: "fixture object".to_string(),
+                    uri: Some(format!("file://{external_id}")),
+                    snippet: None,
+                }],
+            },
+            freshness: ContextObjectFreshness {
+                source_updated_at: Some(1),
+                indexed_at: 1,
+                extraction_version: "content-v1".to_string(),
+                embedding_version: None,
+                stale_after: None,
+                last_verified_at,
+            },
+        };
+        upsert_context_object(index.connection(), object, &[body.to_string()])
+            .expect("path fixture object should upsert");
     }
 
     struct FixtureObject {

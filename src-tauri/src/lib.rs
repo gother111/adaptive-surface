@@ -632,6 +632,14 @@ fn context_get_watch_status(
 }
 
 #[tauri::command]
+fn context_get_object(
+    state: tauri::State<'_, contextd::ContextdService>,
+    id: String,
+) -> Result<Option<contextd::ContextObject>, String> {
+    state.get_object(id).map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_search(
     state: tauri::State<'_, contextd::ContextdService>,
     query: contextd::ContextQuery,
@@ -742,6 +750,7 @@ pub fn run() {
             context_start_watch,
             context_stop_watch,
             context_get_watch_status,
+            context_get_object,
             context_retrieve,
             context_search,
             context_search_files

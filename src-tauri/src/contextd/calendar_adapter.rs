@@ -1015,13 +1015,14 @@ mod tests {
         modified_at: u64,
         extension: &str,
     ) {
+        let external_id = fixture_file_external_id(id, title);
         let object = ContextObject {
             id: id.to_string(),
             kind: "file".to_string(),
             source: ContextObjectSource {
                 adapter: "finder".to_string(),
-                external_id: format!("/fixture/{title}"),
-                uri: Some(format!("file:///fixture/{title}")),
+                external_id: external_id.clone(),
+                uri: Some(format!("file://{external_id}")),
                 permission_scope: json!({
                     "sourceId": "finder:fixture",
                     "level": "content",
@@ -1075,5 +1076,17 @@ mod tests {
         let index = service.index().expect("index should lock");
         upsert_context_object(index.connection(), object, &[body.to_string()])
             .expect("file fixture should upsert");
+    }
+
+    fn fixture_file_external_id(id: &str, title: &str) -> String {
+        let root = std::env::temp_dir().join(format!(
+            "adaptive-surface-calendar-fixtures-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).expect("fixture file root should be created");
+        let filename = format!("{id}-{title}").replace('/', "_");
+        let path = root.join(filename);
+        std::fs::write(&path, "fixture file").expect("fixture file should be written");
+        path.to_string_lossy().to_string()
     }
 }

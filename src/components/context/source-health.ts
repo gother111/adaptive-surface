@@ -45,7 +45,7 @@ export interface SourceHealthLine {
   unavailable?: boolean;
 }
 
-export type IndexingActivityKind = "index" | "enrich" | "extract" | "calendar" | "photos";
+export type IndexingActivityKind = "index" | "enrich" | "extract" | "watch" | "calendar" | "photos";
 
 export interface IndexingActivity {
   id: string;
@@ -229,7 +229,7 @@ function assembleSourceHealth({
     hasActiveRuns: activities.length > 0,
     watchingFolderCount,
     unavailableSections,
-    missingStatusApis: ["browser connector mode status", "watch apply run state"],
+    missingStatusApis: ["browser connector mode status"],
   };
 }
 
@@ -498,6 +498,19 @@ function activityRows(
         startedAt: extract.startedAt,
       });
     }
+
+    const watch = valueOr(item.watch, null);
+    if (watch?.state === "watching" && watch.applying) {
+      rows.push({
+        id: `${watch.sourceId}:watch-apply`,
+        kind: "watch",
+        label: "Watch apply",
+        source,
+        state: "running",
+        summary: watchSummary(watch.lastApplySummary),
+        startedAt: watch.startedAt ?? watch.lastApplySummary?.appliedAt ?? 0,
+      });
+    }
   }
 
   if (calendar && isRunActive(calendar.status)) {
@@ -594,6 +607,13 @@ function extractSummary(summary: ExtractRunState["lastSummary"]) {
     return "No summary yet";
   }
   return `${summary.processed.toLocaleString()} processed · ${summary.succeeded.toLocaleString()} succeeded · ${summary.remaining.toLocaleString()} remaining`;
+}
+
+function watchSummary(summary: WatchStatus["lastApplySummary"]) {
+  if (!summary) {
+    return "Applying filesystem changes";
+  }
+  return `${summary.upserted.toLocaleString()} upserted · ${summary.invalidated.toLocaleString()} invalidated · ${summary.enqueued.toLocaleString()} enqueued`;
 }
 
 function calendarSummary(summary: CalendarSyncRunState["lastSummary"]) {

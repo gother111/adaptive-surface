@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::SystemTime;
@@ -247,6 +247,159 @@ impl ContextdService {
         self.watcher_manager.get_status(&source_id)
     }
 
+    pub fn get_object(&self, object_id: String) -> ContextdResult<Option<ContextObject>> {
+        let Some(object) = ({
+            let index = self.index()?;
+            context_index::get_context_object_by_id(index.connection(), &object_id)?
+        }) else {
+            return Ok(None);
+        };
+
+        if object.kind != "file" {
+            return Ok(Some(object));
+        }
+
+        self.hydrate_file_object(object)
+    }
+
+    fn hydrate_file_object(&self, object: ContextObject) -> ContextdResult<Option<ContextObject>> {
+        let source_id = object_source_id(&object).ok_or_else(|| {
+            ContextdError::new(format!(
+                "file context object {} is missing a source id",
+                object.id
+            ))
+        })?;
+        self.ensure_level(&source_id, PermissionLevel::Metadata)?;
+
+        let path = PathBuf::from(&object.source.external_id);
+        if !path.exists() {
+            self.delete_vanished_object(&object)?;
+            return Ok(None);
+        }
+
+        let metadata = fs::metadata(&path).map_err(|error| {
+            ContextdError::retryable(format!(
+                "could not inspect file context object {}: {}: {error}",
+                object.id,
+                path.display()
+            ))
+        })?;
+        let now = epoch_ms();
+        let disk_modified_at = metadata.modified().ok().map(system_time_to_epoch_ms);
+        let indexed_modified_at = object
+            .time
+            .modified_at
+            .or(object.freshness.source_updated_at)
+            .unwrap_or(0);
+
+        if disk_modified_at
+            .map(|modified_at| modified_at > indexed_modified_at)
+            .unwrap_or(false)
+        {
+            return self.refresh_file_object_metadata(object, &source_id, &path, now);
+        }
+
+        let mut verified = object;
+        {
+            let index = self.index()?;
+            context_index::touch_context_objects_verified_at(
+                index.connection(),
+                &[verified.id.clone()],
+                now,
+            )?;
+        }
+        verified.freshness.last_verified_at = Some(now);
+        Ok(Some(verified))
+    }
+
+    fn refresh_file_object_metadata(
+        &self,
+        previous: ContextObject,
+        source_id: &str,
+        path: &Path,
+        now: u64,
+    ) -> ContextdResult<Option<ContextObject>> {
+        let source = {
+            let index = self.index()?;
+            source_registry::get_source(index.connection(), source_id)?
+        };
+        let root = file_indexer::resolve_source_root(&source)?;
+        let classification = file_indexer::classify_file_change(
+            &root,
+            path,
+            file_indexer::FileChangeIntent::Upsert,
+        );
+
+        let (path, depth) = match classification {
+            file_indexer::FileChangeClassification::Upsert { path, depth } => (path, depth),
+            file_indexer::FileChangeClassification::Remove { .. }
+            | file_indexer::FileChangeClassification::Drop => {
+                self.delete_vanished_object(&previous)?;
+                return Ok(None);
+            }
+        };
+
+        let effective_level = {
+            let index = self.index()?;
+            permission_ledger::effective_level(index.connection(), source_id)?
+        };
+        let previous_was_content = object_was_content_extracted(&previous);
+
+        let mut index = self.index()?;
+        let connection = index.connection_mut();
+        match file_indexer::upsert_file_record(connection, &source, &root, &path, depth)? {
+            file_indexer::MetadataFileUpsertStatus::Inserted
+            | file_indexer::MetadataFileUpsertStatus::Updated => {}
+            file_indexer::MetadataFileUpsertStatus::Dropped => {
+                context_index::delete_context_objects_by_ids(connection, &[previous.id])?;
+                return Ok(None);
+            }
+        }
+
+        let external_id = path.to_string_lossy().to_string();
+        let Some(mut refreshed) =
+            context_index::get_context_object_by_external_id(connection, "finder", &external_id)?
+        else {
+            return Ok(None);
+        };
+
+        if previous_was_content {
+            context_index::mark_context_object_stale_after(connection, &refreshed.id, now)?;
+            refreshed.freshness.stale_after = Some(now);
+            if effective_level >= PermissionLevel::Content {
+                let _ = extractors::enqueue_object(connection, &refreshed)?;
+            }
+        }
+
+        context_index::touch_context_objects_verified_at(
+            connection,
+            &[refreshed.id.clone()],
+            now,
+        )?;
+        refreshed.freshness.last_verified_at = Some(now);
+        Ok(Some(refreshed))
+    }
+
+    fn delete_vanished_object(&self, object: &ContextObject) -> ContextdResult<()> {
+        let index = self.index()?;
+        context_index::delete_context_objects_by_ids(index.connection(), &[object.id.clone()])?;
+        audit_log::append(
+            index.connection(),
+            AuditEventInput {
+                actor: "contextd".to_string(),
+                action: "freshness.vanished".to_string(),
+                object_id: None,
+                source_id: object_source_id(object),
+                details: json!({
+                    "count": 1,
+                    "ids": [object.id.clone()],
+                    "externalIds": [object.source.external_id.clone()],
+                }),
+            },
+        )?;
+        Ok(())
+    }
+
     pub fn ensure_level(&self, source_id: &str, required: PermissionLevel) -> ContextdResult<()> {
         let index = self.index()?;
         let effective = permission_ledger::effective_level(index.connection(), source_id)?;
@@ -314,8 +467,36 @@ impl ContextdService {
     }
 }
 
+fn object_source_id(object: &ContextObject) -> Option<String> {
+    object
+        .source
+        .permission_scope
+        .get("sourceId")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| {
+            object
+                .retrieval
+                .rank_hints
+                .get("sourceId")
+                .and_then(serde_json::Value::as_str)
+        })
+        .map(ToOwned::to_owned)
+}
+
+fn object_was_content_extracted(object: &ContextObject) -> bool {
+    object.provenance.extractor_version == extractors::CONTENT_EXTRACTOR_VERSION
+        || object.freshness.extraction_version == extractors::CONTENT_EXTRACTOR_VERSION
+}
+
 pub(crate) fn epoch_ms() -> u64 {
     SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn system_time_to_epoch_ms(value: SystemTime) -> u64 {
+    value
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0)
@@ -340,7 +521,7 @@ pub fn default_context_db_path() -> PathBuf {
 mod tests {
     use super::*;
     use crate::contextd::audit_log;
-    use crate::contextd::source_registry::insert_fixture_source;
+    use crate::contextd::source_registry::{self, insert_fixture_source, SourceInput};
 
     #[test]
     fn ensure_level_allows_sufficient_grant_without_denial_audit() {
@@ -397,6 +578,82 @@ mod tests {
         assert_eq!(denial.source_id.as_deref(), Some("fixture-source"));
         assert_eq!(denial.details["requiredLevel"].as_i64(), Some(3));
         assert_eq!(denial.details["effectiveLevel"].as_i64(), Some(0));
+    }
+
+    #[test]
+    fn get_object_refreshes_stale_file_metadata_inline() {
+        let service = ContextdService::in_memory();
+        let root = std::env::temp_dir().join(new_id("contextd-hydrate-test"));
+        fs::create_dir_all(&root).expect("fixture root should be created");
+        let file = root.join("Hydrate.txt");
+        fs::write(&file, "fresh metadata").expect("fixture file should be written");
+        let root = root.canonicalize().expect("fixture root should canonicalize");
+        let file = file.canonicalize().expect("fixture file should canonicalize");
+        let source_id = "finder:hydrate";
+
+        {
+            let mut index = service.index().expect("index should lock");
+            source_registry::create_source(
+                index.connection(),
+                SourceInput {
+                    id: Some(source_id.to_string()),
+                    adapter: "finder".to_string(),
+                    label: "Hydrate Root".to_string(),
+                    kind: "local".to_string(),
+                    root_uri: Some(root.to_string_lossy().to_string()),
+                    health: "available".to_string(),
+                    config: serde_json::Value::Null,
+                },
+            )
+            .expect("source should insert");
+            permission_ledger::grant(
+                index.connection_mut(),
+                PermissionGrantRequest {
+                    source_id: source_id.to_string(),
+                    level: PermissionLevel::Metadata,
+                    scope: json!({ "paths": [root.to_string_lossy().to_string()] }),
+                    granted_via: Some("unit-test".to_string()),
+                },
+            )
+            .expect("grant should insert");
+        }
+
+        file_indexer::index_source(&service, source_id).expect("index should run");
+        let mut object = {
+            let index = service.index().expect("index should lock");
+            context_index::get_context_object_by_external_id(
+                index.connection(),
+                "finder",
+                &file.to_string_lossy(),
+            )
+            .expect("object lookup should run")
+            .expect("object should be indexed")
+        };
+        object.time.modified_at = Some(1);
+        object.freshness.source_updated_at = Some(1);
+        object.freshness.last_verified_at = Some(1);
+        let object_id = object.id.clone();
+        {
+            let index = service.index().expect("index should lock");
+            context_index::upsert_context_object(
+                index.connection(),
+                object,
+                &["hydrate".to_string()],
+            )
+            .expect("stale object should upsert");
+        }
+
+        let hydrated = service
+            .get_object(object_id)
+            .expect("object hydration should run")
+            .expect("object should still exist");
+
+        assert_eq!(hydrated.source.external_id, file.to_string_lossy());
+        assert!(hydrated.time.modified_at.unwrap_or(0) > 1);
+        assert!(hydrated.freshness.source_updated_at.unwrap_or(0) > 1);
+        assert!(hydrated.freshness.last_verified_at.unwrap_or(0) > 1);
+
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

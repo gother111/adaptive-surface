@@ -127,48 +127,57 @@ pub fn enqueue_source(service: &ContextdService, source_id: &str) -> ContextdRes
         context_index::file_context_objects_for_source(index.connection(), source_id)?
     };
 
-    let mut enqueued = 0usize;
     let index = service.index()?;
     let connection = index.connection();
+    let mut enqueued = 0usize;
     for object in objects {
-        let Some(extension) = object_extension(&object) else {
-            continue;
-        };
-        if !is_supported_extension(&extension) {
-            continue;
+        if enqueue_object(connection, &object)? {
+            enqueued += 1;
         }
-
-        let path = PathBuf::from(&object.source.external_id);
-        let current_modified_at = current_file_modified_at(&path)
-            .or(object.time.modified_at)
-            .or(object.freshness.source_updated_at);
-        let existing = queue_entry_state(connection, &object.id)?;
-        if !should_enqueue(&object, current_modified_at, existing.as_ref()) {
-            continue;
-        }
-
-        connection
-            .execute(
-                "insert into extraction_queue
-                 (object_id, task_kind, priority, enqueued_at, attempts, state)
-                 values (?1, ?2, ?3, ?4, 0, 'queued')
-                 on conflict(object_id, task_kind) do update set
-                   priority = excluded.priority,
-                   enqueued_at = excluded.enqueued_at,
-                   attempts = 0,
-                   state = 'queued'",
-                params![
-                    &object.id,
-                    CONTENT_TASK_KIND,
-                    priority_for_extension(&extension),
-                    epoch_ms() as i64,
-                ],
-            )
-            .map_err(sqlite_error("could not enqueue content extraction task"))?;
-        enqueued += 1;
     }
 
     Ok(enqueued)
+}
+
+pub(crate) fn enqueue_object(
+    connection: &rusqlite::Connection,
+    object: &ContextObject,
+) -> ContextdResult<bool> {
+    let Some(extension) = object_extension(object) else {
+        return Ok(false);
+    };
+    if !is_supported_extension(&extension) {
+        return Ok(false);
+    }
+
+    let path = PathBuf::from(&object.source.external_id);
+    let current_modified_at = current_file_modified_at(&path)
+        .or(object.time.modified_at)
+        .or(object.freshness.source_updated_at);
+    let existing = queue_entry_state(connection, &object.id)?;
+    if !should_enqueue(object, current_modified_at, existing.as_ref()) {
+        return Ok(false);
+    }
+
+    connection
+        .execute(
+            "insert into extraction_queue
+             (object_id, task_kind, priority, enqueued_at, attempts, state)
+             values (?1, ?2, ?3, ?4, 0, 'queued')
+             on conflict(object_id, task_kind) do update set
+               priority = excluded.priority,
+               enqueued_at = excluded.enqueued_at,
+               attempts = 0,
+               state = 'queued'",
+            params![
+                &object.id,
+                CONTENT_TASK_KIND,
+                priority_for_extension(&extension),
+                epoch_ms() as i64,
+            ],
+        )
+        .map_err(sqlite_error("could not enqueue content extraction task"))?;
+    Ok(true)
 }
 
 pub fn drain(
@@ -320,6 +329,7 @@ fn apply_extraction(
     }
     object.provenance.extractor_version = CONTENT_EXTRACTOR_VERSION.to_string();
     object.freshness.extraction_version = CONTENT_EXTRACTOR_VERSION.to_string();
+    object.freshness.stale_after = None;
     object.freshness.last_verified_at = Some(now);
     if !object
         .provenance

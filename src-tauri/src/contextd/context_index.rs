@@ -1,6 +1,6 @@
 use super::{ContextdError, ContextdResult};
-use rusqlite::types::Type;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::types::{Type, Value as SqlValue};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -386,6 +386,37 @@ pub fn delete_context_objects_by_external_ids(
     Ok(deleted)
 }
 
+pub fn delete_context_objects_by_ids(
+    connection: &Connection,
+    object_ids: &[String],
+) -> ContextdResult<usize> {
+    if object_ids.is_empty() {
+        return Ok(0);
+    }
+
+    let params = object_ids
+        .iter()
+        .cloned()
+        .map(SqlValue::Text)
+        .collect::<Vec<_>>();
+    let placeholders = placeholders(params.len());
+
+    connection
+        .execute(
+            &format!("delete from context_fts where object_id in ({placeholders})"),
+            params_from_iter(params.iter()),
+        )
+        .map_err(sqlite_error("could not delete context object FTS rows"))?;
+
+    connection
+        .execute(
+            &format!("delete from context_objects where id in ({placeholders})"),
+            params_from_iter(params.iter()),
+        )
+        .map(|count| count as usize)
+        .map_err(sqlite_error("could not delete context objects"))
+}
+
 pub fn search_file_context_objects(
     connection: &Connection,
     query: &str,
@@ -466,6 +497,68 @@ pub(crate) fn get_context_object_by_id(
         .optional()
         .map(|row| row.map(|(_, object)| object))
         .map_err(sqlite_error("could not read context object by id"))
+}
+
+pub(crate) fn get_context_object_by_external_id(
+    connection: &Connection,
+    adapter: &str,
+    external_id: &str,
+) -> ContextdResult<Option<ContextObject>> {
+    connection
+        .query_row(
+            "select id, json_payload
+             from context_objects
+             where adapter = ?1 and external_id = ?2",
+            params![adapter, external_id],
+            row_to_id_and_context_object,
+        )
+        .optional()
+        .map(|row| row.map(|(_, object)| object))
+        .map_err(sqlite_error("could not read context object by external id"))
+}
+
+pub(crate) fn mark_context_object_stale_after(
+    connection: &Connection,
+    object_id: &str,
+    stale_after: u64,
+) -> ContextdResult<()> {
+    connection
+        .execute(
+            "update context_objects
+             set stale_after = ?2,
+                 json_payload = json_set(json_payload, '$.freshness.staleAfter', ?2)
+             where id = ?1",
+            params![object_id, stale_after as i64],
+        )
+        .map_err(sqlite_error("could not mark context object stale"))?;
+    Ok(())
+}
+
+pub(crate) fn touch_context_objects_verified_at(
+    connection: &Connection,
+    object_ids: &[String],
+    verified_at: u64,
+) -> ContextdResult<usize> {
+    if object_ids.is_empty() {
+        return Ok(0);
+    }
+
+    let mut params = Vec::with_capacity(object_ids.len() + 1);
+    params.push(SqlValue::Integer(verified_at as i64));
+    params.extend(object_ids.iter().cloned().map(SqlValue::Text));
+    let placeholders = placeholders(object_ids.len());
+
+    connection
+        .execute(
+            &format!(
+                "update context_objects
+                 set json_payload = json_set(json_payload, '$.freshness.lastVerifiedAt', ?)
+                 where id in ({placeholders})"
+            ),
+            params_from_iter(params.iter()),
+        )
+        .map(|count| count as usize)
+        .map_err(sqlite_error("could not update context object verification timestamps"))
 }
 
 pub(crate) fn file_context_objects_for_source(
@@ -556,6 +649,13 @@ fn sync_context_fts(
         )
         .map_err(sqlite_error("could not insert context object FTS row"))?;
     Ok(())
+}
+
+fn placeholders(count: usize) -> String {
+    std::iter::repeat("?")
+        .take(count)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn row_to_id_and_context_object(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, ContextObject)> {

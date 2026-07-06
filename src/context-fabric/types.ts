@@ -329,6 +329,8 @@ export interface WatchApplySummary {
   upserted: number;
   removed: number;
   dropped: number;
+  invalidated: number;
+  enqueued: number;
   durationMs: number;
   appliedAt: number;
 }
@@ -336,6 +338,7 @@ export interface WatchApplySummary {
 export interface WatchStatus {
   sourceId: string;
   state: WatchLifecycleState;
+  applying: boolean;
   startedAt: number | null;
   lastApplySummary: WatchApplySummary | null;
   error: string | null;

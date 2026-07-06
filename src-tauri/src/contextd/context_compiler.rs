@@ -242,6 +242,7 @@ pub fn execute(connection: &Connection, mut plan: RetrievalPlan) -> ContextdResu
     if !lexical_events.is_empty() {
         let graph_step = graph_expansion_step(plan.steps.len(), &lexical_events);
         let graph_results = graph_expansion_results(connection, &lexical_events)?;
+        let graph_results = verify_graph_expansion_results(connection, graph_results)?;
         per_step_counts.push(graph_results.len());
         for (result, rationale) in graph_results {
             merge_ranked_result(
@@ -494,6 +495,30 @@ fn graph_expansion_results(
         }
     }
     Ok(results)
+}
+
+fn verify_graph_expansion_results(
+    connection: &Connection,
+    results: Vec<(RankedResult, String)>,
+) -> ContextdResult<Vec<(RankedResult, String)>> {
+    let mut rationale_by_id = results
+        .iter()
+        .map(|(result, rationale)| (result.object.id.clone(), rationale.clone()))
+        .collect::<HashMap<_, _>>();
+    let ranked = results
+        .into_iter()
+        .map(|(result, _)| result)
+        .collect::<Vec<_>>();
+    retrieval::verify_ranked_results_on_access(connection, ranked, epoch_ms()).map(|verified| {
+        verified
+            .into_iter()
+            .filter_map(|result| {
+                rationale_by_id
+                    .remove(&result.object.id)
+                    .map(|rationale| (result, rationale))
+            })
+            .collect()
+    })
 }
 
 fn graph_relation_label(relation: &str) -> &'static str {
@@ -769,6 +794,7 @@ mod tests {
         ContextObjectPrivacy, ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource,
         ContextObjectTime,
     };
+    use std::fs;
 
     const COMPILED_AT: u64 = 1_788_000_000_000;
     const OCT_2025_START: u64 = 1_759_276_800_000;
@@ -880,7 +906,7 @@ mod tests {
             Some(&ContextEvidence {
                 kind: "plan-step".to_string(),
                 label: "files of requested kinds modified Oct 1-31, 2025".to_string(),
-                uri: Some("file:///fixture/ctx-duplicate-Conference Notes.docx".to_string()),
+                uri: duplicate.object.source.uri.clone(),
                 snippet: None,
             })
         );
@@ -1347,13 +1373,14 @@ mod tests {
             .rsplit_once('.')
             .map(|(_, extension)| extension.to_ascii_lowercase())
             .unwrap_or_default();
+        let external_id = fixture_file_external_id(id, title);
         let object = ContextObject {
             id: id.to_string(),
             kind: "file".to_string(),
             source: ContextObjectSource {
                 adapter: "finder".to_string(),
-                external_id: format!("/fixture/{title}"),
-                uri: Some(format!("file:///fixture/{title}")),
+                external_id: external_id.clone(),
+                uri: Some(format!("file://{external_id}")),
                 permission_scope: json!({
                     "sourceId": "finder:fixture",
                     "level": "metadata",
@@ -1521,13 +1548,23 @@ mod tests {
 
     impl FixtureObject {
         fn to_context_object(&self) -> ContextObject {
+            let (external_id, uri) = if self.kind == "file" {
+                let external_id = fixture_file_external_id(self.id, self.title);
+                (external_id.clone(), Some(format!("file://{external_id}")))
+            } else {
+                (
+                    format!("/fixture/{}-{}", self.id, self.title),
+                    Some(format!("file:///fixture/{}-{}", self.id, self.title)),
+                )
+            };
+
             ContextObject {
                 id: self.id.to_string(),
                 kind: self.kind.to_string(),
                 source: ContextObjectSource {
                     adapter: "finder".to_string(),
-                    external_id: format!("/fixture/{}-{}", self.id, self.title),
-                    uri: Some(format!("file:///fixture/{}-{}", self.id, self.title)),
+                    external_id,
+                    uri,
                     permission_scope: json!({
                         "sourceId": self.source_id,
                         "level": "content",
@@ -1579,5 +1616,17 @@ mod tests {
                 },
             }
         }
+    }
+
+    fn fixture_file_external_id(id: &str, title: &str) -> String {
+        let root = std::env::temp_dir().join(format!(
+            "adaptive-surface-context-compiler-fixtures-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).expect("fixture file root should be created");
+        let filename = format!("{id}-{title}").replace('/', "_");
+        let path = root.join(filename);
+        fs::write(&path, "fixture file").expect("fixture file should be written");
+        path.to_string_lossy().to_string()
     }
 }

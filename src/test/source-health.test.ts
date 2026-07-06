@@ -149,6 +149,27 @@ describe("source health assembly", () => {
     ]);
   });
 
+  it("surfaces an active watch apply row", async () => {
+    const api = mockApi({
+      listSources: async () => [source("finder:/Users/pasha/Desktop", "Desktop")],
+      getWatchStatus: async (sourceId) => watchStatus(sourceId, "watching", true),
+    });
+
+    const snapshot = await loadSourceHealth({ api, now: NOW });
+
+    expect(snapshot.hasActiveRuns).toBe(true);
+    expect(snapshot.activities).toEqual([
+      expect.objectContaining({
+        kind: "watch",
+        label: "Watch apply",
+        source: "Desktop",
+        state: "running",
+        summary: "4 upserted · 2 invalidated · 1 enqueued",
+      }),
+    ]);
+    expect(snapshot.missingStatusApis).toEqual(["browser connector mode status"]);
+  });
+
   it("polls only when the progress panel is visible and a run is active", () => {
     expect(shouldPollIndexingProgress(true, true)).toBe(true);
     expect(shouldPollIndexingProgress(true, false)).toBe(false);
@@ -282,12 +303,23 @@ function photosStatus(input: {
   };
 }
 
-function watchStatus(sourceId: string, state: WatchStatus["state"]): WatchStatus {
+function watchStatus(sourceId: string, state: WatchStatus["state"], applying = false): WatchStatus {
   return {
     sourceId,
     state,
+    applying,
     startedAt: state === "watching" ? NOW - 10_000 : null,
-    lastApplySummary: null,
+    lastApplySummary: applying
+      ? {
+          upserted: 4,
+          removed: 0,
+          dropped: 0,
+          invalidated: 2,
+          enqueued: 1,
+          durationMs: 42,
+          appliedAt: NOW - 500,
+        }
+      : null,
     error: null,
   };
 }

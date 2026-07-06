@@ -159,6 +159,11 @@ export async function contextGetWatchStatus(sourceId: string): Promise<WatchStat
   return invoke<WatchStatus>("context_get_watch_status", { sourceId });
 }
 
+export async function contextGetObject(id: string): Promise<ContextObject | null> {
+  ensureTauri("Context Fabric object hydration is available only inside the Tauri desktop runtime.");
+  return invoke<ContextObject | null>("context_get_object", { id });
+}
+
 export async function contextSearch(query: ContextQuery): Promise<RankedResult[]> {
   ensureTauri("Context Fabric search is available only inside the Tauri desktop runtime.");
   return invoke<RankedResult[]>("context_search", { query });
