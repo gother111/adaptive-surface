@@ -1,0 +1,89 @@
+# M3 Design Elevation Plan — "pretty, fluid, mesmerizing"
+
+Status: approved direction 2026-07-06 (product owner chose m3.material.io as
+the reference). Branch `feature/m3-design`. Planner: Claude Code session;
+executor: Codex. Baseline screenshots: session scratchpad + committed under
+`docs/design/baseline/` once the tour completes.
+
+## Direction
+
+Adopt **Material 3 as the design system machinery**, keep **macOS as the
+platform accent**:
+
+| Adopt from M3 | Keep from macOS |
+|---|---|
+| Tonal color palettes from a seed (mineral indigo stays the seed) | System font stack (SF Pro) — M3 type SCALE, not Roboto |
+| Color roles: primary/on-primary/…-container, surface-container-lowest→highest, outline/outline-variant | Traffic lights, overlay titlebar, native menus |
+| Tonal elevation (surface tint levels, not shadow stacks) — aligns with the repo "borders before shadows" rule | Existing window behavior |
+| Shape scale (xs 4 → full): 12–16 cards, 28 dialogs, full pills | |
+| State layers (hover 8% / focus 10% / press 12% of on-color) | |
+| M3 motion spec — standard easing = cubic-bezier(0.2,0,0,1) (already our token!), emphasized set, M3 Expressive springs for hero moments | Reduced-motion behavior already built |
+
+"Mesmerizing" = M3 Expressive applied selectively — ONE hero moment per
+surface, not constant spectacle (the fluid-motion plan's calm/non-bouncy
+rule still governs everything that is not a hero moment):
+
+- Window summon: existing entrance + tonal surface bloom.
+- Mic listening: shape-morphing pill with the live waveform (exists) inside
+  an M3 expressive container.
+- Search results: container-transform from event card → expanded group.
+- Onboarding scan: staggered tonal card reveal.
+- Loading states: M3 shimmer, never spinners where shimmer fits.
+
+## Grounding: baseline findings (updated as the tour completes)
+
+1. BUG: onboarding does not auto-show on a zero-grant install (dismissal
+   flag persists across builds and/or readiness race with a timeout toast).
+2. BUG: raw error strings leak into user-facing toasts ("Cancelled: timeout").
+3. Launch state is a void: no source health, no suggestions, no product
+   argument. Empty ≠ minimal.
+4. Toolbar hierarchy: "Camera off" pill crowds traffic lights; top-right
+   cluster is utilitarian.
+(…more per-surface findings appended after stations 2–6.)
+
+## Work packages
+
+- **WP-D1 — M3 token foundation.** Build-time script (node, using
+  `@material/material-color-utilities`) generates tonal palettes from the
+  indigo seed → CSS custom properties for all M3 color roles, light+dark,
+  written into a generated `src/styles/m3-tokens.css` (committed, with the
+  generator in `scripts/`). Shape/type-scale/state-layer/elevation tokens in
+  `styles.css` @theme. Map existing semantic tokens onto M3 roles so every
+  current component picks up the new system without per-component edits.
+  Both themes verified. No component redesign yet.
+- **WP-D2 — Shell & launch redesign.** The void becomes the product's
+  opening: greeting, 2–3 suggested commands (source-aware), compact
+  SourceHealthPanel, M3 search-bar treatment of the command input, single
+  primary CTA. Fix BUG 1 (onboarding trigger: version the dismissal flag)
+  and toolbar hierarchy. Hero moment: summon bloom.
+- **WP-D3 — Component pass.** Buttons/inputs/cards/toasts/tooltips/badges to
+  M3 shapes + state layers + tonal elevation. Fix BUG 2: toast taxonomy
+  (product language, severity styling, raw errors only in a debug channel).
+- **WP-D4 — Context Fabric surfaces in M3.** SearchWorkspace (event cards as
+  M3 filled cards w/ container-transform hero), EvidenceDrawer (tonal
+  side-sheet), OnboardingContextMap + PermissionCard (tonal card grid, scan
+  reveal hero), Settings/Context sources (M3 list + switch patterns).
+- **WP-D5 — Expressive layer + polish sweep.** Remaining hero moments,
+  shimmer loading states, light-theme QA, density/typography pass over
+  legacy surfaces (Brief/Decision/Approval/Adaptive).
+
+## Acceptance model (new for this effort)
+
+Every WP ships with BOTH:
+1. The standard gates (typecheck, vitest, goldens — all stay green).
+2. **Screenshot evidence**: the planner drives the app via the Codex
+   camera rig and reads the images; a WP is not done until the planner's
+   visual review passes against the bar: pretty (M3-faithful), fluid
+   (motion rules hold), mesmerizing (the surface's hero moment lands),
+   calm (no spectacle outside hero moments).
+
+## Constraints
+
+- All fluid-motion plan performance rules still bind (compositor-only
+  animation, m.-only, reduced-motion, no per-keystroke animation).
+- No gradients EXCEPT where M3 tonal surfaces require subtle tint layering
+  (tonal elevation is implemented as solid computed colors, not CSS
+  gradients — so effectively the no-gradient rule stands).
+- No new deps beyond the pre-installed `@material/material-color-utilities`.
+- macOS conventions preserved (fonts, window chrome, menus).
+- Protected zones per AGENTS.md unchanged.
