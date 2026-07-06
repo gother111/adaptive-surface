@@ -87,3 +87,37 @@ Every WP ships with BOTH:
 - No new deps beyond the pre-installed `@material/material-color-utilities`.
 - macOS conventions preserved (fonts, window chrome, menus).
 - Protected zones per AGENTS.md unchanged.
+
+## Baseline verdict (2026-07-06 tour, screenshots in docs/design/baseline/)
+
+Per-surface, judged against "pretty, fluid, mesmerizing" + the original
+"calm, precise, premium, quietly technical" bar:
+
+- **01 Launch (dark):** a void. No product argument, no source health, no
+  suggestions. Toast leak ("Cancelled: timeout") bottom-right. "Camera off"
+  pill crowds traffic lights. Verdict: calm ✓, premium ✗, mesmerizing ✗.
+- **02 Search empty state:** fabric-visibility panel is the best content on
+  screen (right instinct), but everything is wireframe-grade: dashed
+  borders, flat gray boxes, dead side panels ("Context…nothing pinned",
+  "Inspector stays quiet") that spend 40% of width saying nothing —
+  the master prompt's "over-panelized / regions competing" hypothesis is
+  CONFIRMED. Breadcrumb "Focus / Local-first scope / 1 checkpoints" is
+  developer language.
+- **05 Context Readiness Map:** honest copy, correct structure, zero
+  ceremony — reads as a settings form. Step boxes flat; scan should be a
+  hero moment. LAYOUT BUG: floating command bar + Speak button clip the
+  pack cards (content hidden behind overlay).
+- **06 Light theme:** coherent, soft canvas + white cards (June pass did
+  its job), but flat: no tonal depth, hierarchy carried almost entirely
+  by borders.
+
+**Product gaps caught by the tour (fix inside D-WPs):**
+- G1: granting a source does NOT trigger indexing — "Files: pavlosamoshko"
+  granted, 0 objects indexed, search shows nothing. Grant → auto-index
+  (metadata level) + progress visibility. (WP-D2)
+- G2: typed command "open settings" does not route anywhere. (WP-D2)
+- G3: raw error toasts persist indefinitely. (WP-D3)
+- G4: bottom command overlay overlaps surface content — needs reserved
+  space or auto-hide. (WP-D2)
+- G5: onboarding auto-show blocked by stale dismissal flag across builds —
+  version the flag. (WP-D2)
