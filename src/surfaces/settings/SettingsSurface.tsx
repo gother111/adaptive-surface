@@ -6,6 +6,7 @@ import {
   DatabaseZap,
   Eye,
   FolderCog,
+  Images,
   KeyRound,
   Mail,
   Map as MapIcon,
@@ -26,10 +27,14 @@ import {
   contextListSources,
   contextGetBrowserBridgeStatus,
   contextGetCalendarSyncStatus,
+  contextGetPhotosStatus,
+  contextGetPhotosSyncStatus,
   contextRevealPairingToken,
+  contextRequestPhotosAccess,
   contextRevokePermission,
   contextRotatePairingToken,
   contextSyncCalendar,
+  contextSyncPhotos,
 } from "@/context-fabric/fabric-api";
 import {
   PermissionLevel,
@@ -37,6 +42,8 @@ import {
   type CalendarSyncRunState,
   type ContextSourceWithGrantLevel,
   type PermissionGrantRecord,
+  type PhotosAuthorizationSnapshot,
+  type PhotosSyncRunState,
 } from "@/context-fabric/types";
 import {
   loadAppleContextBundle,
@@ -100,6 +107,14 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const [calendarSyncState, setCalendarSyncState] = useState<LoadState>("idle");
   const [calendarSyncError, setCalendarSyncError] = useState<string | null>(null);
   const [calendarSyncAction, setCalendarSyncAction] = useState(false);
+  const [photosStatus, setPhotosStatus] = useState<PhotosAuthorizationSnapshot | null>(null);
+  const [photosStatusState, setPhotosStatusState] = useState<LoadState>("idle");
+  const [photosStatusError, setPhotosStatusError] = useState<string | null>(null);
+  const [photosSyncStatus, setPhotosSyncStatus] = useState<PhotosSyncRunState | null>(null);
+  const [photosSyncState, setPhotosSyncState] = useState<LoadState>("idle");
+  const [photosSyncError, setPhotosSyncError] = useState<string | null>(null);
+  const [photosSyncAction, setPhotosSyncAction] = useState(false);
+  const [photosAccessAction, setPhotosAccessAction] = useState(false);
 
   useEffect(() => {
     void refreshLocalPreview();
@@ -113,6 +128,8 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     void refreshContextFabricSources();
     void refreshBrowserBridgeStatus();
     void refreshCalendarSyncStatus();
+    void refreshPhotosStatus();
+    void refreshPhotosSyncStatus();
     // The desktop runtime flag is fixed for the lifetime of the app session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -231,6 +248,62 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     }
   }
 
+  async function refreshPhotosStatus() {
+    if (!desktopRuntime) {
+      setPhotosStatusState("idle");
+      setPhotosStatusError(null);
+      return;
+    }
+
+    setPhotosStatusState("loading");
+    setPhotosStatusError(null);
+
+    try {
+      const status = await contextGetPhotosStatus();
+      setPhotosStatus(status);
+      setPhotosStatusState("success");
+    } catch (error) {
+      setPhotosStatusState("error");
+      setPhotosStatusError(error instanceof Error ? error.message : "Failed to load Photos status.");
+    }
+  }
+
+  async function refreshPhotosSyncStatus() {
+    if (!desktopRuntime) {
+      setPhotosSyncState("idle");
+      setPhotosSyncError(null);
+      return;
+    }
+
+    setPhotosSyncState("loading");
+    setPhotosSyncError(null);
+
+    try {
+      const status = await contextGetPhotosSyncStatus();
+      setPhotosSyncStatus(status);
+      setPhotosSyncState("success");
+    } catch (error) {
+      setPhotosSyncState("error");
+      setPhotosSyncError(error instanceof Error ? error.message : "Failed to load Photos sync status.");
+    }
+  }
+
+  async function requestPhotosAccess() {
+    setPhotosAccessAction(true);
+    setPhotosStatusError(null);
+
+    try {
+      const status = await contextRequestPhotosAccess();
+      setPhotosStatus(status);
+      setPhotosStatusState("success");
+    } catch (error) {
+      setPhotosStatusError(error instanceof Error ? error.message : "Failed to request Photos access.");
+      await refreshPhotosStatus();
+    } finally {
+      setPhotosAccessAction(false);
+    }
+  }
+
   async function syncCalendarNow() {
     setCalendarSyncAction(true);
     setCalendarSyncError(null);
@@ -249,6 +322,29 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       ]);
     } finally {
       setCalendarSyncAction(false);
+    }
+  }
+
+  async function syncPhotosNow() {
+    setPhotosSyncAction(true);
+    setPhotosSyncError(null);
+
+    try {
+      await contextSyncPhotos();
+      await Promise.all([
+        refreshPhotosSyncStatus(),
+        refreshPhotosStatus(),
+        refreshContextFabricSources(),
+      ]);
+    } catch (error) {
+      setPhotosSyncError(error instanceof Error ? error.message : "Failed to start Photos sync.");
+      await Promise.all([
+        refreshPhotosSyncStatus(),
+        refreshPhotosStatus(),
+        refreshContextFabricSources(),
+      ]);
+    } finally {
+      setPhotosSyncAction(false);
     }
   }
 
@@ -485,10 +581,12 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
                   void refreshContextFabricSources();
                   void refreshBrowserBridgeStatus();
                   void refreshCalendarSyncStatus();
+                  void refreshPhotosStatus();
+                  void refreshPhotosSyncStatus();
                 }}
-                disabled={fabricState === "loading" || browserBridgeState === "loading" || calendarSyncState === "loading"}
+                disabled={fabricState === "loading" || browserBridgeState === "loading" || calendarSyncState === "loading" || photosStatusState === "loading" || photosSyncState === "loading"}
               >
-                <RefreshCw className={fabricState === "loading" || browserBridgeState === "loading" || calendarSyncState === "loading" ? "animate-spin" : undefined} />
+                <RefreshCw className={fabricState === "loading" || browserBridgeState === "loading" || calendarSyncState === "loading" || photosStatusState === "loading" || photosSyncState === "loading" ? "animate-spin" : undefined} />
                 Refresh sources
               </Button>
             ) : null}
@@ -517,6 +615,23 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               actionPending={calendarSyncAction}
               onRefresh={() => void refreshCalendarSyncStatus()}
               onSync={() => void syncCalendarNow()}
+            />
+            <PhotosSyncRow
+              source={fabricSources.find((item) => item.source.id === "app:com.apple.Photos") ?? null}
+              authStatus={photosStatus}
+              authState={photosStatusState}
+              authError={photosStatusError}
+              syncStatus={photosSyncStatus}
+              syncState={photosSyncState}
+              syncError={photosSyncError}
+              syncActionPending={photosSyncAction}
+              accessActionPending={photosAccessAction}
+              onRefresh={() => {
+                void refreshPhotosStatus();
+                void refreshPhotosSyncStatus();
+              }}
+              onRequestAccess={() => void requestPhotosAccess()}
+              onSync={() => void syncPhotosNow()}
             />
 
             {fabricSources.length ? (
@@ -975,6 +1090,119 @@ function CalendarSyncRow({
   );
 }
 
+function PhotosSyncRow({
+  source,
+  authStatus,
+  authState,
+  authError,
+  syncStatus,
+  syncState,
+  syncError,
+  syncActionPending,
+  accessActionPending,
+  onRefresh,
+  onRequestAccess,
+  onSync,
+}: {
+  source: ContextSourceWithGrantLevel | null;
+  authStatus: PhotosAuthorizationSnapshot | null;
+  authState: LoadState;
+  authError: string | null;
+  syncStatus: PhotosSyncRunState | null;
+  syncState: LoadState;
+  syncError: string | null;
+  syncActionPending: boolean;
+  accessActionPending: boolean;
+  onRefresh: () => void;
+  onRequestAccess: () => void;
+  onSync: () => void;
+}) {
+  const effectiveLevel = source?.effectiveLevel ?? PermissionLevel.Detected;
+  const authorized = authStatus?.authorized ?? false;
+  const isRunning = syncActionPending || syncStatus?.status === "queued" || syncStatus?.status === "running";
+  const summary = syncStatus?.lastSummary ?? null;
+
+  return (
+    <article className="mt-5 surface-subpanel p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Images className="size-4 text-primary" />
+            <p className="text-sm font-medium">Photos</p>
+            <Badge variant={effectiveLevel >= PermissionLevel.Preview ? "secondary" : "outline"}>
+              {labelForPermissionLevel(effectiveLevel)}
+            </Badge>
+            <Badge variant={authorized ? "secondary" : "outline"}>
+              {labelForPhotosAuthorization(authStatus)}
+            </Badge>
+            {syncStatus ? <Badge variant="outline">{labelForCalendarSyncStatus(syncStatus.status)}</Badge> : null}
+          </div>
+          <p className="mt-1 text-sm leading-5 text-muted-foreground">
+            {source
+              ? `${source.source.label} | ${shortenPath(source.source.id)}`
+              : "app:com.apple.Photos"}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="secondary" size="sm" onClick={onSync} disabled={isRunning}>
+            <RefreshCw className={isRunning ? "animate-spin" : undefined} />
+            Sync now
+          </Button>
+          {!authorized ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onRequestAccess}
+              disabled={accessActionPending}
+            >
+              <KeyRound className={accessActionPending ? "animate-pulse" : undefined} />
+              Request access
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onRefresh}
+            disabled={authState === "loading" || syncState === "loading"}
+          >
+            <RefreshCw className={authState === "loading" || syncState === "loading" ? "animate-spin" : undefined} />
+            Refresh
+          </Button>
+          <StatusBadge state={authState === "error" ? authState : syncState} />
+        </div>
+      </div>
+
+      {summary ? (
+        <div className="mt-4 grid gap-3 text-sm md:grid-cols-5">
+          <MetricPill label="Fetched" value={summary.fetched.toLocaleString()} />
+          <MetricPill label="Indexed" value={summary.indexed.toLocaleString()} />
+          <MetricPill label="Updated" value={summary.updated.toLocaleString()} />
+          <MetricPill label="Removed" value={summary.removed.toLocaleString()} />
+          <MetricPill label="Duration" value={`${summary.durationMs.toLocaleString()}ms`} />
+        </div>
+      ) : (
+        <p className="mt-4 text-sm text-muted-foreground">No sync summary yet.</p>
+      )}
+
+      {authStatus ? (
+        <p className="mt-3 text-xs text-muted-foreground">
+          PhotoKit status: {authStatus.status} | access level: {authStatus.accessLevel}
+        </p>
+      ) : null}
+      {syncStatus?.completedAt ? (
+        <p className="mt-3 text-xs text-muted-foreground">
+          Last completed {new Date(syncStatus.completedAt).toLocaleString()}
+        </p>
+      ) : null}
+      {syncStatus?.error ? <p className="mt-3 text-sm text-destructive">{syncStatus.error}</p> : null}
+      {authError ? <p className="mt-3 text-sm text-destructive">{authError}</p> : null}
+      {syncError ? <p className="mt-3 text-sm text-destructive">{syncError}</p> : null}
+    </article>
+  );
+}
+
 function FabricSourceCard({
   item,
   grants,
@@ -1229,6 +1457,26 @@ function labelForCalendarSyncStatus(status: CalendarSyncRunState["status"]) {
       return "Synced";
     case "failed":
       return "Failed";
+  }
+}
+
+function labelForPhotosAuthorization(status: PhotosAuthorizationSnapshot | null) {
+  if (!status) {
+    return "Status unknown";
+  }
+  switch (status.status) {
+    case "authorized":
+      return "Authorized";
+    case "limited":
+      return "Limited";
+    case "not_determined":
+      return "Not determined";
+    case "denied":
+      return "Denied";
+    case "restricted":
+      return "Restricted";
+    default:
+      return status.status;
   }
 }
 

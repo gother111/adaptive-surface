@@ -9,6 +9,7 @@ pub mod file_indexer;
 pub mod fs_events;
 pub mod metadata_spotlight;
 pub mod permission_ledger;
+pub mod photos_adapter;
 pub mod retrieval;
 pub mod source_detector;
 pub mod source_registry;
@@ -28,6 +29,7 @@ pub use file_indexer::{IndexRunState, IndexRunStatus, IndexRunSummary};
 pub use fs_events::{WatchApplySummary, WatchLifecycleState, WatchStatus};
 pub use metadata_spotlight::{EnrichRunState, EnrichRunStatus, EnrichRunSummary};
 pub use permission_ledger::{PermissionGrantRecord, PermissionGrantRequest, PermissionLevel};
+pub use photos_adapter::{PhotosSyncRunState, PhotosSyncRunStatus, PhotosSyncSummary};
 pub use retrieval::{ContextQuery, RankedResult};
 pub use source_registry::{ReadinessMap, SourceRecord, SourceWithGrantLevel};
 
@@ -81,6 +83,7 @@ pub struct ContextdService {
     index_path: Option<PathBuf>,
     index_run_registry: file_indexer::IndexRunRegistry,
     calendar_sync_registry: calendar_adapter::CalendarSyncRegistry,
+    photos_sync_registry: photos_adapter::PhotosSyncRegistry,
     graph_build_registry: entity_graph::GraphBuildRegistry,
     extract_run_registry: extractors::ExtractRunRegistry,
     enrich_run_registry: metadata_spotlight::EnrichRunRegistry,
@@ -105,6 +108,7 @@ impl ContextdService {
             index_path: Some(path),
             index_run_registry: file_indexer::new_run_registry(),
             calendar_sync_registry: calendar_adapter::new_sync_registry(),
+            photos_sync_registry: photos_adapter::new_sync_registry(),
             graph_build_registry: entity_graph::new_run_registry(),
             extract_run_registry: extractors::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),
@@ -122,6 +126,7 @@ impl ContextdService {
             index_path: None,
             index_run_registry: file_indexer::new_run_registry(),
             calendar_sync_registry: calendar_adapter::new_sync_registry(),
+            photos_sync_registry: photos_adapter::new_sync_registry(),
             graph_build_registry: entity_graph::new_run_registry(),
             extract_run_registry: extractors::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),

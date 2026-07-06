@@ -466,11 +466,11 @@ fn link_temporal_proximity(
     };
     let event_end = event.time.event_end.unwrap_or(event_start);
     let mut linked = 0;
-    for object in objects.iter().filter(|object| object.kind == "file") {
-        let Some(modified_at) = object.time.modified_at else {
+    for object in objects {
+        let Some((timestamp, evidence_label)) = temporal_timestamp_for_object(event, object) else {
             continue;
         };
-        let Some(confidence) = temporal_confidence(event_start, event_end, modified_at) else {
+        let Some(confidence) = temporal_confidence(event_start, event_end, timestamp) else {
             continue;
         };
         let object_node_id = ensure_object_node(connection, object)?;
@@ -479,7 +479,7 @@ fn link_temporal_proximity(
             event_node_id,
             &object_node_id,
             "temporal-proximity",
-            &[format!("modified during/near event {}", event.title)],
+            &[evidence_label],
             confidence,
         )?;
         linked += 1;
@@ -557,6 +557,37 @@ fn temporal_confidence(event_start: u64, event_end: u64, modified_at: u64) -> Op
             - (SAME_EVENT_WINDOW_CONFIDENCE - EDGE_EVENT_WINDOW_CONFIDENCE) * ratio)
             .clamp(EDGE_EVENT_WINDOW_CONFIDENCE, SAME_EVENT_WINDOW_CONFIDENCE),
     )
+}
+
+fn temporal_timestamp_for_object(
+    event: &ContextObject,
+    object: &ContextObject,
+) -> Option<(u64, String)> {
+    match object.kind.as_str() {
+        "file" => object
+            .time
+            .modified_at
+            .map(|modified_at| (modified_at, format!("modified during/near event {}", event.title))),
+        "photo" => photo_capture_time(object)
+            .map(|captured_at| (captured_at, format!("captured during/near event {}", event.title))),
+        _ => None,
+    }
+}
+
+fn photo_capture_time(object: &ContextObject) -> Option<u64> {
+    object
+        .retrieval
+        .rank_hints
+        .get("capturedAt")
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            object
+                .media
+                .get("attributes")
+                .and_then(|attributes| attributes.get("capturedAt"))
+                .and_then(Value::as_u64)
+        })
+        .or(object.time.created_at)
 }
 
 fn token_overlap_confidence(shared_count: usize) -> f64 {
@@ -641,7 +672,7 @@ fn load_linkable_objects(connection: &Connection) -> ContextdResult<Vec<ContextO
         connection,
         "select json_payload
          from context_objects
-         where kind in ('file', 'web_page', 'browser_history_snapshot', 'browser_bookmark')
+         where kind in ('file', 'photo', 'web_page', 'browser_history_snapshot', 'browser_bookmark')
          order by title asc, id asc",
     )
 }
@@ -972,6 +1003,38 @@ mod tests {
     }
 
     #[test]
+    fn temporal_linker_uses_photo_captured_at_against_event_windows() {
+        let service = ContextdService::in_memory();
+        insert_event(
+            &service,
+            "event-october-conference",
+            "October Nordic AI Conference",
+            OCT_14_2025,
+            OCT_17_2025,
+        );
+        insert_photo(
+            &service,
+            "photo-oct-15",
+            "IMG in October Conference",
+            OCT_15_2025,
+        );
+        insert_photo(&service, "photo-dec-1", "December Photo", DEC_1_2025);
+
+        rebuild_graph(&service).expect("graph should rebuild");
+        let index = service.index().expect("index should lock");
+        let related = related_objects(index.connection(), "event-october-conference", 0.0)
+            .expect("related objects should load");
+
+        let photo = related_edge(&related, "photo-oct-15", "temporal-proximity");
+        assert!((photo.confidence - SAME_EVENT_WINDOW_CONFIDENCE).abs() < f64::EPSILON);
+        assert!(photo
+            .evidence
+            .iter()
+            .any(|evidence| evidence == "captured during/near event October Nordic AI Conference"));
+        assert!(related_edge_optional(&related, "photo-dec-1", "temporal-proximity").is_none());
+    }
+
+    #[test]
     fn token_linker_connects_shared_event_title_tokens_without_decoys() {
         let service = ContextdService::in_memory();
         insert_event(
@@ -1079,6 +1142,70 @@ mod tests {
         let index = service.index().expect("index should lock");
         upsert_context_object(index.connection(), object, &token_fixture(title))
             .expect("file should upsert");
+    }
+
+    fn insert_photo(service: &ContextdService, id: &str, title: &str, captured_at: u64) {
+        let object = ContextObject {
+            id: id.to_string(),
+            kind: "photo".to_string(),
+            source: ContextObjectSource {
+                adapter: "photos".to_string(),
+                external_id: id.to_string(),
+                uri: Some(format!("photos://asset/{id}")),
+                permission_scope: json!({
+                    "sourceId": "app:com.apple.Photos",
+                    "level": "preview",
+                    "metadataOnly": true,
+                }),
+            },
+            title: title.to_string(),
+            text_preview: None,
+            summary: None,
+            time: ContextObjectTime {
+                created_at: Some(captured_at),
+                modified_at: None,
+                last_used_at: None,
+                event_start: None,
+                event_end: None,
+            },
+            entities: json!({}),
+            media: json!({
+                "attributes": {
+                    "capturedAt": captured_at,
+                }
+            }),
+            retrieval: ContextObjectRetrieval {
+                lexical_tokens: token_fixture(title),
+                embedding_ids: Vec::new(),
+                rank_hints: json!({
+                    "capturedAt": captured_at,
+                    "extension": "heic",
+                    "sourceId": "app:com.apple.Photos",
+                }),
+                confidence: 1.0,
+            },
+            privacy: ContextObjectPrivacy {
+                sensitivity: "low".to_string(),
+                local_only: true,
+                redaction_policy: "metadata-only".to_string(),
+            },
+            provenance: ContextObjectProvenance {
+                indexed_at: captured_at,
+                extractor_version: "fixture".to_string(),
+                evidence: Vec::new(),
+            },
+            freshness: ContextObjectFreshness {
+                source_updated_at: Some(captured_at),
+                indexed_at: captured_at,
+                extraction_version: "fixture".to_string(),
+                embedding_version: None,
+                stale_after: None,
+                last_verified_at: Some(captured_at),
+            },
+        };
+        let index = service.index().expect("index should lock");
+        upsert_context_object(index.connection(), object, &token_fixture(title))
+            .expect("photo should upsert");
     }
 
     fn fixture_object(

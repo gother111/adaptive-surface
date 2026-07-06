@@ -16,5 +16,7 @@
   <string>Adaptive Surface reads and manages reminders inside the workspace without opening Reminders.</string>
   <key>NSContactsUsageDescription</key>
   <string>Adaptive Surface searches contact names, emails, phone numbers, and organizations without opening Contacts.</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>Adaptive Surface can find photos by time and event using photo metadata like dates and albums. Photo contents stay in Photos.</string>
 </dict>
 </plist>

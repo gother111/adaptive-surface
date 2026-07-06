@@ -87,6 +87,7 @@ export interface ContextObjectTime {
   lastUsedAt: number | null;
   eventStart: number | null;
   eventEnd: number | null;
+  capturedAt?: number | null;
 }
 
 export interface ContextObjectRetrieval {
@@ -164,6 +165,33 @@ export interface CalendarSyncRunState {
   startedAt: number;
   completedAt: number | null;
   lastSummary: CalendarSyncSummary | null;
+  error: string | null;
+}
+
+export interface PhotosAuthorizationSnapshot {
+  statusRaw: number;
+  status: string;
+  authorized: boolean;
+  accessLevel: string;
+}
+
+export type PhotosSyncRunStatus = "queued" | "running" | "completed" | "failed";
+
+export interface PhotosSyncSummary {
+  fetched: number;
+  indexed: number;
+  updated: number;
+  removed: number;
+  durationMs: number;
+}
+
+export interface PhotosSyncRunState {
+  runId: string;
+  sourceId: string;
+  status: PhotosSyncRunStatus;
+  startedAt: number;
+  completedAt: number | null;
+  lastSummary: PhotosSyncSummary | null;
   error: string | null;
 }
 

@@ -490,6 +490,34 @@ fn context_get_calendar_sync_status(
 }
 
 #[tauri::command]
+fn context_get_photos_status() -> Result<providers::photos_provider::PhotosAuthorizationSnapshot, String> {
+    providers::photos_provider::status_snapshot().map_err(|error| error.message())
+}
+
+#[tauri::command]
+fn context_request_photos_access() -> Result<providers::photos_provider::PhotosAuthorizationSnapshot, String> {
+    providers::photos_provider::request_access_snapshot().map_err(|error| error.message())
+}
+
+#[tauri::command]
+fn context_sync_photos(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<String, String> {
+    state
+        .start_photos_sync()
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_get_photos_sync_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<Option<contextd::PhotosSyncRunState>, String> {
+    state
+        .get_photos_sync_status()
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_rebuild_graph(
     state: tauri::State<'_, contextd::ContextdService>,
 ) -> Result<String, String> {
@@ -698,6 +726,10 @@ pub fn run() {
             context_reveal_pairing_token,
             context_sync_calendar,
             context_get_calendar_sync_status,
+            context_get_photos_status,
+            context_request_photos_access,
+            context_sync_photos,
+            context_get_photos_sync_status,
             context_rebuild_graph,
             context_get_graph_status,
             context_register_folder_source,

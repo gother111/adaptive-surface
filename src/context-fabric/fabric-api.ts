@@ -13,6 +13,8 @@ import type {
   IndexRunState,
   PermissionGrantRecord,
   PermissionGrantRequest,
+  PhotosAuthorizationSnapshot,
+  PhotosSyncRunState,
   CompiledRetrieval,
   RankedResult,
   ReadinessMap,
@@ -75,6 +77,26 @@ export async function contextSyncCalendar(): Promise<string> {
 export async function contextGetCalendarSyncStatus(): Promise<CalendarSyncRunState | null> {
   ensureTauri("Calendar sync status is available only inside the Tauri desktop runtime.");
   return invoke<CalendarSyncRunState | null>("context_get_calendar_sync_status");
+}
+
+export async function contextGetPhotosStatus(): Promise<PhotosAuthorizationSnapshot> {
+  ensureTauri("Photos status is available only inside the Tauri desktop runtime.");
+  return invoke<PhotosAuthorizationSnapshot>("context_get_photos_status");
+}
+
+export async function contextRequestPhotosAccess(): Promise<PhotosAuthorizationSnapshot> {
+  ensureTauri("Photos access requests are available only inside the Tauri desktop runtime.");
+  return invoke<PhotosAuthorizationSnapshot>("context_request_photos_access");
+}
+
+export async function contextSyncPhotos(): Promise<string> {
+  ensureTauri("Photos sync is available only inside the Tauri desktop runtime.");
+  return invoke<string>("context_sync_photos");
+}
+
+export async function contextGetPhotosSyncStatus(): Promise<PhotosSyncRunState | null> {
+  ensureTauri("Photos sync status is available only inside the Tauri desktop runtime.");
+  return invoke<PhotosSyncRunState | null>("context_get_photos_sync_status");
 }
 
 export async function contextRebuildGraph(): Promise<string> {
