@@ -1,4 +1,7 @@
 import { X } from "lucide-react";
+import { m, useReducedMotion } from "motion/react";
+import { Presence } from "@/components/motion/Presence";
+import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
@@ -26,17 +29,28 @@ export function DebugHUD() {
   const lastGoldenEvalStatus = useSurfaceStore((state) => state.lastGoldenEvalStatus);
   const modelRouting = useSurfaceStore((state) => state.modelRouting);
   const activeObjective = objectives.find((objective) => objective.id === activeObjectiveId) ?? null;
+  const reducedMotion = useReducedMotion() === true;
+  const panelWillChange = useJustInTimeWillChange(reducedMotion ? "opacity" : "transform, opacity");
+  const localExpandVariants = getMotionPresetVariants("local-expand");
   const relevantContextObjects = relevantContextObjectIds
     .map((id) => workObjects[id])
     .filter(Boolean)
     .map((object) => ({ id: object.id, kind: object.kind, title: object.title, source: object.source }));
 
-  if (!open) {
-    return null;
-  }
-
   return (
-    <aside className="surface-panel-elevated fixed bottom-5 right-5 z-50 flex h-[min(620px,calc(100vh-40px))] w-[420px] max-w-[calc(100vw-32px)] flex-col overflow-hidden">
+    <Presence>
+      {open ? (
+        <m.aside
+          key="debug-hud"
+          className="surface-panel-elevated fixed bottom-5 right-5 z-50 flex h-[min(620px,calc(100vh-40px))] w-[420px] max-w-[calc(100vw-32px)] flex-col overflow-hidden"
+          variants={localExpandVariants}
+          initial="initial"
+          animate="animate"
+          exit="exit"
+          style={{ willChange: panelWillChange.willChange }}
+          onAnimationStart={panelWillChange.onAnimationStart}
+          onAnimationComplete={panelWillChange.onAnimationComplete}
+        >
       <div className="flex items-center justify-between border-b border-border-subtle px-4 py-3">
         <div>
           <h2 className="text-sm font-semibold">Debug HUD</h2>
@@ -139,7 +153,9 @@ export function DebugHUD() {
           </DebugBlock>
         </div>
       </ScrollArea>
-    </aside>
+        </m.aside>
+      ) : null}
+    </Presence>
   );
 }
 

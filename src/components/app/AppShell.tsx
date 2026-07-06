@@ -15,7 +15,9 @@ export function AppShell() {
   const [gazePanelOpen, setGazePanelOpen] = useState(false);
   const reducedMotion = useReducedMotion() === true;
   const stageWillChange = useJustInTimeWillChange(reducedMotion ? "opacity" : "transform, opacity");
+  const gazePanelWillChange = useJustInTimeWillChange(reducedMotion ? "opacity" : "transform, opacity");
   const stageMorphVariants = getMotionPresetVariants("stage-morph");
+  const gazePanelVariants = getMotionPresetVariants("local-expand");
   const activeSurfaceId = useSurfaceStore((state) => state.activeSurfaceId);
   const surfaces = useSurfaceStore((state) => state.surfaces);
   const draftSurface = useSurfaceStore((state) => state.draftSurface);
@@ -68,11 +70,23 @@ export function AppShell() {
         onToggleGazePanel={() => setGazePanelOpen((open) => !open)}
         onOpenDevDrawer={() => setDevDrawerOpen(true)}
       />
-      {gazePanelOpen ? (
-        <div className="surface-panel-elevated no-drag fixed right-4 top-16 z-50 w-[360px] max-w-[calc(100vw-32px)] p-2">
-          <GazeSettingsPanel />
-        </div>
-      ) : null}
+      <Presence>
+        {gazePanelOpen ? (
+          <m.div
+            key="gaze-settings-panel"
+            className="surface-panel-elevated no-drag fixed right-4 top-16 z-50 w-[360px] max-w-[calc(100vw-32px)] p-2"
+            variants={gazePanelVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+            style={{ willChange: gazePanelWillChange.willChange }}
+            onAnimationStart={gazePanelWillChange.onAnimationStart}
+            onAnimationComplete={gazePanelWillChange.onAnimationComplete}
+          >
+            <GazeSettingsPanel />
+          </m.div>
+        ) : null}
+      </Presence>
       <FoundationCommandBar />
       {import.meta.env.DEV ? (
         <DevDrawer open={devDrawerOpen} onOpenChange={setDevDrawerOpen} activeSurfaceId={activeSurfaceId} />

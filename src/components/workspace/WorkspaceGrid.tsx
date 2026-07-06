@@ -1,5 +1,14 @@
 import { History, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { m, useReducedMotion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
+import { Presence } from "@/components/motion/Presence";
+import { createMotionTransition, getMotionPresetVariants } from "@/components/motion/presets";
+import {
+  createInitialPresentationState,
+  shouldFreezeStructuralAdaptation,
+  type InteractionState,
+} from "@/surface-system/reconciliation";
+import { useSurfaceStore } from "@/stores/useSurfaceStore";
 import type { SurfaceInstance, WorkspaceSession } from "@/workspace/types";
 
 interface WorkspaceGridProps {
@@ -7,7 +16,24 @@ interface WorkspaceGridProps {
   renderSurface: (surface: SurfaceInstance) => ReactNode;
 }
 
+interface WorkspaceInteractionInput {
+  commandOpen: boolean;
+  dragging: boolean;
+  listening: boolean;
+  listeningRequested: boolean;
+  partialTranscript: string;
+}
+
+interface WorkspaceRailStateInput {
+  contextOpen: boolean;
+  inspectorOpen: boolean;
+}
+
 export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
+  const commandOpen = useSurfaceStore((state) => state.commandOpen);
+  const listening = useSurfaceStore((state) => state.listening);
+  const listeningRequested = useSurfaceStore((state) => state.listeningRequested);
+  const partialTranscript = useSurfaceStore((state) => state.partialTranscript);
   const activeSurfaces = session.surfaces.filter((surface) => surface.status !== "hidden" && surface.role !== "debug");
   const mainSurface =
     activeSurfaces.find((surface) => surface.id === session.primarySurfaceId) ??
@@ -19,6 +45,18 @@ export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
   const bottomDock = sideSurfaces.filter((surface) => normalizeZone(surface.zone) === "bottomDock").sort(sortByUpdated);
   const [contextOpen, setContextOpen] = useStoredBoolean("adaptive-surface.context-rail-open", true);
   const [inspectorOpen, setInspectorOpen] = useStoredBoolean("adaptive-surface.inspector-rail-open", Boolean(rightRail.length));
+  const [draggingSurfaceId, setDraggingSurfaceId] = useState<string | null>(null);
+  const reducedMotion = useReducedMotion() === true;
+  const layoutAnimationsEnabled =
+    !reducedMotion &&
+    shouldAnimateWorkspaceRelocation({
+      commandOpen,
+      dragging: Boolean(draggingSurfaceId),
+      listening,
+      listeningRequested,
+      partialTranscript,
+    });
+  const railState = getWorkspaceRailState({ contextOpen, inspectorOpen });
   const modeLabel = modeToOccupation(session.mode, Boolean(mainSurface), Boolean(bottomDock.length));
 
   useEffect(() => {
@@ -26,6 +64,23 @@ export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
       setInspectorOpen(true);
     }
   }, [rightRail.length, setInspectorOpen]);
+
+  useEffect(() => {
+    if (!draggingSurfaceId) {
+      return;
+    }
+
+    const clearDraggingSurface = () => setDraggingSurfaceId(null);
+    window.addEventListener("pointerup", clearDraggingSurface);
+    window.addEventListener("pointercancel", clearDraggingSurface);
+    window.addEventListener("blur", clearDraggingSurface);
+
+    return () => {
+      window.removeEventListener("pointerup", clearDraggingSurface);
+      window.removeEventListener("pointercancel", clearDraggingSurface);
+      window.removeEventListener("blur", clearDraggingSurface);
+    };
+  }, [draggingSurfaceId]);
 
   return (
     <section className="grid h-screen min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden px-4 pb-40 pt-16 sm:px-5 lg:px-6">
@@ -40,8 +95,8 @@ export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
       />
       <div
         className="adaptive-workspace-grid mx-auto h-full w-full max-w-[1680px]"
-        data-context={contextOpen ? "open" : "closed"}
-        data-inspector={inspectorOpen ? "open" : "closed"}
+        data-context={railState.context}
+        data-inspector={railState.inspector}
       >
         <Rail
           title="Context"
@@ -49,10 +104,17 @@ export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
           emptyLabel="No supporting context is pinned yet."
           zone="context"
           surfaces={leftRail}
+          layoutAnimationsEnabled={layoutAnimationsEnabled}
+          onSurfacePointerDown={setDraggingSurfaceId}
           renderSurface={renderSurface}
         />
         <main data-zone="stage" className="no-drag min-h-0">
-          <StageViewport surface={mainSurface} renderSurface={renderSurface} />
+          <StageViewport
+            surface={mainSurface}
+            layoutAnimationsEnabled={layoutAnimationsEnabled}
+            onSurfacePointerDown={setDraggingSurfaceId}
+            renderSurface={renderSurface}
+          />
         </main>
         <Rail
           title="Inspector"
@@ -60,6 +122,8 @@ export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
           emptyLabel="Inspector stays quiet until details or approval matter."
           zone="inspector"
           surfaces={rightRail}
+          layoutAnimationsEnabled={layoutAnimationsEnabled}
+          onSurfacePointerDown={setDraggingSurfaceId}
           renderSurface={renderSurface}
         />
         {bottomDock.length ? (
@@ -67,9 +131,18 @@ export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
             data-zone="interaction"
             className="no-drag grid max-h-52 scroll-pb-36 gap-3 overflow-auto pb-36 xl:col-span-full xl:grid-cols-2"
           >
-            {bottomDock.map((surface) => (
-              <div key={surface.id}>{renderSurface(surface)}</div>
-            ))}
+            <Presence popLayout>
+              {bottomDock.map((surface) => (
+                <WorkspaceSurfaceMotionCard
+                  key={surface.id}
+                  surfaceId={surface.id}
+                  layoutAnimationsEnabled={layoutAnimationsEnabled}
+                  onSurfacePointerDown={setDraggingSurfaceId}
+                >
+                  {renderSurface(surface)}
+                </WorkspaceSurfaceMotionCard>
+              ))}
+            </Presence>
           </div>
         ) : null}
       </div>
@@ -135,9 +208,13 @@ function ContinuityBar({
 
 function StageViewport({
   surface,
+  layoutAnimationsEnabled,
+  onSurfacePointerDown,
   renderSurface,
 }: {
   surface: SurfaceInstance | undefined;
+  layoutAnimationsEnabled: boolean;
+  onSurfacePointerDown: (surfaceId: string) => void;
   renderSurface: (surface: SurfaceInstance) => ReactNode;
 }) {
   if (!surface) {
@@ -153,7 +230,21 @@ function StageViewport({
     );
   }
 
-  return <div className="h-full min-h-0 scroll-pb-36 overflow-y-auto pb-36 pr-1 motion-structural">{renderSurface(surface)}</div>;
+  return (
+    <div className="h-full min-h-0 scroll-pb-36 overflow-y-auto pb-36 pr-1 motion-structural">
+      <Presence mode="popLayout">
+        <WorkspaceSurfaceMotionCard
+          key={surface.id}
+          surfaceId={surface.id}
+          layoutAnimationsEnabled={layoutAnimationsEnabled}
+          onSurfacePointerDown={onSurfacePointerDown}
+          className="h-full"
+        >
+          {renderSurface(surface)}
+        </WorkspaceSurfaceMotionCard>
+      </Presence>
+    </div>
+  );
 }
 
 function Rail({
@@ -163,6 +254,8 @@ function Rail({
   description,
   emptyLabel,
   zone,
+  layoutAnimationsEnabled,
+  onSurfacePointerDown,
 }: {
   surfaces: SurfaceInstance[];
   renderSurface: (surface: SurfaceInstance) => ReactNode;
@@ -170,22 +263,124 @@ function Rail({
   description: string;
   emptyLabel: string;
   zone: "context" | "inspector";
+  layoutAnimationsEnabled: boolean;
+  onSurfacePointerDown: (surfaceId: string) => void;
 }) {
   return (
-    <aside data-zone={zone} className="no-drag min-h-0 scroll-pb-36 flex-col gap-3 overflow-auto pb-36 pr-1">
-      <div className="surface-panel p-3">
-        <h2 className="text-sm font-medium">{title}</h2>
-        <p className="mt-1 text-xs leading-5 surface-muted-text">{description}</p>
+    <aside data-zone={zone} className="no-drag min-h-0 scroll-pb-36 flex-col overflow-auto">
+      <div className="workspace-rail-inner">
+        <div className="surface-panel p-3">
+          <h2 className="text-sm font-medium">{title}</h2>
+          <p className="mt-1 text-xs leading-5 surface-muted-text">{description}</p>
+        </div>
+        <Presence popLayout>
+          {surfaces.length ? (
+            surfaces.map((surface) => (
+              <WorkspaceSurfaceMotionCard
+                key={surface.id}
+                surfaceId={surface.id}
+                layoutAnimationsEnabled={layoutAnimationsEnabled}
+                onSurfacePointerDown={onSurfacePointerDown}
+              >
+                {renderSurface(surface)}
+              </WorkspaceSurfaceMotionCard>
+            ))
+          ) : (
+            <WorkspaceEmptyRailCard key="empty" layoutAnimationsEnabled={layoutAnimationsEnabled}>
+              {emptyLabel}
+            </WorkspaceEmptyRailCard>
+          )}
+        </Presence>
       </div>
-      {surfaces.length ? (
-        surfaces.map((surface) => (
-          <div key={surface.id}>{renderSurface(surface)}</div>
-        ))
-      ) : (
-        <div className="surface-subpanel p-3 text-xs leading-5 surface-muted-text">{emptyLabel}</div>
-      )}
     </aside>
   );
+}
+
+function WorkspaceSurfaceMotionCard({
+  children,
+  className = "",
+  layoutAnimationsEnabled,
+  onSurfacePointerDown,
+  surfaceId,
+}: {
+  children: ReactNode;
+  className?: string;
+  layoutAnimationsEnabled: boolean;
+  onSurfacePointerDown: (surfaceId: string) => void;
+  surfaceId: string;
+}) {
+  return (
+    <m.div
+      className={className}
+      data-layout-motion={layoutAnimationsEnabled ? "enabled" : "deferred"}
+      layout={layoutAnimationsEnabled}
+      variants={getMotionPresetVariants("module-relayout")}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+      transition={{
+        ...createMotionTransition("module-relayout"),
+        layout: createMotionTransition("module-relayout"),
+      }}
+      onPointerDownCapture={() => onSurfacePointerDown(surfaceId)}
+    >
+      {children}
+    </m.div>
+  );
+}
+
+function WorkspaceEmptyRailCard({
+  children,
+  layoutAnimationsEnabled,
+}: {
+  children: ReactNode;
+  layoutAnimationsEnabled: boolean;
+}) {
+  return (
+    <m.div
+      className="surface-subpanel p-3 text-xs leading-5 surface-muted-text"
+      data-layout-motion={layoutAnimationsEnabled ? "enabled" : "deferred"}
+      layout={layoutAnimationsEnabled}
+      variants={getMotionPresetVariants("content-update")}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+      transition={createMotionTransition("content-update")}
+    >
+      {children}
+    </m.div>
+  );
+}
+
+export function deriveWorkspaceInteractionState(input: WorkspaceInteractionInput): InteractionState {
+  if (input.dragging) {
+    return "dragging";
+  }
+
+  if (input.listening || input.listeningRequested || input.partialTranscript.trim().length > 0) {
+    return "dictating";
+  }
+
+  if (input.commandOpen) {
+    return "typing";
+  }
+
+  return "idle";
+}
+
+export function shouldAnimateWorkspaceRelocation(input: WorkspaceInteractionInput) {
+  return !shouldFreezeStructuralAdaptation(
+    createInitialPresentationState({
+      interactionState: deriveWorkspaceInteractionState(input),
+    }),
+  );
+}
+
+export function getWorkspaceRailState(input: WorkspaceRailStateInput) {
+  return {
+    context: input.contextOpen ? "open" : "closed",
+    inspector: input.inspectorOpen ? "open" : "closed",
+  } as const;
 }
 
 function normalizeZone(zone: SurfaceInstance["zone"]) {
