@@ -19,6 +19,9 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IndexingProgress } from "@/components/context/IndexingProgress";
+import { SourceHealthPanel } from "@/components/context/SourceHealthPanel";
+import type { SourceHealthSettingsTargetId } from "@/components/context/source-health";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -133,6 +136,31 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     // The desktop runtime flag is fixed for the lifetime of the app session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+
+    const targetId = window.location.hash.slice(1);
+    if (isSourceHealthSettingsTargetId(targetId)) {
+      window.requestAnimationFrame(() => jumpToContextSourceTarget(targetId));
+    }
+  }, []);
+
+  function jumpToContextSourceTarget(targetId: SourceHealthSettingsTargetId) {
+    if (typeof window !== "undefined") {
+      window.location.hash = targetId;
+    }
+
+    window.requestAnimationFrame(() => {
+      const target = document.getElementById(targetId);
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (target instanceof HTMLElement) {
+        target.focus({ preventScroll: true });
+      }
+    });
+  }
 
   async function refreshLocalPreview() {
     setLocalState("loading");
@@ -567,7 +595,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               </p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div id="context-source-graph" tabIndex={-1} className="flex flex-wrap items-center gap-3">
             <Button type="button" variant="secondary" size="sm" onClick={() => setActiveSurface("context-map")}>
               <MapIcon />
               Open Context Map
@@ -596,6 +624,10 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
 
         {desktopRuntime ? (
           <>
+            <div className="mt-5 grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+              <SourceHealthPanel onJumpToSettingsTarget={jumpToContextSourceTarget} />
+              <IndexingProgress />
+            </div>
             {fabricError ? <p className="mt-4 text-sm text-destructive">{fabricError}</p> : null}
             <BrowserBridgeRow
               status={browserBridgeStatus}
@@ -635,7 +667,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
             />
 
             {fabricSources.length ? (
-              <div className="mt-5 grid gap-4 xl:grid-cols-2">
+              <div id="context-source-files" tabIndex={-1} className="mt-5 grid gap-4 xl:grid-cols-2">
                 {fabricSources.map((item) => (
                   <FabricSourceCard
                     key={item.source.id}
@@ -647,7 +679,9 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
                 ))}
               </div>
             ) : (
-              <EmptyState body="No Context Fabric sources are registered yet. Open the Context Map and scan this Mac." />
+              <div id="context-source-files" tabIndex={-1}>
+                <EmptyState body="No Context Fabric sources are registered yet. Open the Context Map and scan this Mac." />
+              </div>
             )}
           </>
         ) : (
@@ -944,7 +978,7 @@ function BrowserBridgeRow({
   const bridgeReady = status?.paired ?? false;
 
   return (
-    <article className="mt-5 surface-subpanel p-4">
+    <article id="context-source-browser" tabIndex={-1} className="mt-5 surface-subpanel p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1038,7 +1072,7 @@ function CalendarSyncRow({
   const summary = status?.lastSummary ?? null;
 
   return (
-    <article className="mt-5 surface-subpanel p-4">
+    <article id="context-source-calendar" tabIndex={-1} className="mt-5 surface-subpanel p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1123,7 +1157,7 @@ function PhotosSyncRow({
   const summary = syncStatus?.lastSummary ?? null;
 
   return (
-    <article className="mt-5 surface-subpanel p-4">
+    <article id="context-source-photos" tabIndex={-1} className="mt-5 surface-subpanel p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1478,6 +1512,16 @@ function labelForPhotosAuthorization(status: PhotosAuthorizationSnapshot | null)
     default:
       return status.status;
   }
+}
+
+function isSourceHealthSettingsTargetId(value: string): value is SourceHealthSettingsTargetId {
+  return (
+    value === "context-source-files" ||
+    value === "context-source-browser" ||
+    value === "context-source-calendar" ||
+    value === "context-source-photos" ||
+    value === "context-source-graph"
+  );
 }
 
 function labelForMode(mode: ContextSourceConfig["accessMode"]) {

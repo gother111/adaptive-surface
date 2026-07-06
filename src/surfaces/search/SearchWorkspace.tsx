@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { SourceHealthPanel } from "@/components/context/SourceHealthPanel";
+import type { SourceHealthSettingsTargetId } from "@/components/context/source-health";
 import { cn } from "@/lib/utils";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 import { EvidenceDrawer } from "@/surfaces/search/EvidenceDrawer";
@@ -445,6 +447,13 @@ function ResultRow({
 function SearchEmptyState({ viewModel }: { viewModel: SearchWorkspaceViewModel }) {
   const setActiveSurface = useSurfaceStore((state) => state.setActiveSurface);
 
+  function openSettingsTarget(targetId: SourceHealthSettingsTargetId) {
+    if (typeof window !== "undefined") {
+      window.location.hash = targetId;
+    }
+    setActiveSurface("settings");
+  }
+
   return (
     <div className="min-h-0 flex-1 overflow-auto p-5">
       <div className="surface-subpanel border-dashed p-5">
@@ -454,6 +463,10 @@ function SearchEmptyState({ viewModel }: { viewModel: SearchWorkspaceViewModel }
             <h3 className="text-sm font-semibold">No matching context yet</h3>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">Searched: {viewModel.emptyState.searchedLabel}</p>
           </div>
+        </div>
+
+        <div className="mt-5">
+          <SourceHealthPanel variant="compact" onJumpToSettingsTarget={openSettingsTarget} />
         </div>
 
         <div className="mt-5 surface-row p-3">
