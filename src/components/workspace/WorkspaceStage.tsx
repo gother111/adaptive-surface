@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
+import { HomeComposition } from "@/components/home/HomeComposition";
 import { GazeTarget } from "@/gaze/react/GazeTarget";
 import { SearchWorkspace } from "@/surfaces/search/SearchWorkspace";
 import { WorkspaceGrid } from "@/components/workspace/WorkspaceGrid";
@@ -47,16 +48,8 @@ export function WorkspaceStage({ session }: WorkspaceStageProps) {
           actionHints: ["focus", "start"],
         }}
       >
-        <section className="drag-region grid h-full place-items-center px-6">
-          <div className="max-w-md text-center">
-            <div className="surface-subpanel mx-auto mb-5 flex size-12 items-center justify-center text-primary shadow-[var(--shadow-surface)]">
-              <Sparkles className="size-5" />
-            </div>
-            <h1 className="text-lg font-medium">Speak or type a command</h1>
-            <p className="mt-3 text-sm leading-6 text-muted-foreground">
-              A workspace will stay open once there is something useful to work on.
-            </p>
-          </div>
+        <section className="drag-region grid h-full place-items-center px-6 pb-44">
+          <HomeComposition />
         </section>
       </GazeTarget>
     );

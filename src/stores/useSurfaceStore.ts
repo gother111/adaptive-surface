@@ -29,6 +29,7 @@ import { isGenerationSafeUtterance, startEmailGeneration } from "@/agents/email-
 import { initialSurfaces } from "@/lib/surface-fixtures";
 import { isTauriRuntime } from "@/lib/tauri";
 import { shouldRunFoundationBeforeWorkspace } from "@/local-context/context-routing-contract";
+import { matchNavigationIntent } from "@/local-context/navigation-intents";
 import { isLocalContextUtterance } from "@/local-context/foundation-intent-router";
 import { selectRoutedUtterance, shouldAttemptModelRouting } from "@/model-intent/model-intent-routing";
 import { runFoundationCommand } from "@/local-context/work-command-runner";
@@ -340,6 +341,14 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
   receiveVoiceFinal: (text) => {
     if (/\b(clear|reset)\s+(the\s+)?workspace\b/i.test(text)) {
       get().clearWorkspace();
+      return;
+    }
+
+    // Navigation phrases resolve before the command pipeline (M3 WP-D2,
+    // gap G2) — same precedent as the clear-workspace intercept above.
+    const navigationTarget = matchNavigationIntent(text);
+    if (navigationTarget) {
+      get().setActiveSurface(navigationTarget === "settings" ? "settings" : "context-map");
       return;
     }
 

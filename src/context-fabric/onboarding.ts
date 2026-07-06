@@ -1,6 +1,8 @@
 import type { ReadinessMap } from "@/context-fabric/types";
 
-export const CONTEXT_ONBOARDING_DISMISSAL_KEY = "adaptive-surface:context-onboarding-dismissed";
+// v2: versioned so design-era installs greet again after major onboarding
+// changes (M3 WP-D2, gap G5). Old un-versioned keys are intentionally ignored.
+export const CONTEXT_ONBOARDING_DISMISSAL_KEY = "adaptive-surface:context-onboarding-dismissed:v2";
 
 type ReadableStorage = Pick<Storage, "getItem">;
 type WritableStorage = Pick<Storage, "setItem">;

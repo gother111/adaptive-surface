@@ -9,7 +9,7 @@ export function GazePrivacyIndicator() {
   const Icon = providerId === "off" && camera.status === "idle" ? EyeOff : providerId === "mouse-simulated" ? MousePointer2 : camera.status === "error" || camera.status === "permission-denied" ? TriangleAlert : camera.status === "active" ? Camera : Eye;
 
   return (
-    <div className="no-drag fixed left-4 top-4 z-40">
+    <div className="no-drag fixed right-4 top-16 z-40">
       <Badge
         variant={camera.status === "active" ? "default" : "secondary"}
         className="gap-1.5 rounded-full border border-white/10 bg-background/65 px-3 py-1.5 text-[11px] shadow-xl backdrop-blur-xl"

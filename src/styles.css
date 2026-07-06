@@ -299,6 +299,46 @@
     padding: 0.1875rem;
   }
 
+  /* M3 search-bar treatment for the command input (WP-D2). */
+  .m3-search-bar {
+    border: 1px solid var(--border-subtle);
+    background: var(--m3-elevation-4);
+    box-shadow: var(--shadow-elevated);
+    color: var(--text-primary);
+    border-radius: var(--m3-shape-full);
+    transition: border-color var(--motion-control-feedback) var(--ease-standard);
+  }
+
+  .m3-search-bar:focus-within {
+    border-color: var(--m3-primary);
+  }
+
+  /* M3 assist chip for home suggestions (WP-D2). */
+  .assist-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border: 1px solid var(--border-subtle);
+    background: var(--m3-elevation-2);
+    color: var(--text-primary);
+    border-radius: var(--m3-shape-full);
+    padding: 0.4375rem 1rem;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    transition:
+      background-color var(--motion-control-feedback) var(--ease-standard),
+      border-color var(--motion-control-feedback) var(--ease-standard);
+  }
+
+  .assist-chip:hover {
+    background: color-mix(in oklab, var(--m3-primary) calc(var(--m3-state-hover) * 100%), var(--m3-elevation-2));
+    border-color: var(--m3-outline, var(--border-subtle));
+  }
+
+  .assist-chip:active {
+    background: color-mix(in oklab, var(--m3-primary) calc(var(--m3-state-press) * 100%), var(--m3-elevation-2));
+  }
+
   .surface-segmented-item {
     display: inline-flex;
     height: 1.875rem;
