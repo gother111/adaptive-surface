@@ -1,5 +1,6 @@
 use super::audit_log::{self, AuditEventInput};
 use super::context_index::ContextEvidence;
+use super::embeddings::{self, EmbeddingProvider};
 use super::entity_graph;
 use super::retrieval::{self, ContextQuery, RankedResult};
 use super::{epoch_ms, ContextdResult, ContextdService};
@@ -142,6 +143,14 @@ pub fn compile(intent: RetrievalIntent) -> RetrievalPlan {
 }
 
 pub(crate) fn compile_at(intent: RetrievalIntent, compiled_at: u64) -> RetrievalPlan {
+    compile_at_with_semantic(intent, compiled_at, false)
+}
+
+pub(crate) fn compile_at_with_semantic(
+    intent: RetrievalIntent,
+    compiled_at: u64,
+    semantic_available: bool,
+) -> RetrievalPlan {
     let target_filters = target_filters(&intent.target_kinds);
     let has_time = intent.time_constraint.kind != RetrievalTimeConstraintKind::None;
     let qualifier_text = qualifier_text(&intent.qualifiers);
@@ -188,6 +197,18 @@ pub(crate) fn compile_at(intent: RetrievalIntent, compiled_at: u64) -> Retrieval
                 query,
             );
         }
+
+        if semantic_available {
+            let mut query = base_query(&target_filters);
+            query.text = Some(text.clone());
+            apply_time_filter(&mut query, &intent.time_constraint);
+            push_step(
+                &mut steps,
+                "semantic",
+                format!("semantic similarity over embedded content for '{text}'"),
+                query,
+            );
+        }
     }
 
     if steps.is_empty() && !has_time && !has_qualifiers {
@@ -207,7 +228,15 @@ pub(crate) fn compile_at(intent: RetrievalIntent, compiled_at: u64) -> Retrieval
     }
 }
 
-pub fn execute(connection: &Connection, mut plan: RetrievalPlan) -> ContextdResult<CompiledRetrieval> {
+pub fn execute(connection: &Connection, plan: RetrievalPlan) -> ContextdResult<CompiledRetrieval> {
+    execute_with_semantic(connection, plan, None)
+}
+
+pub fn execute_with_semantic(
+    connection: &Connection,
+    mut plan: RetrievalPlan,
+    semantic_provider: Option<&dyn EmbeddingProvider>,
+) -> ContextdResult<CompiledRetrieval> {
     let mut per_step_counts = Vec::with_capacity(plan.steps.len() + 1);
     let mut first_step_rationale_by_id: HashMap<String, String> = HashMap::new();
     let mut best_result_by_id: HashMap<String, RankedResult> = HashMap::new();
@@ -215,8 +244,24 @@ pub fn execute(connection: &Connection, mut plan: RetrievalPlan) -> ContextdResu
     let mut lexical_events = Vec::new();
 
     let original_steps = plan.steps.clone();
+    let mut semantic_skip_reason = None::<String>;
     for step in &original_steps {
-        let step_results = retrieval::search(connection, step.query.clone())?;
+        let step_results = if step.channel == "semantic" {
+            if let Some(provider) = semantic_provider {
+                match retrieval::search_with_semantic(connection, step.query.clone(), provider) {
+                    Ok(results) => results,
+                    Err(error) => {
+                        semantic_skip_reason = Some(error.message);
+                        Vec::new()
+                    }
+                }
+            } else {
+                semantic_skip_reason = Some("provider-unavailable".to_string());
+                Vec::new()
+            }
+        } else {
+            retrieval::search(connection, step.query.clone())?
+        };
         per_step_counts.push(step_results.len());
         let is_lexical_step = is_lexical_step(&step.channel);
 
@@ -301,6 +346,13 @@ pub fn execute(connection: &Connection, mut plan: RetrievalPlan) -> ContextdResu
         per_step_counts.push(0);
     }
 
+    if semantic_skip_reason.is_none()
+        && qualifier_text(&plan.intent.qualifiers).is_some()
+        && !plan.steps.iter().any(|step| step.channel == "semantic")
+    {
+        semantic_skip_reason = Some("provider-unavailable".to_string());
+    }
+
     audit_log::append(
         connection,
         AuditEventInput {
@@ -316,6 +368,7 @@ pub fn execute(connection: &Connection, mut plan: RetrievalPlan) -> ContextdResu
                 "eventGroupCount": event_groups.len(),
                 "eventAnchorObjectIds": event_groups.iter().map(|group| group.event.object.id.as_str()).collect::<Vec<_>>(),
                 "eventAnchorRationale": event_anchor_rationale,
+                "semanticSkippedReason": semantic_skip_reason,
             }),
         },
     )?;
@@ -533,9 +586,15 @@ fn graph_relation_label(relation: &str) -> &'static str {
 
 impl ContextdService {
     pub fn retrieve(&self, intent: RetrievalIntent) -> ContextdResult<CompiledRetrieval> {
-        let plan = compile(intent);
         let index = self.index()?;
-        execute(index.connection(), plan)
+        let provider = embeddings::configured_ollama_embedder(index.connection())?;
+        let semantic_available = provider.is_available();
+        let plan = compile_at_with_semantic(intent, epoch_ms(), semantic_available);
+        if semantic_available {
+            execute_with_semantic(index.connection(), plan, Some(&provider))
+        } else {
+            execute_with_semantic(index.connection(), plan, None)
+        }
     }
 }
 
@@ -857,6 +916,33 @@ mod tests {
                 limit: MAX_COMPILED_RESULTS,
                 ..ContextQuery::default()
             }
+        );
+    }
+
+    #[test]
+    fn compile_adds_semantic_step_only_when_provider_available() {
+        let absent = compile_at_with_semantic(document_conference_intent(), COMPILED_AT, false);
+        let present = compile_at_with_semantic(document_conference_intent(), COMPILED_AT, true);
+
+        assert_eq!(
+            absent
+                .steps
+                .iter()
+                .map(|step| step.channel.as_str())
+                .collect::<Vec<_>>(),
+            vec!["time-window", "lexical", "lexical-broad"]
+        );
+        assert_eq!(
+            present
+                .steps
+                .iter()
+                .map(|step| step.channel.as_str())
+                .collect::<Vec<_>>(),
+            vec!["time-window", "lexical", "lexical-broad", "semantic"]
+        );
+        assert_eq!(
+            present.steps[3].rationale,
+            "semantic similarity over embedded content for 'conference'"
         );
     }
 

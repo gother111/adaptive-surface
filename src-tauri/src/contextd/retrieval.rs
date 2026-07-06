@@ -1,5 +1,6 @@
 use super::audit_log::{self, AuditEventInput};
 use super::context_index::{self, ContextEvidence, ContextObject};
+use super::embeddings::{self, EmbeddingProvider};
 use super::{epoch_ms, ContextdResult, ContextdService};
 use rusqlite::types::{Type, Value as SqlValue};
 use rusqlite::{params_from_iter, Connection};
@@ -12,6 +13,7 @@ use std::path::Path;
 /// Formula:
 /// `score = 0.50 * lexical + 0.25 * recency_decay(modified_at)
 ///        + 0.15 * used_decay(last_used_at)
+///        + 0.35 * semantic_similarity
 ///        - 1.00 * sensitivity_penalty - 1.00 * staleness_penalty`.
 /// Recency and usage use an exponential 14-day half-life. Sensitivity penalties
 /// are low=0.00, medium=0.05, high=0.15. Stale objects subtract 0.10 after
@@ -19,6 +21,7 @@ use std::path::Path;
 const WEIGHT_LEXICAL: f64 = 0.50;
 const WEIGHT_RECENCY: f64 = 0.25;
 const WEIGHT_USED: f64 = 0.15;
+pub(crate) const W_SEMANTIC: f64 = 0.35;
 const WEIGHT_SENSITIVITY: f64 = 1.00;
 const WEIGHT_STALENESS: f64 = 1.00;
 const HALF_LIFE_MS: f64 = 14.0 * 24.0 * 60.0 * 60.0 * 1000.0;
@@ -76,6 +79,7 @@ struct SearchCandidate {
     object: ContextObject,
     bm25_rank: Option<f64>,
     snippet: Option<String>,
+    semantic_similarity: Option<f64>,
 }
 
 struct FtsQuery {
@@ -90,7 +94,15 @@ enum TextMode {
 }
 
 pub fn search(connection: &Connection, query: ContextQuery) -> ContextdResult<Vec<RankedResult>> {
-    search_internal(connection, query, epoch_ms(), true)
+    search_internal(connection, query, epoch_ms(), true, None)
+}
+
+pub fn search_with_semantic(
+    connection: &Connection,
+    query: ContextQuery,
+    provider: &dyn EmbeddingProvider,
+) -> ContextdResult<Vec<RankedResult>> {
+    search_internal(connection, query, epoch_ms(), true, Some(provider))
 }
 
 #[cfg(test)]
@@ -99,7 +111,7 @@ pub(crate) fn search_at(
     query: ContextQuery,
     now_ms: u64,
 ) -> ContextdResult<Vec<RankedResult>> {
-    search_internal(connection, query, now_ms, false)
+    search_internal(connection, query, now_ms, false, None)
 }
 
 fn search_internal(
@@ -107,6 +119,7 @@ fn search_internal(
     query: ContextQuery,
     now_ms: u64,
     verify_on_access: bool,
+    semantic_provider: Option<&dyn EmbeddingProvider>,
 ) -> ContextdResult<Vec<RankedResult>> {
     let limit = bounded_limit(query.limit);
     let text_mode = text_mode(query.text.as_deref());
@@ -114,7 +127,13 @@ fn search_internal(
         return Ok(Vec::new());
     }
 
-    let candidates = query_candidates(connection, &query, &text_mode)?;
+    let mut candidates = query_candidates(connection, &query, &text_mode)?;
+    if let Some(provider) = semantic_provider.filter(|provider| provider.is_available()) {
+        merge_semantic_candidates(
+            &mut candidates,
+            semantic_candidates_for_query(connection, provider, &query, limit)?,
+        );
+    }
     let mut ranked = rank_candidates(candidates, &text_mode, now_ms);
     ranked.sort_by(|left, right| {
         right
@@ -142,7 +161,43 @@ fn search_internal(
 impl ContextdService {
     pub fn search(&self, query: ContextQuery) -> ContextdResult<Vec<RankedResult>> {
         let index = self.index()?;
-        search(index.connection(), query)
+        let provider = embeddings::configured_ollama_embedder(index.connection())?;
+        if provider.is_available() {
+            match search_with_semantic(index.connection(), query.clone(), &provider) {
+                Ok(results) => Ok(results),
+                Err(error) => {
+                    audit_log::append(
+                        index.connection(),
+                        AuditEventInput {
+                            actor: "contextd".to_string(),
+                            action: "semantic.search.skipped".to_string(),
+                            object_id: None,
+                            source_id: None,
+                            details: json!({
+                                "reason": error.message,
+                                "queryText": query.text,
+                            }),
+                        },
+                    )?;
+                    search(index.connection(), query)
+                }
+            }
+        } else {
+            audit_log::append(
+                index.connection(),
+                AuditEventInput {
+                    actor: "contextd".to_string(),
+                    action: "semantic.search.skipped".to_string(),
+                    object_id: None,
+                    source_id: None,
+                    details: json!({
+                        "reason": "provider-unavailable",
+                        "queryText": query.text,
+                    }),
+                },
+            )?;
+            search(index.connection(), query)
+        }
     }
 }
 
@@ -190,6 +245,116 @@ fn query_candidates(
         ))?);
     }
     Ok(candidates)
+}
+
+pub fn semantic_search(
+    connection: &Connection,
+    provider: &dyn EmbeddingProvider,
+    query_text: &str,
+    limit: usize,
+) -> ContextdResult<Vec<(String, f64)>> {
+    let query_text = query_text.trim();
+    if query_text.is_empty() || provider.dimensions() != context_index::CONTEXT_VECTOR_DIMS {
+        return Ok(Vec::new());
+    }
+    let embeddings = provider
+        .embed(&[query_text.to_string()])
+        .map_err(|error| super::ContextdError::retryable(format!("semantic embedding failed: {error}")))?;
+    let Some(query_embedding) = embeddings.first() else {
+        return Ok(Vec::new());
+    };
+    if query_embedding.len() != context_index::CONTEXT_VECTOR_DIMS {
+        return Ok(Vec::new());
+    }
+
+    let version = embeddings::embedding_version(provider);
+    let vector_json = embeddings::vector_to_json(query_embedding);
+    let bounded_limit = bounded_limit(limit);
+    let mut statement = connection
+        .prepare(
+            "select m.object_id, v.distance
+             from context_vectors v
+             join context_vector_map m on m.vector_rowid = v.rowid
+             where v.embedding match vec_f32(?1)
+               and v.k = ?2
+               and m.embedding_version = ?3
+             order by v.distance
+             limit ?2",
+        )
+        .map_err(context_index::sqlite_error("could not prepare semantic vector query"))?;
+    let rows = statement
+        .query_map(params_from_iter(
+            [
+                SqlValue::Text(vector_json),
+                SqlValue::Integer(bounded_limit as i64),
+                SqlValue::Text(version),
+            ]
+            .iter(),
+        ), |row| {
+            let object_id = row.get::<_, String>(0)?;
+            let distance = row.get::<_, f64>(1)?;
+            Ok((object_id, distance_to_similarity(distance)))
+        })
+        .map_err(context_index::sqlite_error("could not query semantic vector rows"))?;
+
+    let mut results = Vec::new();
+    for row in rows {
+        results.push(row.map_err(context_index::sqlite_error(
+            "could not read semantic vector row",
+        ))?);
+    }
+    Ok(results)
+}
+
+fn semantic_candidates_for_query(
+    connection: &Connection,
+    provider: &dyn EmbeddingProvider,
+    query: &ContextQuery,
+    limit: usize,
+) -> ContextdResult<Vec<SearchCandidate>> {
+    let Some(text) = query
+        .text
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    else {
+        return Ok(Vec::new());
+    };
+    let mut candidates = Vec::new();
+    for (object_id, similarity) in semantic_search(connection, provider, text, limit.saturating_mul(3))? {
+        let Some(object) = context_index::get_context_object_by_id(connection, &object_id)? else {
+            continue;
+        };
+        if !object_matches_query(&object, query) {
+            continue;
+        }
+        candidates.push(SearchCandidate {
+            object,
+            bm25_rank: None,
+            snippet: None,
+            semantic_similarity: Some(similarity),
+        });
+        if candidates.len() >= limit {
+            break;
+        }
+    }
+    Ok(candidates)
+}
+
+fn merge_semantic_candidates(
+    candidates: &mut Vec<SearchCandidate>,
+    semantic_candidates: Vec<SearchCandidate>,
+) {
+    for semantic in semantic_candidates {
+        if let Some(existing) = candidates
+            .iter_mut()
+            .find(|candidate| candidate.object.id == semantic.object.id)
+        {
+            existing.semantic_similarity = semantic.semantic_similarity;
+        } else {
+            candidates.push(semantic);
+        }
+    }
 }
 
 fn append_filters(sql: &mut String, params: &mut Vec<SqlValue>, query: &ContextQuery) {
@@ -270,6 +435,7 @@ fn row_to_candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchCandidate
         object,
         bm25_rank: row.get(1)?,
         snippet: row.get(2)?,
+        semantic_similarity: None,
     })
 }
 
@@ -296,11 +462,13 @@ fn rank_candidates(
             let lexical = lexical_score(candidate.bm25_rank, min_rank, max_rank);
             let recency = decay_score(candidate.object.time.modified_at, now_ms);
             let used = decay_score(candidate.object.time.last_used_at, now_ms);
+            let semantic = candidate.semantic_similarity.unwrap_or(0.0);
             let sensitivity = sensitivity_penalty(&candidate.object.privacy.sensitivity);
             let staleness = staleness_penalty(candidate.object.freshness.stale_after, now_ms);
             let score = WEIGHT_LEXICAL * lexical
                 + WEIGHT_RECENCY * recency
                 + WEIGHT_USED * used
+                + W_SEMANTIC * semantic
                 - WEIGHT_SENSITIVITY * sensitivity
                 - WEIGHT_STALENESS * staleness;
             let evidence = evidence_for_candidate(
@@ -440,6 +608,18 @@ fn evidence_for_candidate(
         });
     }
 
+    if let Some(similarity) = candidate.semantic_similarity {
+        evidence.push(ContextEvidence {
+            kind: "semantic-match".to_string(),
+            label: format!(
+                "semantically similar to your query ({:.0}%)",
+                (similarity * 100.0).clamp(0.0, 100.0)
+            ),
+            uri: object.source.uri.clone(),
+            snippet: None,
+        });
+    }
+
     if recency > 0.0 {
         if let Some(modified_at) = object.time.modified_at {
             evidence.push(ContextEvidence {
@@ -550,6 +730,89 @@ fn normalized_values(values: &[String]) -> Vec<String> {
         .collect()
 }
 
+fn object_matches_query(object: &ContextObject, query: &ContextQuery) -> bool {
+    let kinds = normalized_values(&query.kinds);
+    if !kinds.is_empty() && !kinds.iter().any(|kind| kind == &object.kind) {
+        return false;
+    }
+
+    let extensions = query
+        .extensions
+        .iter()
+        .filter_map(|extension| normalize_extension(extension))
+        .collect::<Vec<_>>();
+    if !extensions.is_empty() {
+        let extension = object
+            .retrieval
+            .rank_hints
+            .get("extension")
+            .and_then(serde_json::Value::as_str)
+            .and_then(normalize_extension);
+        if !extension
+            .as_ref()
+            .map(|extension| extensions.iter().any(|candidate| candidate == extension))
+            .unwrap_or(false)
+        {
+            return false;
+        }
+    }
+
+    let source_ids = normalized_values(&query.source_ids);
+    if !source_ids.is_empty() {
+        let source_id = object
+            .source
+            .permission_scope
+            .get("sourceId")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| {
+                object
+                    .retrieval
+                    .rank_hints
+                    .get("sourceId")
+                    .and_then(serde_json::Value::as_str)
+            });
+        if !source_id
+            .map(|source_id| source_ids.iter().any(|candidate| candidate == source_id))
+            .unwrap_or(false)
+        {
+            return false;
+        }
+    }
+
+    if let Some(modified_after) = query.modified_after {
+        let modified = object
+            .time
+            .modified_at
+            .or_else(|| (object.kind == "event").then_some(object.time.event_start).flatten());
+        if modified.map(|value| value < modified_after).unwrap_or(true) {
+            return false;
+        }
+    }
+    if let Some(modified_before) = query.modified_before {
+        let modified = object
+            .time
+            .modified_at
+            .or_else(|| (object.kind == "event").then_some(object.time.event_start).flatten());
+        if modified.map(|value| value > modified_before).unwrap_or(true) {
+            return false;
+        }
+    }
+    if let Some(used_after) = query.used_after {
+        if object.time.last_used_at.map(|value| value < used_after).unwrap_or(true) {
+            return false;
+        }
+    }
+
+    true
+}
+
+fn distance_to_similarity(distance: f64) -> f64 {
+    if !distance.is_finite() {
+        return 0.0;
+    }
+    (1.0 - (distance / 2.0)).clamp(0.0, 1.0)
+}
+
 fn normalize_extension(value: &str) -> Option<String> {
     let extension = value.trim().trim_start_matches('.').to_ascii_lowercase();
     (!extension.is_empty()).then_some(extension)
@@ -601,6 +864,9 @@ mod tests {
         upsert_context_object, ContextIndex, ContextObjectFreshness, ContextObjectPrivacy,
         ContextObjectProvenance, ContextObjectRetrieval, ContextObjectSource, ContextObjectTime,
     };
+    use crate::contextd::embeddings::{self, EmbeddingProvider, FixtureEmbedder};
+    use crate::contextd::permission_ledger::{self, PermissionGrantRequest, PermissionLevel};
+    use crate::contextd::source_registry;
     use crate::contextd::{audit_log, context_index};
     use serde_json::json;
     use std::fs;
@@ -962,8 +1228,157 @@ mod tests {
         assert_eq!(vanished_event.details["ids"], json!(["ctx-vanished"]));
     }
 
+    #[test]
+    fn semantic_search_orders_seeded_fixture_vectors() {
+        let service = fixture_service_with_content_grant("source-a");
+        {
+            let index = service.index().expect("index should lock");
+            insert_object(
+                &index,
+                FixtureObject {
+                    id: "ctx-pricing",
+                    title: "Sponsor pricing overview",
+                    body: "sponsor pricing overview",
+                    ..FixtureObject::default()
+                },
+            );
+            insert_object(
+                &index,
+                FixtureObject {
+                    id: "ctx-travel",
+                    title: "Travel checklist",
+                    body: "flight hotel charger",
+                    ..FixtureObject::default()
+                },
+            );
+        }
+        let provider = FixtureEmbedder::default();
+        embeddings::embed_source(&service, &provider, "source-a", Some(10))
+            .expect("fixture embeddings should run");
+
+        let results = semantic_search(
+            service.index().expect("index should lock").connection(),
+            &provider,
+            "funding estimate",
+            10,
+        )
+        .expect("semantic search should run");
+
+        assert_eq!(results.first().map(|(id, _)| id.as_str()), Some("ctx-pricing"));
+        assert!(results[0].1 > results[1].1);
+    }
+
+    #[test]
+    fn semantic_only_hit_enters_results_with_evidence() {
+        let service = fixture_service_with_content_grant("source-a");
+        {
+            let index = service.index().expect("index should lock");
+            insert_object(
+                &index,
+                FixtureObject {
+                    id: "ctx-pricing",
+                    title: "Sponsor packet",
+                    body: "sponsor pricing overview",
+                    ..FixtureObject::default()
+                },
+            );
+        }
+        let provider = FixtureEmbedder::default();
+        embeddings::embed_source(&service, &provider, "source-a", Some(10))
+            .expect("fixture embeddings should run");
+
+        let results = search_internal(
+            service.index().expect("index should lock").connection(),
+            ContextQuery {
+                text: Some("funding estimate".to_string()),
+                limit: 10,
+                ..ContextQuery::default()
+            },
+            NOW,
+            false,
+            Some(&provider),
+        )
+        .expect("semantic search should run");
+
+        assert_eq!(result_ids(&results), vec!["ctx-pricing"]);
+        assert!(results[0].evidence.iter().any(|evidence| {
+            evidence.kind == "semantic-match"
+                && evidence.label.starts_with("semantically similar to your query")
+        }));
+    }
+
+    #[test]
+    fn lexical_plus_semantic_outranks_equal_lexical_only() {
+        let service = fixture_service_with_content_grant("source-a");
+        {
+            let index = service.index().expect("index should lock");
+            insert_object(
+                &index,
+                FixtureObject {
+                    id: "ctx-semantic-a",
+                    title: "Alpha semantic-a",
+                    body: "alpha semantic-a",
+                    modified_at: NOW,
+                    ..FixtureObject::default()
+                },
+            );
+            insert_object(
+                &index,
+                FixtureObject {
+                    id: "ctx-semantic-b",
+                    title: "Alpha semantic-b",
+                    body: "alpha semantic-b",
+                    modified_at: NOW,
+                    ..FixtureObject::default()
+                },
+            );
+        }
+        let provider = AxisProvider;
+        embeddings::embed_source(&service, &provider, "source-a", Some(10))
+            .expect("fixture embeddings should run");
+
+        let results = search_internal(
+            service.index().expect("index should lock").connection(),
+            ContextQuery {
+                text: Some("alpha".to_string()),
+                limit: 10,
+                ..ContextQuery::default()
+            },
+            NOW,
+            false,
+            Some(&provider),
+        )
+        .expect("blended search should run");
+
+        assert_eq!(result_ids(&results), vec!["ctx-semantic-a", "ctx-semantic-b"]);
+        assert!(results[0].score > results[1].score);
+        assert!(results[0]
+            .evidence
+            .iter()
+            .any(|evidence| evidence.kind == "semantic-match"));
+    }
+
     fn fixture_index() -> ContextIndex {
         ContextIndex::open_in_memory().expect("in-memory index should initialize")
+    }
+
+    fn fixture_service_with_content_grant(source_id: &str) -> ContextdService {
+        let service = ContextdService::in_memory();
+        {
+            let mut index = service.index().expect("index should lock");
+            source_registry::insert_fixture_source(index.connection(), source_id);
+            permission_ledger::grant(
+                index.connection_mut(),
+                PermissionGrantRequest {
+                    source_id: source_id.to_string(),
+                    level: PermissionLevel::Content,
+                    scope: json!({ "fixture": true }),
+                    granted_via: Some("unit-test".to_string()),
+                },
+            )
+            .expect("content grant should insert");
+        }
+        service
     }
 
     fn insert_object(index: &ContextIndex, fixture: FixtureObject) {
@@ -977,6 +1392,30 @@ mod tests {
             .iter()
             .map(|result| result.object.id.as_str())
             .collect()
+    }
+
+    struct AxisProvider;
+
+    impl EmbeddingProvider for AxisProvider {
+        fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+            Ok(texts
+                .iter()
+                .map(|text| {
+                    let lower = text.to_ascii_lowercase();
+                    let mut vector = vec![0.0_f32; context_index::CONTEXT_VECTOR_DIMS];
+                    if lower.contains("semantic-b") {
+                        vector[1] = 1.0;
+                    } else {
+                        vector[0] = 1.0;
+                    }
+                    vector
+                })
+                .collect())
+        }
+
+        fn model_id(&self) -> String {
+            "axis-fixture".to_string()
+        }
     }
 
     struct TempFixture {

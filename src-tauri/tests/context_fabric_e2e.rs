@@ -8,8 +8,11 @@
 //! search (content level) → evidence → revoke → denial.
 
 use adaptive_surface_lib::contextd::{
-    extractors, file_indexer, retrieval::ContextQuery, ContextdService, PermissionGrantRequest,
-    PermissionLevel,
+    context_index::ContextIndex,
+    embeddings::{self, FixtureEmbedder},
+    extractors, file_indexer,
+    retrieval::{self, ContextQuery},
+    ContextdService, PermissionGrantRequest, PermissionLevel,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -73,7 +76,8 @@ fn context_fabric_end_to_end_demo() {
     fs::create_dir_all(&nested).unwrap();
     fs::write(nested.join("should-never-appear.md"), "skip me").unwrap();
 
-    let service = ContextdService::open(db_dir.join("context.db")).expect("service");
+    let db_path = db_dir.join("context.db");
+    let service = ContextdService::open(db_path.clone()).expect("service");
 
     // ---- 1. Register folder + Level 1 grant (what onboarding does) ---------
     let registration = service
@@ -153,13 +157,55 @@ fn context_fabric_end_to_end_demo() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].object.title, "Q3 planning.pdf");
 
-    // ---- 7. Revoke → indexing refused, audited ------------------------------
+    // ---- 7. Semantic retrieval finds a lexical-miss paraphrase --------------
+    let read_index = ContextIndex::open(db_path.clone()).expect("semantic read index");
+    let lexical_miss = retrieval::search(
+        read_index.connection(),
+        ContextQuery {
+            text: Some("funding estimate".to_string()),
+            ..ContextQuery::default()
+        },
+    )
+    .expect("lexical-only search should run");
+    assert!(lexical_miss.is_empty(), "fixture phrase should miss lexical FTS");
+
+    let embedder = FixtureEmbedder::default();
+    let embedded = embeddings::embed_source(&service, &embedder, &source_id, Some(50))
+        .expect("semantic embedding");
+    println!("\n=== 7. SEMANTIC EMBEDDING ===");
+    println!("  embed: {embedded:?}");
+    assert!(embedded.embedded > 0);
+
+    let read_index = ContextIndex::open(db_path).expect("semantic read index");
+    let semantic_hits = retrieval::search_with_semantic(
+        read_index.connection(),
+        ContextQuery {
+            text: Some("funding estimate".to_string()),
+            ..ContextQuery::default()
+        },
+        &embedder,
+    )
+    .expect("semantic search should run");
+    println!("\n=== 8. SEMANTIC SEARCH 'funding estimate' ===");
+    for result in &semantic_hits {
+        println!("  {:.3}  {}", result.score, result.object.title);
+        for evidence in &result.evidence {
+            println!("         why: {} — {}", evidence.kind, evidence.label);
+        }
+    }
+    assert_eq!(semantic_hits.first().map(|result| result.object.title.as_str()), Some("Q3 planning.pdf"));
+    assert!(semantic_hits[0]
+        .evidence
+        .iter()
+        .any(|evidence| evidence.kind == "semantic-match"));
+
+    // ---- 9. Revoke → indexing refused, audited ------------------------------
     let grants = service.list_grants(source_id.clone()).expect("grants");
     for grant in grants.iter().filter(|grant| grant.revoked_at.is_none()) {
         service.revoke_permission(grant.id.clone()).expect("revoke");
     }
     let refused = file_indexer::index_source(&service, &source_id);
-    println!("\n=== 7. AFTER REVOKING ALL GRANTS ===");
+    println!("\n=== 9. AFTER REVOKING ALL GRANTS ===");
     println!("  re-index attempt: {:?}", refused.as_ref().err().map(|e| &e.message));
     assert!(refused.is_err(), "revoked source must refuse indexing");
 

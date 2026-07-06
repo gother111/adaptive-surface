@@ -29,16 +29,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
+  contextEmbedSource,
   contextListGrants,
   contextListSources,
   contextGetBrowserBridgeStatus,
   contextGetCalendarSyncStatus,
+  contextGetSemanticStatus,
   contextGetPhotosStatus,
   contextGetPhotosSyncStatus,
   contextRevealPairingToken,
   contextRequestPhotosAccess,
   contextRevokePermission,
   contextRotatePairingToken,
+  contextSetEmbeddingModel,
   contextSyncCalendar,
   contextSyncPhotos,
 } from "@/context-fabric/fabric-api";
@@ -50,6 +53,7 @@ import {
   type PermissionGrantRecord,
   type PhotosAuthorizationSnapshot,
   type PhotosSyncRunState,
+  type SemanticLayerStatus,
 } from "@/context-fabric/types";
 import {
   loadAppleContextBundle,
@@ -121,6 +125,12 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const [photosSyncError, setPhotosSyncError] = useState<string | null>(null);
   const [photosSyncAction, setPhotosSyncAction] = useState(false);
   const [photosAccessAction, setPhotosAccessAction] = useState(false);
+  const [semanticStatus, setSemanticStatus] = useState<SemanticLayerStatus | null>(null);
+  const [semanticState, setSemanticState] = useState<LoadState>("idle");
+  const [semanticError, setSemanticError] = useState<string | null>(null);
+  const [semanticActionSourceId, setSemanticActionSourceId] = useState<string | null>(null);
+  const [semanticModelInput, setSemanticModelInput] = useState("nomic-embed-text");
+  const [semanticModelAction, setSemanticModelAction] = useState(false);
   const contentUpdateVariants = getMotionPresetVariants("content-update");
 
   useEffect(() => {
@@ -137,6 +147,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     void refreshCalendarSyncStatus();
     void refreshPhotosStatus();
     void refreshPhotosSyncStatus();
+    void refreshSemanticStatus();
     // The desktop runtime flag is fixed for the lifetime of the app session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -320,6 +331,27 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     }
   }
 
+  async function refreshSemanticStatus() {
+    if (!desktopRuntime) {
+      setSemanticState("idle");
+      setSemanticError(null);
+      return;
+    }
+
+    setSemanticState("loading");
+    setSemanticError(null);
+
+    try {
+      const status = await contextGetSemanticStatus();
+      setSemanticStatus(status);
+      setSemanticModelInput(status.modelId);
+      setSemanticState("success");
+    } catch (error) {
+      setSemanticState("error");
+      setSemanticError(error instanceof Error ? error.message : "Failed to load semantic status.");
+    }
+  }
+
   async function requestPhotosAccess() {
     setPhotosAccessAction(true);
     setPhotosStatusError(null);
@@ -377,6 +409,37 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       ]);
     } finally {
       setPhotosSyncAction(false);
+    }
+  }
+
+  async function embedSourceNow(sourceId: string) {
+    setSemanticActionSourceId(sourceId);
+    setSemanticError(null);
+
+    try {
+      await contextEmbedSource(sourceId);
+      await refreshSemanticStatus();
+    } catch (error) {
+      setSemanticError(error instanceof Error ? error.message : "Failed to start semantic embedding.");
+      await refreshSemanticStatus();
+    } finally {
+      setSemanticActionSourceId(null);
+    }
+  }
+
+  async function saveSemanticModel() {
+    setSemanticModelAction(true);
+    setSemanticError(null);
+
+    try {
+      const status = await contextSetEmbeddingModel(semanticModelInput || null);
+      setSemanticStatus(status);
+      setSemanticModelInput(status.modelId);
+      setSemanticState("success");
+    } catch (error) {
+      setSemanticError(error instanceof Error ? error.message : "Failed to save semantic model.");
+    } finally {
+      setSemanticModelAction(false);
     }
   }
 
@@ -615,10 +678,11 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
                   void refreshCalendarSyncStatus();
                   void refreshPhotosStatus();
                   void refreshPhotosSyncStatus();
+                  void refreshSemanticStatus();
                 }}
-                disabled={fabricState === "loading" || browserBridgeState === "loading" || calendarSyncState === "loading" || photosStatusState === "loading" || photosSyncState === "loading"}
+                disabled={fabricState === "loading" || browserBridgeState === "loading" || calendarSyncState === "loading" || photosStatusState === "loading" || photosSyncState === "loading" || semanticState === "loading"}
               >
-                <RefreshCw className={fabricState === "loading" || browserBridgeState === "loading" || calendarSyncState === "loading" || photosStatusState === "loading" || photosSyncState === "loading" ? "animate-spin" : undefined} />
+                <RefreshCw className={fabricState === "loading" || browserBridgeState === "loading" || calendarSyncState === "loading" || photosStatusState === "loading" || photosSyncState === "loading" || semanticState === "loading" ? "animate-spin" : undefined} />
                 Refresh sources
               </Button>
             ) : null}
@@ -681,6 +745,19 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               }}
               onRequestAccess={() => void requestPhotosAccess()}
               onSync={() => void syncPhotosNow()}
+            />
+            <SemanticLayerRow
+              sources={fabricSources}
+              status={semanticStatus}
+              state={semanticState}
+              error={semanticError}
+              actionSourceId={semanticActionSourceId}
+              modelInput={semanticModelInput}
+              modelAction={semanticModelAction}
+              onRefresh={() => void refreshSemanticStatus()}
+              onModelInputChange={setSemanticModelInput}
+              onSaveModel={() => void saveSemanticModel()}
+              onEmbed={(sourceId) => void embedSourceNow(sourceId)}
             />
 
             <Presence mode="wait">
@@ -1273,6 +1350,107 @@ function PhotosSyncRow({
   );
 }
 
+function SemanticLayerRow({
+  sources,
+  status,
+  state,
+  error,
+  actionSourceId,
+  modelInput,
+  modelAction,
+  onRefresh,
+  onModelInputChange,
+  onSaveModel,
+  onEmbed,
+}: {
+  sources: ContextSourceWithGrantLevel[];
+  status: SemanticLayerStatus | null;
+  state: LoadState;
+  error: string | null;
+  actionSourceId: string | null;
+  modelInput: string;
+  modelAction: boolean;
+  onRefresh: () => void;
+  onModelInputChange: (value: string) => void;
+  onSaveModel: () => void;
+  onEmbed: (sourceId: string) => void;
+}) {
+  const contentSources = sources.filter((item) => item.effectiveLevel >= PermissionLevel.Content);
+  const running = actionSourceId !== null;
+
+  return (
+    <article id="context-source-semantic" tabIndex={-1} className="mt-5 surface-subpanel p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <BrainCircuit className="size-4 text-primary" />
+            <p className="text-sm font-medium">Semantic layer</p>
+            <Badge variant={status?.available ? "secondary" : "outline"}>
+              {status?.available ? "Ollama running" : "Ollama not running"}
+            </Badge>
+          </div>
+          <p className="mt-1 text-sm leading-5 text-muted-foreground">
+            {status ? `${status.modelId} | ${status.dimensions} dims` : "nomic-embed-text | 768 dims"}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={onRefresh} disabled={state === "loading"}>
+            <RefreshCw className={state === "loading" ? "animate-spin" : undefined} />
+            Refresh
+          </Button>
+          <StatusBadge state={state} />
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 text-sm md:grid-cols-3">
+        <MetricPill label="Embedded" value={(status?.embeddedObjectCount ?? 0).toLocaleString()} />
+        <MetricPill label="Model" value={status?.modelId ?? "nomic-embed-text"} />
+        <MetricPill label="Provider" value={status?.provider ?? "ollama"} />
+      </div>
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <Input
+          value={modelInput}
+          onChange={(event) => onModelInputChange(event.target.value)}
+          aria-label="Embedding model"
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onSaveModel}
+          disabled={modelAction}
+        >
+          <RefreshCw className={modelAction ? "animate-spin" : undefined} />
+          Save model
+        </Button>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        {contentSources.length ? (
+          contentSources.map((item) => (
+            <Button
+              key={item.source.id}
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => onEmbed(item.source.id)}
+              disabled={running || status?.available === false}
+            >
+              <RefreshCw className={actionSourceId === item.source.id ? "animate-spin" : undefined} />
+              Embed {sourceDisplayName(item.source)}
+            </Button>
+          ))
+        ) : (
+          <p className="text-sm text-muted-foreground">Grant Content access to a source before embedding.</p>
+        )}
+      </div>
+
+      {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
+    </article>
+  );
+}
+
 function FabricSourceCard({
   item,
   grants,
@@ -1644,4 +1822,14 @@ function shortenPath(path: string) {
   }
 
   return `${path.slice(0, 38)}...${path.slice(-44)}`;
+}
+
+function sourceDisplayName(source: ContextSourceWithGrantLevel["source"]) {
+  const raw = source.label || source.rootUri || source.id;
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return source.id;
+  }
+  const withoutTrailingSlash = trimmed.replace(/\/+$/, "");
+  return withoutTrailingSlash.split("/").pop() || withoutTrailingSlash;
 }

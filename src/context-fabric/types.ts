@@ -323,6 +323,37 @@ export interface ExtractRunState {
   error: string | null;
 }
 
+export type EmbedRunStatus = "queued" | "running" | "completed" | "failed";
+
+export interface EmbedRunSummary {
+  selected: number;
+  embedded: number;
+  skippedNoText: number;
+  skippedWrongDims: number;
+  failed: number;
+  cleanedOldVersions: number;
+  remaining: number;
+  durationMs: number;
+}
+
+export interface EmbedRunState {
+  runId: string;
+  sourceId: string;
+  status: EmbedRunStatus;
+  startedAt: number;
+  completedAt: number | null;
+  lastSummary: EmbedRunSummary | null;
+  error: string | null;
+}
+
+export interface SemanticLayerStatus {
+  provider: string;
+  available: boolean;
+  modelId: string;
+  dimensions: number;
+  embeddedObjectCount: number;
+}
+
 export type WatchLifecycleState = "idle" | "watching" | "failed";
 
 export interface WatchApplySummary {

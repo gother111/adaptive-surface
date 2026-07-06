@@ -157,7 +157,7 @@ pub struct GenerateChunkPayload {
     pub error: Option<String>,
 }
 
-fn base_url() -> String {
+pub(crate) fn base_url() -> String {
     env::var("ADAPTIVE_SURFACE_OLLAMA_BASE_URL")
         .ok()
         .map(|value| value.trim().trim_end_matches('/').to_string())

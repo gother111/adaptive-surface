@@ -3,6 +3,7 @@ pub mod browser_bridge;
 pub mod calendar_adapter;
 pub mod context_compiler;
 pub mod context_index;
+pub mod embeddings;
 pub mod entity_graph;
 pub mod extractors;
 pub mod file_indexer;
@@ -23,6 +24,7 @@ pub use context_compiler::{
     CompiledRetrieval, PlanStep, RetrievalIntent, RetrievalPlan, RetrievalSurfaceHint,
     RetrievalTimeConstraint, RetrievalTimeConstraintKind, RetrieveTargetKind,
 };
+pub use embeddings::{EmbedRunState, EmbedRunStatus, EmbedRunSummary, SemanticLayerStatus};
 pub use entity_graph::{GraphBuildRunState, GraphBuildRunStatus, GraphBuildSummary, GraphCounts};
 pub use extractors::{ExtractRunState, ExtractRunStatus, ExtractRunSummary};
 pub use file_indexer::{IndexRunState, IndexRunStatus, IndexRunSummary};
@@ -86,6 +88,7 @@ pub struct ContextdService {
     photos_sync_registry: photos_adapter::PhotosSyncRegistry,
     graph_build_registry: entity_graph::GraphBuildRegistry,
     extract_run_registry: extractors::ExtractRunRegistry,
+    embed_run_registry: embeddings::EmbedRunRegistry,
     enrich_run_registry: metadata_spotlight::EnrichRunRegistry,
     watcher_manager: fs_events::WatcherManager,
 }
@@ -111,6 +114,7 @@ impl ContextdService {
             photos_sync_registry: photos_adapter::new_sync_registry(),
             graph_build_registry: entity_graph::new_run_registry(),
             extract_run_registry: extractors::new_run_registry(),
+            embed_run_registry: embeddings::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),
             watcher_manager: fs_events::WatcherManager::new(),
         })
@@ -129,6 +133,7 @@ impl ContextdService {
             photos_sync_registry: photos_adapter::new_sync_registry(),
             graph_build_registry: entity_graph::new_run_registry(),
             extract_run_registry: extractors::new_run_registry(),
+            embed_run_registry: embeddings::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),
             watcher_manager: fs_events::WatcherManager::new(),
         }
@@ -464,6 +469,14 @@ impl ContextdService {
         self.extract_run_registry
             .lock()
             .map_err(|_| ContextdError::retryable("contextd extraction run registry lock was poisoned"))
+    }
+
+    pub(crate) fn embed_runs(
+        &self,
+    ) -> ContextdResult<MutexGuard<'_, HashMap<String, embeddings::EmbedRunState>>> {
+        self.embed_run_registry
+            .lock()
+            .map_err(|_| ContextdError::retryable("contextd embedding run registry lock was poisoned"))
     }
 }
 

@@ -6,8 +6,11 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-pub const CURRENT_CONTEXT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_CONTEXT_SCHEMA_VERSION: u32 = 5;
+pub const CONTEXT_VECTOR_TABLE: &str = "context_vectors";
+pub const CONTEXT_VECTOR_DIMS: usize = 768;
 
 pub struct ContextIndex {
     connection: Connection,
@@ -15,6 +18,7 @@ pub struct ContextIndex {
 
 impl ContextIndex {
     pub fn open(path: PathBuf) -> ContextdResult<Self> {
+        register_sqlite_vec_extension()?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| {
                 ContextdError::retryable(format!(
@@ -32,6 +36,7 @@ impl ContextIndex {
 
     #[cfg(test)]
     pub fn open_in_memory() -> ContextdResult<Self> {
+        register_sqlite_vec_extension()?;
         let connection = Connection::open_in_memory()
             .map_err(sqlite_error("could not open in-memory contextd SQLite index"))?;
         let mut index = Self { connection };
@@ -306,6 +311,58 @@ pub(crate) fn upsert_context_setting(
     Ok(())
 }
 
+pub(crate) fn delete_embedding_rows_for_object_ids(
+    connection: &Connection,
+    object_ids: &[String],
+) -> ContextdResult<usize> {
+    if object_ids.is_empty() {
+        return Ok(0);
+    }
+
+    let mut deleted = 0usize;
+    for object_id in object_ids {
+        let vector_rowid = connection
+            .query_row(
+                "select vector_rowid
+                 from context_vector_map
+                 where object_id = ?1",
+                params![object_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(sqlite_error("could not read context vector mapping"))?;
+        let Some(vector_rowid) = vector_rowid else {
+            continue;
+        };
+
+        connection
+            .execute(
+                "delete from context_vectors where rowid = ?1",
+                params![vector_rowid],
+            )
+            .map_err(sqlite_error("could not delete context vector row"))?;
+        deleted += connection
+            .execute(
+                "delete from context_vector_map where object_id = ?1",
+                params![object_id],
+            )
+            .map_err(sqlite_error("could not delete context vector mapping"))?;
+        connection
+            .execute(
+                "update context_objects
+                 set json_payload = json_set(
+                   json_set(json_payload, '$.freshness.embeddingVersion', null),
+                   '$.retrieval.embeddingIds',
+                   json('[]')
+                 )
+                 where id = ?1",
+                params![object_id],
+            )
+            .map_err(sqlite_error("could not clear context object embedding freshness"))?;
+    }
+    Ok(deleted)
+}
+
 fn extension_for_object(object: &ContextObject) -> Option<String> {
     object
         .retrieval
@@ -372,6 +429,7 @@ pub fn delete_context_objects_by_external_ids(
             continue;
         };
 
+        delete_embedding_rows_for_object_ids(connection, &[object_id.clone()])?;
         connection
             .execute("delete from context_fts where object_id = ?1", params![object_id])
             .map_err(sqlite_error("could not delete context object FTS row"))?;
@@ -401,6 +459,7 @@ pub fn delete_context_objects_by_ids(
         .collect::<Vec<_>>();
     let placeholders = placeholders(params.len());
 
+    delete_embedding_rows_for_object_ids(connection, object_ids)?;
     connection
         .execute(
             &format!("delete from context_fts where object_id in ({placeholders})"),
@@ -522,6 +581,7 @@ pub(crate) fn mark_context_object_stale_after(
     object_id: &str,
     stale_after: u64,
 ) -> ContextdResult<()> {
+    delete_embedding_rows_for_object_ids(connection, &[object_id.to_string()])?;
     connection
         .execute(
             "update context_objects
@@ -755,6 +815,10 @@ fn migrations() -> Vec<Migration> {
             version: 4,
             sql: MIGRATION_4,
         },
+        Migration {
+            version: 5,
+            sql: MIGRATION_5,
+        },
     ]
 }
 
@@ -776,6 +840,29 @@ pub(crate) fn sqlite_error(message: &'static str) -> impl FnOnce(rusqlite::Error
 
 pub(crate) fn json_error(message: &'static str) -> impl FnOnce(serde_json::Error) -> ContextdError {
     move |error| ContextdError::new(format!("{message}: {error}"))
+}
+
+fn register_sqlite_vec_extension() -> ContextdResult<()> {
+    type SqliteExtensionInit = unsafe extern "C" fn(
+        *mut rusqlite::ffi::sqlite3,
+        *mut *const std::os::raw::c_char,
+        *const rusqlite::ffi::sqlite3_api_routines,
+    ) -> std::os::raw::c_int;
+
+    static SQLITE_VEC_AUTO_EXTENSION_RC: OnceLock<i32> = OnceLock::new();
+    let rc = *SQLITE_VEC_AUTO_EXTENSION_RC.get_or_init(|| unsafe {
+        rusqlite::ffi::sqlite3_auto_extension(Some(std::mem::transmute::<*const (), SqliteExtensionInit>(
+            sqlite_vec::sqlite3_vec_init as *const ()
+        )))
+    });
+
+    if rc == rusqlite::ffi::SQLITE_OK {
+        Ok(())
+    } else {
+        Err(ContextdError::retryable(format!(
+            "could not register sqlite-vec auto extension: sqlite rc {rc}"
+        )))
+    }
 }
 
 const MIGRATION_1: &str = "
@@ -923,6 +1010,36 @@ create table if not exists context_settings (
 );
 ";
 
+const MIGRATION_5: &str = "
+-- sqlite-vec vec0 columns are fixed-dimension at table creation. Phase C uses
+-- the default nomic-embed-text width, stores model+dims in context_vector_map,
+-- and ignores old versions after model switches.
+create virtual table if not exists context_vectors using vec0(
+  embedding float[768]
+);
+
+create table if not exists context_vector_map (
+  object_id text primary key not null,
+  vector_rowid integer not null unique,
+  embedding_version text not null,
+  model_id text not null,
+  dims integer not null,
+  embedded_at integer not null,
+  foreign key(object_id) references context_objects(id) on delete cascade
+);
+
+create index if not exists context_vector_map_version_idx
+  on context_vector_map(embedding_version, embedded_at);
+
+insert into context_settings (key, value, updated_at)
+values ('semantic.active_vector_table', 'context_vectors', 0)
+on conflict(key) do nothing;
+
+insert into context_settings (key, value, updated_at)
+values ('semantic.vector_table_design', 'fixed-768:nomic-embed-text-default', 0)
+on conflict(key) do nothing;
+";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -954,7 +1071,10 @@ mod tests {
                   'entity_edges',
                   'extraction_queue',
                   'audit_events',
-                  'context_settings'
+                  'context_settings',
+                  'context_vectors',
+                  'context_vector_map',
+                  'context_vector_map_version_idx'
                 )",
                 [],
                 |row| row.get(0),
@@ -962,7 +1082,7 @@ mod tests {
             .expect("schema objects should exist");
 
         assert_eq!(version, CURRENT_CONTEXT_SCHEMA_VERSION);
-        assert_eq!(table_count, 9);
+        assert_eq!(table_count, 12);
     }
 
     #[test]
@@ -1009,6 +1129,68 @@ mod tests {
             CURRENT_CONTEXT_SCHEMA_VERSION
         );
         assert_eq!(token.as_deref(), Some("fixture"));
+    }
+
+    #[test]
+    fn migration_v5_registers_sqlite_vec_and_creates_vector_schema() {
+        register_sqlite_vec_extension().expect("sqlite-vec should register");
+        let connection = Connection::open_in_memory().expect("fixture database should open");
+        connection
+            .execute_batch(
+                "create table context_schema (
+                   schema_key text primary key not null,
+                   schema_value text not null
+                 );",
+            )
+            .expect("schema table should initialize");
+        connection
+            .execute_batch(MIGRATION_1)
+            .expect("v1 schema should apply");
+        connection
+            .execute_batch(MIGRATION_2)
+            .expect("v2 schema should apply");
+        connection
+            .execute_batch(MIGRATION_3)
+            .expect("v3 schema should apply");
+        connection
+            .execute_batch(MIGRATION_4)
+            .expect("v4 schema should apply");
+        connection
+            .execute(
+                "insert into context_schema (schema_key, schema_value) values ('version', '4')",
+                [],
+            )
+            .expect("schema version should insert");
+
+        let mut index = ContextIndex { connection };
+        index.run_migrations().expect("v5 migration should apply");
+        index
+            .run_migrations()
+            .expect("rerunning v5 migration should be safe");
+
+        assert_eq!(
+            index.schema_version().expect("schema version should load"),
+            CURRENT_CONTEXT_SCHEMA_VERSION
+        );
+        assert_eq!(
+            get_context_setting(index.connection(), "semantic.active_vector_table")
+                .expect("active vector table setting should read")
+                .as_deref(),
+            Some(CONTEXT_VECTOR_TABLE)
+        );
+        let version = index
+            .connection()
+            .query_row("select vec_version()", [], |row| row.get::<_, String>(0))
+            .expect("sqlite-vec scalar should be available");
+        assert!(version.starts_with('v'));
+        index
+            .connection()
+            .execute(
+                "insert into context_vectors(rowid, embedding)
+                 values (1, vec_f32(?1))",
+                params![format!("[{}]", vec!["0.0"; CONTEXT_VECTOR_DIMS].join(","))],
+            )
+            .expect("vec0 table should accept a fixed-width vector");
     }
 
     #[test]

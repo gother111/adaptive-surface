@@ -1,6 +1,7 @@
 import {
   contextGetBrowserBridgeStatus,
   contextGetCalendarSyncStatus,
+  contextGetEmbedStatus,
   contextGetEnrichStatus,
   contextGetExtractStatus,
   contextGetGraphStatus,
@@ -8,6 +9,7 @@ import {
   contextGetPhotosStatus,
   contextGetPhotosSyncStatus,
   contextGetReadinessMap,
+  contextGetSemanticStatus,
   contextGetWatchStatus,
   contextListSources,
 } from "@/context-fabric/fabric-api";
@@ -17,6 +19,7 @@ import {
   type CalendarSyncRunState,
   type ContextSource,
   type ContextSourceWithGrantLevel,
+  type EmbedRunState,
   type EnrichRunState,
   type ExtractRunState,
   type GraphBuildRunState,
@@ -24,17 +27,19 @@ import {
   type PhotosAuthorizationSnapshot,
   type PhotosSyncRunState,
   type ReadinessMap,
+  type SemanticLayerStatus,
   type WatchStatus,
 } from "@/context-fabric/types";
 
 export type SourceHealthStatus = "ok" | "attention" | "off";
-export type SourceHealthLineKind = "files" | "browser" | "calendar" | "photos" | "graph";
+export type SourceHealthLineKind = "files" | "browser" | "calendar" | "photos" | "graph" | "semantic";
 export type SourceHealthSettingsTargetId =
   | "context-source-files"
   | "context-source-browser"
   | "context-source-calendar"
   | "context-source-photos"
-  | "context-source-graph";
+  | "context-source-graph"
+  | "context-source-semantic";
 
 export interface SourceHealthLine {
   kind: SourceHealthLineKind;
@@ -45,7 +50,7 @@ export interface SourceHealthLine {
   unavailable?: boolean;
 }
 
-export type IndexingActivityKind = "index" | "enrich" | "extract" | "watch" | "calendar" | "photos";
+export type IndexingActivityKind = "index" | "enrich" | "extract" | "embed" | "watch" | "calendar" | "photos";
 
 export interface IndexingActivity {
   id: string;
@@ -78,6 +83,8 @@ export interface SourceHealthApi {
   getIndexStatus: (sourceId: string) => Promise<IndexRunState | null>;
   getEnrichStatus: (sourceId: string) => Promise<EnrichRunState | null>;
   getExtractStatus: (sourceId: string) => Promise<ExtractRunState | null>;
+  getEmbedStatus: (sourceId: string) => Promise<EmbedRunState | null>;
+  getSemanticStatus: () => Promise<SemanticLayerStatus>;
   getWatchStatus: (sourceId: string) => Promise<WatchStatus>;
 }
 
@@ -91,6 +98,7 @@ interface SourceRunStatuses {
   index: PromiseSettledResult<IndexRunState | null>;
   enrich: PromiseSettledResult<EnrichRunState | null>;
   extract: PromiseSettledResult<ExtractRunState | null>;
+  embed: PromiseSettledResult<EmbedRunState | null>;
   watch: PromiseSettledResult<WatchStatus>;
 }
 
@@ -105,6 +113,8 @@ const defaultSourceHealthApi: SourceHealthApi = {
   getIndexStatus: contextGetIndexStatus,
   getEnrichStatus: contextGetEnrichStatus,
   getExtractStatus: contextGetExtractStatus,
+  getEmbedStatus: contextGetEmbedStatus,
+  getSemanticStatus: contextGetSemanticStatus,
   getWatchStatus: contextGetWatchStatus,
 };
 
@@ -120,6 +130,7 @@ export async function loadSourceHealth(options: LoadSourceHealthOptions = {}): P
     photosAuthResult,
     photosSyncResult,
     graphResult,
+    semanticResult,
   ] = await Promise.allSettled([
     api.listSources(),
     api.getReadinessMap(),
@@ -128,6 +139,7 @@ export async function loadSourceHealth(options: LoadSourceHealthOptions = {}): P
     api.getPhotosStatus(),
     api.getPhotosSyncStatus(),
     api.getGraphStatus(),
+    api.getSemanticStatus(),
   ] as const);
 
   const sources = valueOr(sourcesResult, []);
@@ -142,6 +154,7 @@ export async function loadSourceHealth(options: LoadSourceHealthOptions = {}): P
     photosAuthResult,
     photosSyncResult,
     graphResult,
+    semanticResult,
     sourceRunStatuses,
   });
 }
@@ -160,10 +173,11 @@ async function loadPerSourceRunStatuses(
 ): Promise<SourceRunStatuses[]> {
   const sourceResults = await Promise.allSettled(
     sources.map(async (item) => {
-      const [index, enrich, extract, watch] = await Promise.allSettled([
+      const [index, enrich, extract, embed, watch] = await Promise.allSettled([
         api.getIndexStatus(item.source.id),
         api.getEnrichStatus(item.source.id),
         api.getExtractStatus(item.source.id),
+        api.getEmbedStatus(item.source.id),
         api.getWatchStatus(item.source.id),
       ] as const);
 
@@ -172,6 +186,7 @@ async function loadPerSourceRunStatuses(
         index,
         enrich,
         extract,
+        embed,
         watch,
       };
     }),
@@ -189,6 +204,7 @@ function assembleSourceHealth({
   photosAuthResult,
   photosSyncResult,
   graphResult,
+  semanticResult,
   sourceRunStatuses,
 }: {
   now: number;
@@ -199,6 +215,7 @@ function assembleSourceHealth({
   photosAuthResult: PromiseSettledResult<PhotosAuthorizationSnapshot>;
   photosSyncResult: PromiseSettledResult<PhotosSyncRunState | null>;
   graphResult: PromiseSettledResult<GraphBuildRunState | null>;
+  semanticResult: PromiseSettledResult<SemanticLayerStatus>;
   sourceRunStatuses: SourceRunStatuses[];
 }): SourceHealthSnapshot {
   const sources = valueOr(sourcesResult, []);
@@ -208,6 +225,7 @@ function assembleSourceHealth({
   const photosAuth = valueOr(photosAuthResult, null);
   const photosSync = valueOr(photosSyncResult, null);
   const graph = valueOr(graphResult, null);
+  const semantic = valueOr(semanticResult, null);
 
   const unavailableSections: SourceHealthLineKind[] = [];
   const lines: SourceHealthLine[] = [
@@ -216,6 +234,7 @@ function assembleSourceHealth({
     calendarLine(calendarResult, sources, calendar, now, unavailableSections),
     photosLine(photosAuthResult, photosSyncResult, sources, photosAuth, photosSync, now, unavailableSections),
     graphLine(readinessResult, readiness, graphResult, graph, unavailableSections),
+    semanticLine(semanticResult, semantic, unavailableSections),
   ];
   const activities = activityRows(sources, sourceRunStatuses, calendar, photosSync);
   const watchingFolderCount = sourceRunStatuses.filter(
@@ -449,6 +468,35 @@ function graphLine(
   };
 }
 
+function semanticLine(
+  result: PromiseSettledResult<SemanticLayerStatus>,
+  semantic: SemanticLayerStatus | null,
+  unavailableSections: SourceHealthLineKind[],
+): SourceHealthLine {
+  if (result.status === "rejected") {
+    unavailableSections.push("semantic");
+    return unavailableLine("semantic", "Semantic", "context-source-semantic");
+  }
+
+  if (!semantic?.available) {
+    return {
+      kind: "semantic",
+      label: "Semantic",
+      summary: "Ollama not running",
+      status: "off",
+      targetId: "context-source-semantic",
+    };
+  }
+
+  return {
+    kind: "semantic",
+    label: "Semantic",
+    summary: `${semantic.modelId} · ${formatEmbeddedCount(semantic.embeddedObjectCount)}`,
+    status: semantic.embeddedObjectCount > 0 ? "ok" : "attention",
+    targetId: "context-source-semantic",
+  };
+}
+
 function activityRows(
   sources: ContextSourceWithGrantLevel[],
   sourceRunStatuses: SourceRunStatuses[],
@@ -496,6 +544,19 @@ function activityRows(
         state: extract.status,
         summary: extractSummary(extract.lastSummary),
         startedAt: extract.startedAt,
+      });
+    }
+
+    const embed = valueOr(item.embed, null);
+    if (embed && isRunActive(embed.status)) {
+      rows.push({
+        id: `${embed.runId}:embed`,
+        kind: "embed",
+        label: "Embed",
+        source,
+        state: embed.status,
+        summary: embedSummary(embed.lastSummary),
+        startedAt: embed.startedAt,
       });
     }
 
@@ -609,6 +670,13 @@ function extractSummary(summary: ExtractRunState["lastSummary"]) {
   return `${summary.processed.toLocaleString()} processed · ${summary.succeeded.toLocaleString()} succeeded · ${summary.remaining.toLocaleString()} remaining`;
 }
 
+function embedSummary(summary: EmbedRunState["lastSummary"]) {
+  if (!summary) {
+    return "No summary yet";
+  }
+  return `${summary.embedded.toLocaleString()} embedded · ${summary.remaining.toLocaleString()} remaining · ${summary.failed.toLocaleString()} failed`;
+}
+
 function watchSummary(summary: WatchStatus["lastApplySummary"]) {
   if (!summary) {
     return "Applying filesystem changes";
@@ -632,6 +700,10 @@ function photosSummary(summary: PhotosSyncRunState["lastSummary"]) {
 
 function formatCount(count: number, noun: string) {
   return `${formatCompactNumber(count)} ${pluralize(count, noun)}`;
+}
+
+function formatEmbeddedCount(count: number) {
+  return `${formatCompactNumber(count)} embedded`;
 }
 
 function formatCompactNumber(value: number) {

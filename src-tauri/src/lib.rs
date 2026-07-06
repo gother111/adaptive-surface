@@ -606,6 +606,46 @@ fn context_get_extract_status(
 }
 
 #[tauri::command]
+fn context_embed_source(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+    budget: Option<usize>,
+) -> Result<String, String> {
+    state
+        .start_embed_source(source_id, budget)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_get_embed_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+) -> Result<Option<contextd::EmbedRunState>, String> {
+    state
+        .get_embed_status(source_id)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_get_semantic_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<contextd::SemanticLayerStatus, String> {
+    state
+        .get_semantic_status()
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_set_embedding_model(
+    state: tauri::State<'_, contextd::ContextdService>,
+    model_id: Option<String>,
+) -> Result<contextd::SemanticLayerStatus, String> {
+    state
+        .set_embedding_model(model_id)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_start_watch(
     state: tauri::State<'_, contextd::ContextdService>,
     source_id: String,
@@ -747,6 +787,10 @@ pub fn run() {
             context_get_enrich_status,
             context_extract_source,
             context_get_extract_status,
+            context_embed_source,
+            context_get_embed_status,
+            context_get_semantic_status,
+            context_set_embedding_model,
             context_start_watch,
             context_stop_watch,
             context_get_watch_status,

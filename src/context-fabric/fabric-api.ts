@@ -6,6 +6,7 @@ import type {
   CalendarSyncRunState,
   ContextSourceWithGrantLevel,
   EnrichRunState,
+  EmbedRunState,
   ExtractRunState,
   ContextObject,
   FolderSourceRegistration,
@@ -19,6 +20,7 @@ import type {
   RankedResult,
   ReadinessMap,
   RetrievalIntent,
+  SemanticLayerStatus,
   WatchStatus,
 } from "@/context-fabric/types";
 
@@ -142,6 +144,26 @@ export async function contextExtractSource(sourceId: string, budget?: number): P
 export async function contextGetExtractStatus(sourceId: string): Promise<ExtractRunState | null> {
   ensureTauri("Context Fabric extraction status is available only inside the Tauri desktop runtime.");
   return invoke<ExtractRunState | null>("context_get_extract_status", { sourceId });
+}
+
+export async function contextEmbedSource(sourceId: string, budget?: number): Promise<string> {
+  ensureTauri("Context Fabric semantic embedding is available only inside the Tauri desktop runtime.");
+  return invoke<string>("context_embed_source", { sourceId, budget: budget ?? null });
+}
+
+export async function contextGetEmbedStatus(sourceId: string): Promise<EmbedRunState | null> {
+  ensureTauri("Context Fabric semantic embedding status is available only inside the Tauri desktop runtime.");
+  return invoke<EmbedRunState | null>("context_get_embed_status", { sourceId });
+}
+
+export async function contextGetSemanticStatus(): Promise<SemanticLayerStatus> {
+  ensureTauri("Context Fabric semantic status is available only inside the Tauri desktop runtime.");
+  return invoke<SemanticLayerStatus>("context_get_semantic_status");
+}
+
+export async function contextSetEmbeddingModel(modelId: string | null): Promise<SemanticLayerStatus> {
+  ensureTauri("Context Fabric semantic settings are available only inside the Tauri desktop runtime.");
+  return invoke<SemanticLayerStatus>("context_set_embedding_model", { modelId });
 }
 
 export async function contextStartWatch(sourceId: string): Promise<WatchStatus> {

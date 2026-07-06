@@ -14,6 +14,7 @@ import {
   type PhotosAuthorizationSnapshot,
   type PhotosSyncRunState,
   type ReadinessMap,
+  type SemanticLayerStatus,
   type WatchStatus,
 } from "@/context-fabric/types";
 
@@ -55,6 +56,7 @@ describe("source health assembly", () => {
         completedAt: TWO_HOURS_AGO,
         indexed: 1200,
       }),
+      getSemanticStatus: async () => semanticStatus(true, 1200),
     });
 
     const snapshot = await loadSourceHealth({ api, now: NOW });
@@ -65,6 +67,7 @@ describe("source health assembly", () => {
       "Calendar: synced 2h ago, 214 events",
       "Photos: synced 2h ago, 1.2k assets",
       "Graph: 1.2k nodes · 3.4k edges",
+      "Semantic: nomic-embed-text · 1.2k embedded",
     ]);
   });
 
@@ -87,6 +90,7 @@ describe("source health assembly", () => {
       "Calendar: Disabled",
       "Photos: Disabled",
       "Graph: 0 nodes · 0 edges",
+      "Semantic: Ollama not running",
     ]);
   });
 
@@ -107,6 +111,7 @@ describe("source health assembly", () => {
       "Calendar: Disabled",
       "Photos: unavailable",
       "Graph: 12 nodes · 34 edges",
+      "Semantic: Ollama not running",
     ]);
     expect(snapshot.unavailableSections).toEqual(["photos"]);
   });
@@ -194,6 +199,8 @@ function mockApi(overrides: Partial<SourceHealthApi> = {}): SourceHealthApi {
     getIndexStatus: async () => null,
     getEnrichStatus: async () => null,
     getExtractStatus: async () => null,
+    getEmbedStatus: async () => null,
+    getSemanticStatus: async () => semanticStatus(false, 0),
     getWatchStatus: async (sourceId) => watchStatus(sourceId, "idle"),
     ...overrides,
   };
@@ -300,6 +307,16 @@ function photosStatus(input: {
       durationMs: 1000,
     },
     error: null,
+  };
+}
+
+function semanticStatus(available: boolean, embeddedObjectCount: number): SemanticLayerStatus {
+  return {
+    provider: "ollama",
+    available,
+    modelId: "nomic-embed-text",
+    dimensions: 768,
+    embeddedObjectCount,
   };
 }
 
