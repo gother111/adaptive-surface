@@ -34,7 +34,7 @@ export function PermissionCard({
   const statusWillChange = useJustInTimeWillChange("opacity");
 
   return (
-    <StaggerItem staggerIndex={staggerIndex} layout className="surface-subpanel flex min-h-[260px] flex-col justify-between p-4">
+    <StaggerItem staggerIndex={staggerIndex} layout className="m3-filled-card m3-permission-card flex flex-col justify-between p-5">
       <div>
         <div className="flex items-start justify-between gap-4">
           <div>

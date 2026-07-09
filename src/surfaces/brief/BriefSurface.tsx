@@ -29,14 +29,14 @@ export function BriefSurface({ config }: BriefSurfaceProps) {
           ))}
         </StaggerGroup>
 
-        <section className="surface-panel p-6">
+        <section className="m3-legacy-hero p-6">
           <div className="flex items-center gap-2 text-sm font-medium">
             <span className="size-2 rounded-full bg-primary" />
             Live activity
           </div>
           <div className="mt-5 space-y-3">
             {[0, 1, 2].map((index) => (
-              <div key={index} className="h-3 rounded-sm bg-surface-2">
+              <div key={index} className="m3-shimmer h-3 rounded-full">
                 <div
                   className="h-full rounded-sm bg-primary/60"
                   style={{ width: `${72 - index * 18}%` }}
@@ -58,7 +58,7 @@ function BriefCard({ block, staggerIndex }: { block: BriefBlock; staggerIndex?: 
   const Icon = statusIcon[block.status ?? "fresh"];
 
   return (
-    <StaggerItem staggerIndex={staggerIndex} layout className="surface-panel p-5">
+    <StaggerItem staggerIndex={staggerIndex} layout className="m3-filled-card p-5">
       <div className="flex items-center justify-between gap-3">
         <h4 className="text-sm font-semibold">{block.title}</h4>
         <Icon className="size-4 text-primary" />

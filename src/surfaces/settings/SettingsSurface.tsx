@@ -61,6 +61,7 @@ import {
   loadLocalContextPreview,
 } from "@/lib/context-api";
 import { isTauriRuntime } from "@/lib/tauri";
+import { productErrorMessage } from "@/lib/product-feedback";
 import { SurfaceHeader } from "@/surfaces/shared/SurfaceHeader";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 import type {
@@ -190,7 +191,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setLocalState("success");
     } catch (error) {
       setLocalState("error");
-      setLocalError(error instanceof Error ? error.message : "Failed to load local context.");
+      setLocalError(productErrorMessage("settings: local context", error, "Local context could not be loaded. Try again."));
     }
   }
 
@@ -205,7 +206,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setAppleState("success");
     } catch (error) {
       setAppleState("error");
-      setAppleError(error instanceof Error ? error.message : "Failed to load Apple app context.");
+      setAppleError(productErrorMessage("settings: Apple context", error, "Apple app context could not be loaded. Try again."));
     }
   }
 
@@ -219,7 +220,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setAuthState("success");
     } catch (error) {
       setAuthState("error");
-      setAuthError(error instanceof Error ? error.message : "Failed to load OAuth requirements.");
+      setAuthError(productErrorMessage("settings: connected accounts", error, "Connected-account requirements could not be loaded."));
     }
   }
 
@@ -247,7 +248,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setFabricState("success");
     } catch (error) {
       setFabricState("error");
-      setFabricError(error instanceof Error ? error.message : "Failed to load Context Fabric sources.");
+      setFabricError(productErrorMessage("settings: Context Fabric sources", error, "Context sources could not be loaded. Try again."));
     }
   }
 
@@ -267,7 +268,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setBrowserBridgeState("success");
     } catch (error) {
       setBrowserBridgeState("error");
-      setBrowserBridgeError(error instanceof Error ? error.message : "Failed to load browser bridge status.");
+      setBrowserBridgeError(productErrorMessage("settings: browser bridge", error, "Browser connection status could not be loaded."));
     }
   }
 
@@ -287,7 +288,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setCalendarSyncState("success");
     } catch (error) {
       setCalendarSyncState("error");
-      setCalendarSyncError(error instanceof Error ? error.message : "Failed to load Calendar sync status.");
+      setCalendarSyncError(productErrorMessage("settings: Calendar sync", error, "Calendar sync status could not be loaded."));
     }
   }
 
@@ -307,7 +308,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setPhotosStatusState("success");
     } catch (error) {
       setPhotosStatusState("error");
-      setPhotosStatusError(error instanceof Error ? error.message : "Failed to load Photos status.");
+      setPhotosStatusError(productErrorMessage("settings: Photos access", error, "Photos access status could not be loaded."));
     }
   }
 
@@ -327,7 +328,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setPhotosSyncState("success");
     } catch (error) {
       setPhotosSyncState("error");
-      setPhotosSyncError(error instanceof Error ? error.message : "Failed to load Photos sync status.");
+      setPhotosSyncError(productErrorMessage("settings: Photos sync", error, "Photos sync status could not be loaded."));
     }
   }
 
@@ -348,7 +349,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setSemanticState("success");
     } catch (error) {
       setSemanticState("error");
-      setSemanticError(error instanceof Error ? error.message : "Failed to load semantic status.");
+      setSemanticError(productErrorMessage("settings: semantic search", error, "Semantic search status could not be loaded."));
     }
   }
 
@@ -361,7 +362,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setPhotosStatus(status);
       setPhotosStatusState("success");
     } catch (error) {
-      setPhotosStatusError(error instanceof Error ? error.message : "Failed to request Photos access.");
+      setPhotosStatusError(productErrorMessage("settings: request Photos access", error, "Photos access could not be requested."));
       await refreshPhotosStatus();
     } finally {
       setPhotosAccessAction(false);
@@ -379,7 +380,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
         refreshContextFabricSources(),
       ]);
     } catch (error) {
-      setCalendarSyncError(error instanceof Error ? error.message : "Failed to start Calendar sync.");
+      setCalendarSyncError(productErrorMessage("settings: start Calendar sync", error, "Calendar sync could not start. Try again."));
       await Promise.all([
         refreshCalendarSyncStatus(),
         refreshContextFabricSources(),
@@ -401,7 +402,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
         refreshContextFabricSources(),
       ]);
     } catch (error) {
-      setPhotosSyncError(error instanceof Error ? error.message : "Failed to start Photos sync.");
+      setPhotosSyncError(productErrorMessage("settings: start Photos sync", error, "Photos sync could not start. Try again."));
       await Promise.all([
         refreshPhotosSyncStatus(),
         refreshPhotosStatus(),
@@ -420,7 +421,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       await contextEmbedSource(sourceId);
       await refreshSemanticStatus();
     } catch (error) {
-      setSemanticError(error instanceof Error ? error.message : "Failed to start semantic embedding.");
+      setSemanticError(productErrorMessage("settings: start semantic indexing", error, "Semantic indexing could not start. Try again."));
       await refreshSemanticStatus();
     } finally {
       setSemanticActionSourceId(null);
@@ -437,7 +438,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setSemanticModelInput(status.modelId);
       setSemanticState("success");
     } catch (error) {
-      setSemanticError(error instanceof Error ? error.message : "Failed to save semantic model.");
+      setSemanticError(productErrorMessage("settings: save semantic model", error, "The semantic model could not be saved."));
     } finally {
       setSemanticModelAction(false);
     }
@@ -452,7 +453,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setBrowserBridgeToken(token);
       await refreshBrowserBridgeStatus();
     } catch (error) {
-      setBrowserBridgeError(error instanceof Error ? error.message : "Failed to reveal browser bridge token.");
+      setBrowserBridgeError(productErrorMessage("settings: reveal browser token", error, "The browser pairing token could not be revealed."));
     } finally {
       setBrowserBridgeTokenAction(null);
     }
@@ -467,7 +468,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setBrowserBridgeToken(token);
       await refreshBrowserBridgeStatus();
     } catch (error) {
-      setBrowserBridgeError(error instanceof Error ? error.message : "Failed to rotate browser bridge token.");
+      setBrowserBridgeError(productErrorMessage("settings: rotate browser token", error, "The browser pairing token could not be rotated."));
     } finally {
       setBrowserBridgeTokenAction(null);
     }
@@ -481,7 +482,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       await contextRevokePermission(grantId);
       await refreshContextFabricSources();
     } catch (error) {
-      setFabricError(error instanceof Error ? error.message : "Failed to revoke Context Fabric grant.");
+      setFabricError(productErrorMessage("settings: revoke source access", error, "Source access could not be revoked. Try again."));
     } finally {
       setRevokingGrantId(null);
     }
@@ -493,7 +494,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     : modelRouting.localModel?.preferredModel ?? "";
 
   return (
-    <div className="mx-auto flex h-[calc(100vh-13rem)] max-w-6xl flex-col gap-8 overflow-y-auto px-8 pb-8 pt-8">
+    <div className="m3-settings-surface mx-auto flex h-[calc(100vh-13rem)] max-w-6xl flex-col gap-8 overflow-y-auto px-8 pb-8 pt-8">
       <SurfaceHeader title={config.title} subtitle={config.subtitle} status={config.streamStatus} />
 
       <div className="grid gap-4 xl:grid-cols-2">

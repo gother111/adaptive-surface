@@ -3,14 +3,14 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
-  "inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium transition-colors",
+  "m3-badge inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium",
   {
     variants: {
       variant: {
-        default: "border-transparent bg-primary text-primary-foreground",
-        secondary: "border-transparent bg-secondary text-secondary-foreground",
-        outline: "text-foreground",
-        destructive: "border-transparent bg-destructive text-white",
+        default: "m3-badge-primary",
+        secondary: "m3-badge-tonal",
+        outline: "m3-badge-outline",
+        destructive: "m3-badge-error",
       },
     },
     defaultVariants: {

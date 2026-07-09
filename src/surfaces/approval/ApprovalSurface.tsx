@@ -1,10 +1,10 @@
 import { Play, ShieldAlert } from "lucide-react";
-import { toast } from "sonner";
 import { getMotionPresetVariants } from "@/components/motion/presets";
 import { StaggerGroup } from "@/components/motion/StaggerGroup";
 import { StaggerItem } from "@/components/motion/StaggerItem";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { notifyInfo } from "@/lib/product-feedback";
 import { SurfaceHeader } from "@/surfaces/shared/SurfaceHeader";
 import type { ApprovalAction, SurfaceConfig } from "@/types/surface";
 
@@ -38,7 +38,7 @@ export function ApprovalSurface({ config }: ApprovalSurfaceProps) {
         ))}
       </StaggerGroup>
 
-      <div className="surface-panel p-5 text-sm leading-6 text-muted-foreground">
+      <div className="m3-legacy-hero p-5 text-sm leading-6 text-muted-foreground">
         Write actions stay disabled until the app can show the exact action, target, permission
         status, and rollback path for review.
       </div>
@@ -56,7 +56,7 @@ function ApprovalRow({
   variants: ReturnType<typeof getMotionPresetVariants>;
 }) {
   const runPlaceholder = async () => {
-    toast.info("Write actions are disabled for this local read-only pass.");
+    notifyInfo("This action stays in review until its exact target and rollback path are available.");
   };
 
   return (
@@ -64,7 +64,7 @@ function ApprovalRow({
       staggerIndex={staggerIndex}
       layout
       variants={variants}
-      className="surface-panel grid gap-4 p-5 md:grid-cols-[1fr_auto] md:items-center"
+      className="m3-filled-card grid gap-4 p-5 md:grid-cols-[1fr_auto] md:items-center"
     >
       <div>
         <div className="flex flex-wrap items-center gap-3">

@@ -37,7 +37,7 @@ export function AdaptiveSurface({ config }: AdaptiveSurfaceProps) {
   return (
     <ScrollArea className="h-[calc(100vh-13rem)]">
       <div className="mx-auto flex max-w-6xl flex-col gap-7 px-8 pb-8 pt-8">
-        <div className="rounded-xl border border-primary/20 bg-primary/[0.07] p-5 [box-shadow:var(--shadow-elevated)]">
+        <div className="m3-legacy-hero p-5">
           <div className="flex items-center justify-between gap-4">
             <div className="flex min-w-0 items-center gap-4">
               <div className="surface-subpanel flex size-12 items-center justify-center text-primary">
@@ -62,7 +62,7 @@ export function AdaptiveSurface({ config }: AdaptiveSurfaceProps) {
         )}
 
         <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
-          <div className="surface-panel p-5">
+          <div className="m3-filled-card p-5">
             <div className="flex items-center gap-2 text-sm font-medium">
               <Sparkles className="size-4 text-primary" />
               Live transcript
@@ -71,7 +71,7 @@ export function AdaptiveSurface({ config }: AdaptiveSurfaceProps) {
               {config.liveTranscript || "Start speaking and this text will stream in here."}
             </p>
           </div>
-          <div className="surface-panel p-5">
+          <div className="m3-filled-card p-5">
             <div className="flex items-center gap-2 text-sm font-medium">
               <CircleDashed className="size-4 animate-spin text-primary" />
               Agent-ready next
@@ -94,7 +94,7 @@ function SectionGrid({ sections }: { sections: NonNullable<SurfaceConfig["sectio
         <StaggerItem
           key={section.id}
           layout
-          className="surface-panel motion-content-update p-5"
+          className="m3-filled-card motion-content-update p-5"
         >
           <div className="flex items-center justify-between gap-3">
             <h4 className="text-sm font-semibold">{section.title}</h4>
@@ -119,7 +119,7 @@ function ComparisonSkeleton({ sections }: { sections: NonNullable<SurfaceConfig[
   const criteria = sections.find((section) => section.id === "criteria")?.items ?? ["Cost", "Speed", "Risk", "Fit"];
 
   return (
-    <div className="surface-panel overflow-hidden">
+    <div className="m3-filled-card overflow-hidden">
       <div className="grid grid-cols-[180px_repeat(2,minmax(0,1fr))] border-b border-border-subtle bg-surface-2 text-sm font-medium">
         <div className="p-4 text-muted-foreground">Criteria</div>
         {optionItems.slice(0, 2).map((option, index) => (
@@ -134,7 +134,7 @@ function ComparisonSkeleton({ sections }: { sections: NonNullable<SurfaceConfig[
           {[0, 1].map((column) => (
             <div key={column} className="border-l border-border-subtle p-4">
               <div
-                className={cn("h-3 rounded-full bg-primary/50", rowIndex % 2 === column ? "w-3/4" : "w-1/2")}
+                className={cn("m3-shimmer h-3 rounded-full", rowIndex % 2 === column ? "w-3/4" : "w-1/2")}
               />
             </div>
           ))}

@@ -10,7 +10,6 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import { Presence } from "@/components/motion/Presence";
 import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
 import { StaggerGroup } from "@/components/motion/StaggerGroup";
@@ -36,6 +35,7 @@ import {
 } from "@/context-fabric/onboarding";
 import { PermissionLevel, type ReadinessMap, type SourceReadiness } from "@/context-fabric/types";
 import { isTauriRuntime } from "@/lib/tauri";
+import { notifySuccess, productErrorMessage } from "@/lib/product-feedback";
 import { SurfaceHeader } from "@/surfaces/shared/SurfaceHeader";
 import { PermissionCard } from "@/surfaces/onboarding/PermissionCard";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
@@ -92,7 +92,7 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
       setScanState("success");
     } catch (caught) {
       setScanState("error");
-      setError(caught instanceof Error ? caught.message : "Source detection failed.");
+      setError(productErrorMessage("context source scan", caught, "Source detection could not finish. Try again."));
     }
   }
 
@@ -131,9 +131,9 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
         }
       }
       await refreshReadiness();
-      toast.success(`${pack.name} recorded at Level 1.`);
+      notifySuccess(`${pack.name} is ready at metadata level.`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : `Failed to enable ${pack.name}.`);
+      setError(productErrorMessage(`context pack: ${pack.name}`, caught, `${pack.name} could not be enabled. Try again.`));
     } finally {
       setGrantingPackId(null);
     }
@@ -162,10 +162,10 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
       });
       await refreshReadiness();
       setFolderState("success");
-      toast.success("Folder source added — indexing has started.");
+      notifySuccess("Folder added. Metadata indexing has started.");
     } catch (caught) {
       setFolderState("error");
-      setError(caught instanceof Error ? caught.message : "Folder registration failed.");
+      setError(productErrorMessage("folder source", caught, "The folder could not be added. Try again."));
     }
   }
 
@@ -183,7 +183,7 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
         </Button>
       </div>
 
-      <section className="surface-panel p-5">
+      <section className="m3-filled-card p-5">
         <div className="flex items-start gap-3">
           <ShieldCheck className="mt-0.5 size-5 text-primary" />
           <div>
@@ -198,7 +198,7 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
         {!desktopRuntime ? (
           <m.section
             key="browser-dev"
-            className="surface-panel p-5"
+            className="m3-filled-card p-5"
             variants={contentUpdateVariants}
             initial="initial"
             animate="animate"
@@ -230,7 +230,7 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
             onAnimationStart={contentWillChange.onAnimationStart}
             onAnimationComplete={contentWillChange.onAnimationComplete}
           >
-          <section className="surface-panel p-5">
+          <section className="m3-filled-card p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex items-start gap-3">
                 <MapIcon className="mt-0.5 size-5 text-primary" />
@@ -305,7 +305,7 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
             </Presence>
           </section>
 
-          <section className="surface-panel p-5">
+          <section className="m3-filled-card p-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="mt-0.5 size-5 text-primary" />
@@ -365,7 +365,7 @@ function DetectedSourceGroup({
   staggerIndex?: number;
 }) {
   return (
-    <StaggerItem staggerIndex={staggerIndex} layout className="surface-subpanel p-4">
+    <StaggerItem staggerIndex={staggerIndex} layout className="m3-filled-card p-4">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-medium">{title}</p>
         <Badge variant="outline">{items.length}</Badge>
@@ -383,7 +383,7 @@ function DetectedSourceGroup({
 
 function DetectedSourceRow({ item, staggerIndex }: { item: SourceReadiness; staggerIndex?: number }) {
   return (
-    <StaggerItem staggerIndex={staggerIndex} layout className="surface-row p-3">
+    <StaggerItem staggerIndex={staggerIndex} layout className="m3-list-row border border-border-subtle p-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-sm font-medium text-foreground">{item.source.label}</p>
@@ -400,7 +400,7 @@ function DetectedSourceRow({ item, staggerIndex }: { item: SourceReadiness; stag
 
 function EmptyPanel({ body }: { body: string }) {
   return (
-    <div className="mt-5 surface-subpanel border-dashed p-4 text-sm leading-6 text-muted-foreground">
+    <div className="m3-filled-card mt-5 border-dashed p-4 text-sm leading-6 text-muted-foreground">
       {body}
     </div>
   );

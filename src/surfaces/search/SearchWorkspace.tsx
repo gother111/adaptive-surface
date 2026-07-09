@@ -188,7 +188,7 @@ function EventGroupCard({
   staggerIndex?: number;
 }) {
   return (
-    <StaggerItem staggerIndex={staggerIndex} layout className="surface-subpanel p-3">
+    <StaggerItem staggerIndex={staggerIndex} layout className="m3-filled-card m3-event-card p-4">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{group.label}</p>
@@ -268,7 +268,7 @@ function SearchHeader({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {viewModel.presentation === "results" && onPresentationModeChange ? (
-            <div className="flex items-center gap-1 rounded-md border border-border-subtle bg-surface-2 p-1" aria-label="Presentation mode">
+            <div className="surface-segmented" aria-label="Presentation mode">
               <Button
                 type="button"
                 variant={viewModel.presentationMode === "asset-grid" ? "secondary" : "ghost"}
@@ -312,7 +312,7 @@ function AssetGridSection({
   onSelectResult: (resultId: string) => void;
 }) {
   return (
-    <section className="surface-subpanel p-3" aria-label="Media assets">
+    <section className="m3-filled-card p-4" aria-label="Media assets">
       <div className="mb-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm font-semibold">
           <FileImage className="size-4 text-primary" />
@@ -327,7 +327,7 @@ function AssetGridSection({
               type="button"
               onClick={() => onSelectResult(result.id)}
               className={cn(
-                "motion-control min-h-[132px] w-full rounded-md border border-border-subtle bg-surface-2 p-3 text-left hover:border-primary/40 focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                "m3-list-row motion-control min-h-[132px] w-full border border-border-subtle p-3 text-left focus-visible:ring-[3px] focus-visible:ring-ring/50",
                 selectedResultId === result.id ? "border-primary/50 bg-primary/10" : undefined,
               )}
               aria-pressed={selectedResultId === result.id}
@@ -364,7 +364,7 @@ function ResultGroupsSection({
   return (
     <StaggerGroup className="space-y-3">
       {groups.map((group) => (
-        <StaggerItem key={group.id} layout className="surface-subpanel p-3">
+        <StaggerItem key={group.id} layout className="m3-filled-card p-4">
           <div className="mb-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <ResultGroupIcon groupId={group.id} className="size-4 text-primary" />
@@ -400,7 +400,7 @@ function CatchupSection({
   return (
     <StaggerGroup className="space-y-3" aria-label="Catch-up changes">
       {groups.map((group) => (
-        <StaggerItem key={group.id} layout className="surface-subpanel p-3">
+        <StaggerItem key={group.id} layout className="m3-filled-card p-4">
           <div className="mb-3 flex items-center justify-between gap-3">
             <p className="text-sm font-semibold">{group.label}</p>
             <Badge variant="outline">{group.results.length}</Badge>
@@ -435,7 +435,7 @@ function CatchupRow({
       type="button"
       onClick={onSelect}
       className={cn(
-        "surface-row motion-control flex w-full items-center gap-3 p-3 text-left hover:border-primary/30 focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "m3-list-row motion-control flex w-full items-center gap-3 border border-border-subtle p-3 text-left focus-visible:ring-[3px] focus-visible:ring-ring/50",
         selected ? "border-primary/40 bg-primary/10" : undefined,
       )}
       aria-pressed={selected}
@@ -470,7 +470,7 @@ function ResultRow({
       type="button"
       onClick={onSelect}
       className={cn(
-        "surface-row motion-control flex w-full items-start gap-3 p-3 text-left hover:border-primary/30 focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "m3-list-row motion-control flex w-full items-start gap-3 border border-border-subtle p-3 text-left focus-visible:ring-[3px] focus-visible:ring-ring/50",
         selected ? "border-primary/40 bg-primary/10" : undefined,
       )}
       aria-pressed={selected}
@@ -508,7 +508,7 @@ function SearchEmptyState({ viewModel }: { viewModel: SearchWorkspaceViewModel }
 
   return (
     <div className="min-h-0 flex-1 overflow-auto p-5">
-      <div className="surface-subpanel border-dashed p-5">
+      <div className="m3-filled-card border-dashed p-5">
         <div className="flex items-start gap-3">
           <Search className="mt-0.5 size-5 text-primary" />
           <div className="min-w-0">

@@ -21,7 +21,7 @@ export function DecisionSurface({ config }: DecisionSurfaceProps) {
           <StaggerItem
             key={option.id}
             layout
-            className="surface-panel grid gap-5 p-5 md:grid-cols-[1fr_180px]"
+            className="m3-filled-card grid gap-5 p-5 md:grid-cols-[1fr_180px]"
           >
             <div>
               <h4 className="text-base font-semibold">{option.label}</h4>
@@ -40,7 +40,7 @@ export function DecisionSurface({ config }: DecisionSurfaceProps) {
         ))}
       </StaggerGroup>
 
-      <div className="rounded-md border border-primary/20 bg-primary/10 p-5">
+      <div className="m3-legacy-hero p-5">
         <p className="text-sm leading-6 text-primary">
           No outside action runs from this surface until you choose an option and approve the
           exact next step.

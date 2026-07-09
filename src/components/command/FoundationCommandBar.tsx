@@ -1,7 +1,7 @@
 import { Mic, MicOff, Search, SendHorizontal } from "lucide-react";
 import { FormEvent, useState } from "react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { notifyInfo } from "@/lib/product-feedback";
 import { cn } from "@/lib/utils";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 
@@ -42,7 +42,7 @@ export function FoundationCommandBar() {
         className={cn("rounded-full", listeningRequested ? "text-primary" : "text-muted-foreground")}
         onClick={() => {
           if (!voiceSupported) {
-            toast.info("Dictation is unavailable in this browser. Run the native app for local macOS dictation.");
+            notifyInfo("Dictation is available in the native Mac app.");
           }
           toggleListening();
         }}

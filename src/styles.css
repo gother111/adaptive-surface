@@ -339,6 +339,233 @@
     background: color-mix(in oklab, var(--m3-primary) calc(var(--m3-state-press) * 100%), var(--m3-elevation-2));
   }
 
+  /* M3 shared component pass (WP-D3). */
+  .m3-button {
+    transition:
+      color var(--motion-control-feedback) var(--ease-standard),
+      background-color var(--motion-control-feedback) var(--ease-standard),
+      border-color var(--motion-control-feedback) var(--ease-standard),
+      box-shadow var(--motion-control-feedback) var(--ease-standard);
+  }
+
+  .m3-button-filled {
+    border: 1px solid transparent;
+    background: var(--m3-primary);
+    color: var(--m3-on-primary);
+  }
+
+  .m3-button-filled:hover {
+    background: color-mix(in oklab, var(--m3-on-primary) 8%, var(--m3-primary));
+  }
+
+  .m3-button-filled:active {
+    background: color-mix(in oklab, var(--m3-on-primary) 12%, var(--m3-primary));
+  }
+
+  .m3-button-tonal {
+    border: 1px solid transparent;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+  }
+
+  .m3-button-tonal:hover,
+  .m3-button-text:hover {
+    background: color-mix(in oklab, var(--m3-on-surface) 8%, var(--m3-secondary-container));
+  }
+
+  .m3-button-outlined {
+    border: 1px solid var(--m3-outline);
+    background: transparent;
+    color: var(--m3-primary);
+  }
+
+  .m3-button-outlined:hover {
+    background: color-mix(in oklab, var(--m3-primary) 8%, transparent);
+  }
+
+  .m3-button-text,
+  .m3-button-link {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--m3-primary);
+  }
+
+  .m3-button-link {
+    text-decoration-line: underline;
+    text-underline-offset: 4px;
+  }
+
+  .m3-button-destructive {
+    border: 1px solid transparent;
+    background: var(--m3-error);
+    color: var(--m3-on-error);
+  }
+
+  .m3-button-destructive:hover {
+    background: color-mix(in oklab, var(--m3-on-error) 8%, var(--m3-error));
+  }
+
+  .m3-input {
+    background: var(--m3-elevation-0);
+    color: var(--m3-on-surface);
+    box-shadow: none;
+    transition:
+      background-color var(--motion-control-feedback) var(--ease-standard),
+      border-color var(--motion-control-feedback) var(--ease-standard);
+  }
+
+  .m3-input:hover {
+    background: color-mix(in oklab, var(--m3-on-surface) 4%, var(--m3-elevation-0));
+  }
+
+  .m3-badge {
+    transition:
+      color var(--motion-control-feedback) var(--ease-standard),
+      background-color var(--motion-control-feedback) var(--ease-standard),
+      border-color var(--motion-control-feedback) var(--ease-standard);
+  }
+
+  .m3-badge-primary {
+    border-color: transparent;
+    background: var(--m3-primary);
+    color: var(--m3-on-primary);
+  }
+
+  .m3-badge-tonal {
+    border-color: transparent;
+    background: var(--m3-secondary-container);
+    color: var(--m3-on-secondary-container);
+  }
+
+  .m3-badge-outline {
+    border-color: var(--m3-outline-variant);
+    background: transparent;
+    color: var(--m3-on-surface-variant);
+  }
+
+  .m3-badge-error {
+    border-color: transparent;
+    background: var(--m3-error-container);
+    color: var(--m3-on-error-container);
+  }
+
+  .m3-tooltip {
+    border: 1px solid var(--m3-outline-variant);
+    border-radius: var(--m3-shape-sm);
+    background: var(--m3-inverse-surface);
+    color: var(--m3-inverse-on-surface);
+    box-shadow: var(--shadow-surface);
+  }
+
+  .m3-switch,
+  .m3-switch-thumb {
+    transition:
+      background-color var(--motion-control-feedback) var(--ease-standard),
+      border-color var(--motion-control-feedback) var(--ease-standard),
+      transform var(--motion-control-feedback) var(--ease-emphasized);
+  }
+
+  .m3-toast {
+    border: 1px solid var(--m3-outline-variant) !important;
+    border-radius: var(--m3-shape-lg) !important;
+    background: var(--m3-elevation-4) !important;
+    color: var(--m3-on-surface) !important;
+    box-shadow: var(--shadow-elevated) !important;
+  }
+
+  .m3-toast[data-type="success"] {
+    border-left: 4px solid var(--success) !important;
+  }
+
+  .m3-toast[data-type="warning"] {
+    border-left: 4px solid var(--warning) !important;
+  }
+
+  .m3-toast[data-type="error"] {
+    border-left: 4px solid var(--m3-error) !important;
+  }
+
+  .m3-toast[data-type="info"] {
+    border-left: 4px solid var(--m3-primary) !important;
+  }
+
+  /* Context Fabric component pass (WP-D4). */
+  .m3-filled-card {
+    border: 1px solid var(--m3-outline-variant);
+    border-radius: var(--m3-shape-lg);
+    background: var(--m3-elevation-2);
+    color: var(--m3-on-surface);
+    transition:
+      background-color var(--motion-content-update) var(--ease-standard),
+      border-color var(--motion-content-update) var(--ease-standard),
+      transform var(--motion-structural) var(--ease-emphasized);
+  }
+
+  .m3-event-card {
+    border-color: color-mix(in oklab, var(--m3-primary) 30%, var(--m3-outline-variant));
+    background: color-mix(in oklab, var(--m3-primary-container) 34%, var(--m3-elevation-2));
+  }
+
+  .m3-side-sheet {
+    border: 1px solid var(--m3-outline-variant);
+    border-radius: var(--m3-shape-xl);
+    background: var(--m3-elevation-3);
+    box-shadow: var(--shadow-surface);
+  }
+
+  .m3-list-row {
+    border-radius: var(--m3-shape-md);
+    background: var(--m3-elevation-1);
+  }
+
+  .m3-list-row:hover {
+    background: color-mix(in oklab, var(--m3-primary) 8%, var(--m3-elevation-1));
+  }
+
+  .m3-list-row[aria-pressed="true"] {
+    border-color: var(--m3-primary);
+    background: var(--m3-primary-container);
+    color: var(--m3-on-primary-container);
+  }
+
+  .m3-permission-card {
+    min-height: 16rem;
+    background: var(--m3-elevation-1);
+  }
+
+  .m3-settings-surface > .grid > .surface-panel,
+  .m3-settings-surface > .surface-panel {
+    border-radius: var(--m3-shape-lg);
+    background: var(--m3-elevation-1);
+  }
+
+  .m3-settings-surface .surface-subpanel {
+    background: var(--m3-elevation-2);
+  }
+
+  /* Expressive polish and solid-color shimmer (WP-D5). */
+  .m3-legacy-hero {
+    border: 1px solid color-mix(in oklab, var(--m3-primary) 28%, var(--m3-outline-variant));
+    border-radius: var(--m3-shape-xl);
+    background: color-mix(in oklab, var(--m3-primary-container) 22%, var(--m3-elevation-1));
+  }
+
+  .m3-shimmer {
+    position: relative;
+    overflow: hidden;
+    background: var(--m3-elevation-2);
+  }
+
+  .m3-shimmer::after {
+    position: absolute;
+    inset: 0 auto 0 -32%;
+    width: 28%;
+    background: color-mix(in oklab, var(--m3-primary) 18%, var(--m3-elevation-4));
+    content: "";
+    transform: translateX(0);
+    animation: m3-shimmer-sweep 1.6s var(--ease-standard) infinite;
+  }
+
   .surface-segmented-item {
     display: inline-flex;
     height: 1.875rem;
@@ -569,6 +796,12 @@
   }
 }
 
+@keyframes m3-shimmer-sweep {
+  to {
+    transform: translateX(470%);
+  }
+}
+
 @layer utilities {
   .m3-display-l {
     font-family: var(--m3-font-family);
@@ -721,5 +954,11 @@
   :root[data-summon="active"] .surface-app {
     animation-name: surface-summon-fade !important;
     animation-duration: 120ms !important;
+  }
+
+  .m3-shimmer::after {
+    animation: none !important;
+    opacity: 0.28;
+    transform: translateX(230%);
   }
 }

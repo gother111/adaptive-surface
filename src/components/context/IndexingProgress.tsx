@@ -12,6 +12,7 @@ import {
   type SourceHealthSnapshot,
 } from "@/components/context/source-health";
 import { cn } from "@/lib/utils";
+import { productErrorMessage } from "@/lib/product-feedback";
 
 interface IndexingProgressProps {
   variant?: "full" | "compact";
@@ -41,7 +42,7 @@ export function IndexingProgress({ variant = "full" }: IndexingProgressProps) {
       if (!mountedRef.current) {
         return;
       }
-      setError(reason instanceof Error ? reason.message : "Failed to load indexing progress.");
+      setError(productErrorMessage("indexing progress", reason, "Indexing progress could not be loaded."));
       setState("error");
     }
   }, []);
