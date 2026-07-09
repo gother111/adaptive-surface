@@ -70,10 +70,13 @@ with it.
 ```bash
 brew install ollama        # or download from https://ollama.com
 ollama serve               # if not already running as a service
-ollama pull qwen3:4b       # a small, fast default; any instruct model works
+ollama pull qwen3.5:27b    # recommended for a 32 GB Apple-silicon Mac
+ollama pull nomic-embed-text # separate embeddings model for semantic search
 ```
 
-The Settings surface shows detected models and lets you pick one. Override the
+The Settings surface shows only generation-capable models in the routing and
+drafting selector. Embeddings-only models remain available to semantic search
+but are never used as chat models. Override the
 server address with `ADAPTIVE_SURFACE_OLLAMA_BASE_URL` if it is not on
 `http://127.0.0.1:11434`.
 

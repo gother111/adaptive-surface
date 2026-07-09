@@ -312,6 +312,7 @@ function WorkspaceSurfaceMotionCard({
   return (
     <m.div
       className={className}
+      layoutId={`surface:${surfaceId}`}
       data-layout-motion={layoutAnimationsEnabled ? "enabled" : "deferred"}
       layout={layoutAnimationsEnabled}
       variants={getMotionPresetVariants("module-relayout")}

@@ -3,7 +3,10 @@ node_modules
 dist
 adaptive-surface-browser/dist/
 dist-ssr
+artifacts/
 target
+src-tauri/target-*/
+src-tauri/src-tauri/
 .DS_Store
 *.local
 .env

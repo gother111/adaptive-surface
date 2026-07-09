@@ -74,7 +74,8 @@ export function SurfaceRenderer({ config }: SurfaceRendererProps) {
   return (
     <Presence mode="wait">
       <m.div
-        key={config.kind}
+        key={config.id}
+        layoutId={`surface:${config.id}`}
         className="h-full min-h-0"
         variants={stageMorphVariants}
         initial="initial"

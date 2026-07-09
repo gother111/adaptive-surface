@@ -121,3 +121,15 @@ Per-surface, judged against "pretty, fluid, mesmerizing" + the original
   space or auto-hide. (WP-D2)
 - G5: onboarding auto-show blocked by stale dismissal flag across builds —
   version the flag. (WP-D2)
+
+## 2026-07-09 implementation checkpoint
+
+- Restored the live partial-speech preview corridor: deterministic intent now
+  creates the real typed surface before final transcription.
+- Added stable shared surface identities across preview and workspace cards,
+  plus presence-managed microphone entry/exit.
+- Kept protected interaction gates and reduced-motion fallbacks intact.
+- Corrected the local-model boundary so embedding-only models cannot be chosen
+  for writing, and fixed chunked Ollama embedding-response decoding.
+- D3 through D5 remain open; this checkpoint strengthens the continuity spine
+  and local-intelligence foundation rather than claiming those work packages.

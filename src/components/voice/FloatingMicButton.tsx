@@ -2,6 +2,7 @@ import { Mic, MicOff, Sparkles } from "lucide-react";
 import { m, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 import { Presence } from "@/components/motion/Presence";
+import { getMotionPresetVariants } from "@/components/motion/presets";
 import { Button } from "@/components/ui/button";
 import type { IntentDetection } from "@/intent/types";
 import { cn } from "@/lib/utils";
@@ -90,25 +91,36 @@ export function FloatingMicButton() {
       {/* Idle dictation now starts from the mic inside the command bar
           (M3 WP-D2 iteration): the floating button appears only while a
           session is requested/active, acting as status + stop control. */}
-      {listeningRequested || listening ? (
-        <Button
-          size="lg"
-          className={cn(
-            "motion-control h-16 rounded-md border border-border-subtle px-7 text-primary-foreground shadow-[var(--shadow-surface)] hover:bg-primary/90",
-            "bg-primary ring-4 ring-primary/10",
-          )}
-          onClick={() => {
-            if (!supported) {
-              toast.info("Dictation is unavailable in this browser. Run the native app (npm run tauri:dev) for local macOS dictation.");
-            }
-            toggle();
-          }}
-        >
-          {listeningRequested ? <MicOff className="size-5" /> : <Mic className="size-5" />}
-          {presentation.buttonLabel}
-          {presentation.showWaveform ? <ListeningWaveform /> : null}
-        </Button>
-      ) : null}
+      <Presence initial={false}>
+        {listeningRequested || listening ? (
+          <m.div
+            key="active-microphone-control"
+            layoutId="voice:microphone-control"
+            variants={getMotionPresetVariants("local-expand")}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+          >
+            <Button
+              size="lg"
+              className={cn(
+                "motion-control h-16 rounded-md border border-border-subtle px-7 text-primary-foreground shadow-[var(--shadow-surface)] hover:bg-primary/90",
+                "bg-primary ring-4 ring-primary/10",
+              )}
+              onClick={() => {
+                if (!supported) {
+                  toast.info("Dictation is unavailable in this browser. Run the native app (npm run tauri:dev) for local macOS dictation.");
+                }
+                toggle();
+              }}
+            >
+              {listeningRequested ? <MicOff className="size-5" /> : <Mic className="size-5" />}
+              {presentation.buttonLabel}
+              {presentation.showWaveform ? <ListeningWaveform /> : null}
+            </Button>
+          </m.div>
+        ) : null}
+      </Presence>
     </div>
   );
 }

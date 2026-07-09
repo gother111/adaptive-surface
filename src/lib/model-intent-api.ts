@@ -15,6 +15,8 @@ export const defaultLocalModelStatus: LocalModelStatus = {
   baseUrl: "http://127.0.0.1:11434",
   models: [],
   preferredModel: null,
+  generationReady: false,
+  embeddingReady: false,
   message: "Local model status is available only inside the Tauri desktop runtime.",
 };
 

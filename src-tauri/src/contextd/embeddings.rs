@@ -108,12 +108,20 @@ impl EmbeddingProvider for OllamaEmbedder {
             }
         }
 
-        let available = self
-            .parsed_url()
-            .ok()
-            .and_then(|url| url.first_socket_addr().ok())
-            .and_then(|addr| TcpStream::connect_timeout(&addr, AVAILABILITY_TIMEOUT).ok())
-            .is_some();
+        let available = self.parsed_url().ok().is_some_and(|url| {
+            let body = serde_json::to_string(&json!({ "model": self.model_id }))
+                .unwrap_or_else(|_| "{}".to_string());
+            http_post_json(&url, "/api/show", &body, AVAILABILITY_TIMEOUT)
+                .ok()
+                .filter(|response| (200..300).contains(&response.status))
+                .and_then(|response| serde_json::from_str::<OllamaShowResponse>(&response.body).ok())
+                .is_some_and(|response| {
+                    response
+                        .capabilities
+                        .iter()
+                        .any(|capability| capability == "embedding")
+                })
+        });
         if let Ok(mut cache) = self.availability_cache.lock() {
             *cache = Some((Instant::now(), available));
         }
@@ -127,6 +135,12 @@ struct OllamaEmbedResponse {
     embeddings: Option<Vec<Vec<f32>>>,
     #[serde(default)]
     embedding: Option<Vec<f32>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OllamaShowResponse {
+    #[serde(default)]
+    capabilities: Vec<String>,
 }
 
 pub struct FixtureEmbedder {
@@ -283,6 +297,7 @@ pub fn embed_source(
     let version = embedding_version(provider);
     let budget = normalized_budget(budget);
     let mut summary = EmbedRunSummary::empty();
+    let mut last_provider_error: Option<String> = None;
 
     {
         let index = service.index()?;
@@ -313,8 +328,9 @@ pub fn embed_source(
 
         let embeddings = match provider.embed(&texts) {
             Ok(embeddings) => embeddings,
-            Err(_) => {
+            Err(error) => {
                 summary.failed += texts.len();
+                last_provider_error = Some(error);
                 continue;
             }
         };
@@ -353,6 +369,13 @@ pub fn embed_source(
             }),
         },
     )?;
+
+    if summary.embedded == 0 && summary.failed > 0 {
+        return Err(ContextdError::new(format!(
+            "Ollama embedding run failed for every selected object: {}",
+            last_provider_error.unwrap_or_else(|| "unknown provider error".to_string())
+        )));
+    }
 
     Ok(summary)
 }
@@ -725,7 +748,7 @@ fn http_post_json(
         .read_to_end(&mut raw)
         .map_err(|error| format!("could not read Ollama embedding response: {error}"))?;
     let response = String::from_utf8_lossy(&raw);
-    let (headers, body) = response
+    let (headers, encoded_body) = response
         .split_once("\r\n\r\n")
         .ok_or_else(|| "Ollama embedding response was not valid HTTP".to_string())?;
     let status = headers
@@ -734,10 +757,59 @@ fn http_post_json(
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|value| value.parse::<u16>().ok())
         .ok_or_else(|| "Ollama embedding response did not include an HTTP status".to_string())?;
-    Ok(HttpResponse {
-        status,
-        body: body.to_string(),
-    })
+    let body = if headers.lines().any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.trim().eq_ignore_ascii_case("transfer-encoding")
+                && value
+                    .split(',')
+                    .any(|encoding| encoding.trim().eq_ignore_ascii_case("chunked"))
+        })
+    }) {
+        decode_chunked_body(encoded_body.as_bytes())?
+    } else {
+        encoded_body.as_bytes().to_vec()
+    };
+    let body = String::from_utf8(body)
+        .map_err(|error| format!("Ollama embedding response body was not UTF-8: {error}"))?;
+    Ok(HttpResponse { status, body })
+}
+
+fn decode_chunked_body(encoded: &[u8]) -> Result<Vec<u8>, String> {
+    let mut cursor = 0usize;
+    let mut decoded = Vec::new();
+
+    loop {
+        let size_line_end = find_crlf(encoded, cursor)
+            .ok_or_else(|| "Ollama chunked response was missing a chunk size terminator".to_string())?;
+        let size_line = std::str::from_utf8(&encoded[cursor..size_line_end])
+            .map_err(|_| "Ollama chunk size was not UTF-8".to_string())?;
+        let size_hex = size_line.split(';').next().unwrap_or_default().trim();
+        let chunk_size = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| format!("Ollama chunk size was invalid: {size_hex}"))?;
+        cursor = size_line_end + 2;
+
+        if chunk_size == 0 {
+            return Ok(decoded);
+        }
+        let chunk_end = cursor
+            .checked_add(chunk_size)
+            .filter(|end| *end <= encoded.len())
+            .ok_or_else(|| "Ollama chunked response ended before the chunk payload".to_string())?;
+        decoded.extend_from_slice(&encoded[cursor..chunk_end]);
+        cursor = chunk_end;
+        if encoded.get(cursor..cursor + 2) != Some(b"\r\n") {
+            return Err("Ollama chunked response was missing a payload terminator".to_string());
+        }
+        cursor += 2;
+    }
+}
+
+fn find_crlf(bytes: &[u8], start: usize) -> Option<usize> {
+    bytes
+        .get(start..)?
+        .windows(2)
+        .position(|window| window == b"\r\n")
+        .map(|offset| start + offset)
 }
 
 fn fixture_embedding(text: &str, dimensions: usize) -> Vec<f32> {
@@ -995,6 +1067,33 @@ mod tests {
 
     const SOURCE_ID: &str = "source-fixture";
 
+    struct FailingEmbedder;
+
+    impl EmbeddingProvider for FailingEmbedder {
+        fn embed(&self, _texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+            Err("fixture transport failure".to_string())
+        }
+
+        fn model_id(&self) -> String {
+            "fixture-failing".to_string()
+        }
+    }
+
+    #[test]
+    fn decodes_chunked_ollama_json_responses() {
+        let encoded = b"6\r\n{\"embe\r\n7\r\nddings\"\r\n4\r\n:[]}\r\n0\r\n\r\n";
+        let decoded = decode_chunked_body(encoded).expect("chunked response should decode");
+
+        assert_eq!(String::from_utf8(decoded).expect("decoded body should be UTF-8"), "{\"embeddings\":[]}");
+    }
+
+    #[test]
+    fn rejects_truncated_chunked_responses() {
+        let result = decode_chunked_body(b"8\r\nshort\r\n0\r\n\r\n");
+
+        assert!(result.is_err());
+    }
+
     #[test]
     fn level_three_gate_refuses_and_audits_below_content() {
         let service = fixture_service(PermissionLevel::Preview);
@@ -1060,6 +1159,17 @@ mod tests {
         assert_eq!(summary.selected, 1);
         assert_eq!(summary.embedded, 1);
         assert_eq!(summary.remaining, 1);
+    }
+
+    #[test]
+    fn embed_run_fails_instead_of_reporting_false_green_when_every_batch_fails() {
+        let service = fixture_service(PermissionLevel::Content);
+        insert_fixture_object(&service, "ctx-a", "A", "pricing", 1);
+
+        let error = embed_source(&service, &FailingEmbedder, SOURCE_ID, Some(10))
+            .expect_err("an all-failed provider run must fail");
+
+        assert!(error.message.contains("fixture transport failure"));
     }
 
     #[test]
