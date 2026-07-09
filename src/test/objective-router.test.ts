@@ -28,10 +28,18 @@ describe("objective router", () => {
     expect(decisions[0].route).toBe("unknown");
   });
 
-  it("does not create an approval objective when nothing is active", () => {
+  it("does not create an unknown approval objective when nothing is active", () => {
     const { activeObjective, objectives, decisions } = routeSequence(["Send it."]);
     expect(objectives).toHaveLength(0);
     expect(activeObjective).toBeNull();
+    expect(decisions[0].route).toBe("request_approval");
+  });
+
+  it("creates a concrete approval objective when nothing is active", () => {
+    const { activeObjective, objectives, decisions } = routeSequence(["Create event tomorrow."]);
+    expect(objectives).toHaveLength(1);
+    expect(activeObjective?.kind).toBe("schedule_meeting");
+    expect(activeObjective?.status).toBe("needs_approval");
     expect(decisions[0].route).toBe("request_approval");
   });
 

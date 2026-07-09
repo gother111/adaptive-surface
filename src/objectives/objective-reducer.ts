@@ -46,7 +46,16 @@ export function applyObjectiveRouting(
     };
   }
 
-  if (decision.route === "create_new_objective" || (!activeObjectiveId && decision.route === "unknown")) {
+  if (
+    decision.route === "create_new_objective" ||
+    (
+      !activeObjectiveId &&
+      (
+        decision.route === "unknown" ||
+        (decision.route === "request_approval" && decision.objectiveKind !== "unknown")
+      )
+    )
+  ) {
     const objective = createObjectiveFrame(utterance, decision, now);
     return {
       objectives: [...objectives, objective],
