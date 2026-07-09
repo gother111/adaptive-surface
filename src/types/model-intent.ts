@@ -24,6 +24,9 @@ export interface LocalModelInfo {
   name: string;
   parameterSize?: string | null;
   family?: string | null;
+  capabilities: string[];
+  canGenerate: boolean;
+  canEmbed: boolean;
 }
 
 /** Status of the local Ollama server (the primary intelligence provider). */
@@ -33,6 +36,8 @@ export interface LocalModelStatus {
   baseUrl: string;
   models: LocalModelInfo[];
   preferredModel: string | null;
+  generationReady: boolean;
+  embeddingReady: boolean;
   message: string;
 }
 

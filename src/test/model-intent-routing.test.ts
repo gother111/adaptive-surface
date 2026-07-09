@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { selectRoutedUtterance, shouldAttemptModelRouting } from "@/model-intent/model-intent-routing";
+import {
+  selectGenerationModelId,
+  selectRoutedUtterance,
+  shouldAttemptModelRouting,
+} from "@/model-intent/model-intent-routing";
 import type { IntegrationSettings } from "@/types/surface";
 import type { ModelIntentRefinement } from "@/types/model-intent";
 
@@ -32,6 +36,35 @@ describe("model intent routing", () => {
     expect(selectRoutedUtterance("pull up my inbox", null)).toBe("pull up my inbox");
     expect(selectRoutedUtterance("pull up my inbox", refinement({ status: "not_configured" }))).toBe("pull up my inbox");
     expect(selectRoutedUtterance("pull up my inbox", refinement({ confidence: 0.4 }))).toBe("pull up my inbox");
+  });
+
+  it("never keeps an embedding-only model selected for generation", () => {
+    const status = {
+      provider: "ollama" as const,
+      reachable: true,
+      baseUrl: "http://127.0.0.1:11434",
+      models: [
+        {
+          name: "nomic-embed-text:latest",
+          capabilities: ["embedding"],
+          canGenerate: false,
+          canEmbed: true,
+        },
+        {
+          name: "qwen3:30b",
+          capabilities: ["completion", "thinking"],
+          canGenerate: true,
+          canEmbed: false,
+        },
+      ],
+      preferredModel: "qwen3:30b",
+      generationReady: true,
+      embeddingReady: true,
+      message: "ready",
+    };
+
+    expect(selectGenerationModelId("nomic-embed-text:latest", status)).toBe("qwen3:30b");
+    expect(selectGenerationModelId("qwen3:30b", status)).toBe("qwen3:30b");
   });
 });
 

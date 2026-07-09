@@ -1,5 +1,5 @@
 import type { IntegrationSettings } from "@/types/surface";
-import type { ModelIntentRefinement } from "@/types/model-intent";
+import type { LocalModelStatus, ModelIntentRefinement } from "@/types/model-intent";
 
 const MIN_CONFIDENCE_FOR_ROUTING = 0.52;
 const MAX_ROUTED_UTTERANCE_LENGTH = 700;
@@ -25,4 +25,17 @@ export function selectRoutedUtterance(original: string, refinement: ModelIntentR
   }
 
   return routed;
+}
+
+export function selectGenerationModelId(
+  selectedModelId: string | null | undefined,
+  status: LocalModelStatus,
+): string | null {
+  if (
+    selectedModelId &&
+    status.models.some((model) => model.name === selectedModelId && model.canGenerate)
+  ) {
+    return selectedModelId;
+  }
+  return status.preferredModel;
 }

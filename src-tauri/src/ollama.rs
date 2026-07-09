@@ -22,6 +22,11 @@ const MAX_GENERATED_CHARS: usize = 12_000;
 const MAX_CONTEXT_CHARS: usize = 6_000;
 const GENERATION_TIMEOUT_SECS: u64 = 90;
 const GENERATION_EVENT: &str = "ollama-generation-chunk";
+const RECOMMENDED_GENERATION_MODEL: &str = "qwen3.5:27b";
+const INTENT_CONTEXT_TOKENS: usize = 4_096;
+const INTENT_OUTPUT_TOKENS: usize = 256;
+const GENERATION_CONTEXT_TOKENS: usize = 8_192;
+const GENERATION_OUTPUT_TOKENS: usize = 2_048;
 
 /// Ranked name prefixes used to auto-pick a default model from the installed
 /// tags. Small, fast instruction models first.
@@ -46,6 +51,9 @@ pub struct LocalModelInfo {
     pub name: String,
     pub parameter_size: Option<String>,
     pub family: Option<String>,
+    pub capabilities: Vec<String>,
+    pub can_generate: bool,
+    pub can_embed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,6 +64,8 @@ pub struct LocalModelStatus {
     pub base_url: String,
     pub models: Vec<LocalModelInfo>,
     pub preferred_model: Option<String>,
+    pub generation_ready: bool,
+    pub embedding_ready: bool,
     pub message: String,
 }
 
@@ -78,6 +88,12 @@ struct OllamaTagModelDetails {
     parameter_size: Option<String>,
     #[serde(default)]
     family: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OllamaShowResponse {
+    #[serde(default)]
+    capabilities: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -166,15 +182,74 @@ pub(crate) fn base_url() -> String {
 }
 
 fn pick_preferred_model(models: &[LocalModelInfo]) -> Option<String> {
+    if let Some(recommended) = models
+        .iter()
+        .find(|model| model.can_generate && model.name == RECOMMENDED_GENERATION_MODEL)
+    {
+        return Some(recommended.name.clone());
+    }
+
     for prefix in PREFERRED_MODEL_PREFIXES {
         if let Some(model) = models
             .iter()
-            .find(|model| model.name.to_ascii_lowercase().starts_with(prefix))
+            .find(|model| {
+                model.can_generate && model.name.to_ascii_lowercase().starts_with(prefix)
+            })
         {
             return Some(model.name.clone());
         }
     }
-    models.first().map(|model| model.name.clone())
+    models
+        .iter()
+        .find(|model| model.can_generate)
+        .map(|model| model.name.clone())
+}
+
+async fn inspect_model_capabilities(
+    client: &reqwest::Client,
+    base: &str,
+    model: &OllamaTagModel,
+) -> LocalModelInfo {
+    let inspected = client
+        .post(format!("{base}/api/show"))
+        .json(&json!({ "model": model.name.as_str() }))
+        .send()
+        .await
+        .ok()
+        .filter(|response| response.status().is_success());
+    let capabilities = match inspected {
+        Some(response) => response
+            .json::<OllamaShowResponse>()
+            .await
+            .map(|details| details.capabilities)
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let family = model
+        .details
+        .as_ref()
+        .and_then(|details| details.family.clone());
+    let looks_like_embedding_model = family
+        .as_deref()
+        .map(|value| value.to_ascii_lowercase().contains("bert"))
+        .unwrap_or(false)
+        || model.name.to_ascii_lowercase().contains("embed");
+    let can_embed = capabilities.iter().any(|value| value == "embedding")
+        || (capabilities.is_empty() && looks_like_embedding_model);
+    let can_generate = capabilities.iter().any(|value| value == "completion")
+        || (capabilities.is_empty() && !looks_like_embedding_model);
+
+    LocalModelInfo {
+        name: model.name.clone(),
+        parameter_size: model
+            .details
+            .as_ref()
+            .and_then(|details| details.parameter_size.clone()),
+        family,
+        capabilities,
+        can_generate,
+        can_embed,
+    }
 }
 
 async fn fetch_status(base: &str) -> LocalModelStatus {
@@ -190,6 +265,8 @@ async fn fetch_status(base: &str) -> LocalModelStatus {
                 base_url: base.to_string(),
                 models: Vec::new(),
                 preferred_model: None,
+                generation_ready: false,
+                embedding_ready: false,
                 message: "Failed to initialize the local model client.".to_string(),
             }
         }
@@ -200,23 +277,25 @@ async fn fetch_status(base: &str) -> LocalModelStatus {
         Ok(response) if response.status().is_success() => {
             match response.json::<OllamaTagsResponse>().await {
                 Ok(tags) => {
-                    let models: Vec<LocalModelInfo> = tags
-                        .models
-                        .into_iter()
-                        .map(|model| LocalModelInfo {
-                            name: model.name,
-                            parameter_size: model
-                                .details
-                                .as_ref()
-                                .and_then(|details| details.parameter_size.clone()),
-                            family: model.details.as_ref().and_then(|details| details.family.clone()),
-                        })
-                        .collect();
+                    let mut models = Vec::with_capacity(tags.models.len());
+                    for model in &tags.models {
+                        models.push(inspect_model_capabilities(&client, base, model).await);
+                    }
                     let preferred_model = pick_preferred_model(&models);
+                    let generation_count = models.iter().filter(|model| model.can_generate).count();
+                    let embedding_count = models.iter().filter(|model| model.can_embed).count();
                     let message = if models.is_empty() {
-                        "Ollama is running but no models are installed. Run: ollama pull qwen3:4b".to_string()
+                        format!(
+                            "Ollama is running but no models are installed. Run: ollama pull {RECOMMENDED_GENERATION_MODEL}"
+                        )
+                    } else if generation_count == 0 {
+                        format!(
+                            "Ollama is running, but no text-generation model is installed. Run: ollama pull {RECOMMENDED_GENERATION_MODEL}"
+                        )
                     } else {
-                        format!("Ollama is running with {} model(s).", models.len())
+                        format!(
+                            "Ollama is ready with {generation_count} generation model(s) and {embedding_count} embedding model(s)."
+                        )
                     };
                     LocalModelStatus {
                         provider: "ollama",
@@ -224,6 +303,8 @@ async fn fetch_status(base: &str) -> LocalModelStatus {
                         base_url: base.to_string(),
                         models,
                         preferred_model,
+                        generation_ready: generation_count > 0,
+                        embedding_ready: embedding_count > 0,
                         message,
                     }
                 }
@@ -233,6 +314,8 @@ async fn fetch_status(base: &str) -> LocalModelStatus {
                     base_url: base.to_string(),
                     models: Vec::new(),
                     preferred_model: None,
+                    generation_ready: false,
+                    embedding_ready: false,
                     message: "Ollama responded but the model list could not be parsed.".to_string(),
                 },
             }
@@ -243,6 +326,8 @@ async fn fetch_status(base: &str) -> LocalModelStatus {
             base_url: base.to_string(),
             models: Vec::new(),
             preferred_model: None,
+            generation_ready: false,
+            embedding_ready: false,
             message: format!("Ollama returned HTTP {}.", response.status().as_u16()),
         },
         Err(_) => LocalModelStatus {
@@ -251,6 +336,8 @@ async fn fetch_status(base: &str) -> LocalModelStatus {
             base_url: base.to_string(),
             models: Vec::new(),
             preferred_model: None,
+            generation_ready: false,
+            embedding_ready: false,
             message: "Ollama is not reachable on this Mac. Install it from ollama.com and run: ollama serve".to_string(),
         },
     }
@@ -263,17 +350,29 @@ pub async fn load_local_model_status() -> LocalModelStatus {
 }
 
 async fn resolve_model(base: &str, requested: Option<String>) -> Result<String, String> {
-    if let Some(model) = requested.filter(|value| !value.trim().is_empty()) {
-        return Ok(model);
-    }
-
     let status = fetch_status(base).await;
     if !status.reachable {
         return Err(status.message);
     }
+    if let Some(model) = requested.filter(|value| !value.trim().is_empty()) {
+        return status
+            .models
+            .iter()
+            .find(|candidate| candidate.name == model && candidate.can_generate)
+            .map(|candidate| candidate.name.clone())
+            .ok_or_else(|| {
+                format!(
+                    "The selected Ollama model '{model}' cannot generate text. Select a generation model such as {RECOMMENDED_GENERATION_MODEL}."
+                )
+            });
+    }
     status
         .preferred_model
-        .ok_or_else(|| "Ollama has no installed models. Run: ollama pull qwen3:4b".to_string())
+        .ok_or_else(|| {
+            format!(
+                "Ollama has no installed text-generation model. Run: ollama pull {RECOMMENDED_GENERATION_MODEL}"
+            )
+        })
 }
 
 fn refinement_system_prompt() -> &'static str {
@@ -301,6 +400,52 @@ Return this json shape:
   "reason": "short reason",
   "warnings": []
 }"#
+}
+
+fn refinement_json_schema() -> serde_json::Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+            "routedUtterance",
+            "objectiveKind",
+            "route",
+            "confidence",
+            "reason",
+            "warnings"
+        ],
+        "properties": {
+            "routedUtterance": { "type": "string" },
+            "objectiveKind": {
+                "type": "string",
+                "enum": [
+                    "draft_email", "reply_to_email", "summarize_email_or_thread",
+                    "show_calendar", "schedule_meeting", "prepare_meeting",
+                    "search_notes", "summarize_notes", "create_reminder",
+                    "show_reminders", "search_files", "summarize_file",
+                    "analyze_file_or_table", "create_chart", "catch_up",
+                    "create_decision_brief", "create_status_report",
+                    "compare_options", "quick_note", "unknown"
+                ]
+            },
+            "route": {
+                "type": "string",
+                "enum": [
+                    "continue_current_objective", "refine_current_objective",
+                    "add_supporting_context", "create_new_objective",
+                    "switch_to_previous_objective", "complete_objective",
+                    "request_approval", "unknown"
+                ]
+            },
+            "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+            "reason": { "type": "string" },
+            "warnings": {
+                "type": "array",
+                "maxItems": 4,
+                "items": { "type": "string" }
+            }
+        }
+    })
 }
 
 fn normalize_objective_kind(value: Option<&str>) -> String {
@@ -416,8 +561,14 @@ pub async fn refine_intent_local(
         .json(&json!({
             "model": model,
             "stream": false,
-            "format": "json",
-            "options": { "temperature": 0 },
+            "think": false,
+            "keep_alive": "10m",
+            "format": refinement_json_schema(),
+            "options": {
+                "temperature": 0,
+                "num_ctx": INTENT_CONTEXT_TOKENS,
+                "num_predict": INTENT_OUTPUT_TOKENS
+            },
             "messages": [
                 { "role": "system", "content": refinement_system_prompt() },
                 {
@@ -671,7 +822,13 @@ pub async fn generate_surface_text(
             .json(&json!({
                 "model": model,
                 "stream": true,
-                "options": { "temperature": 0.4 },
+                "think": false,
+                "keep_alive": "10m",
+                "options": {
+                    "temperature": 0.4,
+                    "num_ctx": GENERATION_CONTEXT_TOKENS,
+                    "num_predict": GENERATION_OUTPUT_TOKENS
+                },
                 "messages": [
                     { "role": "system", "content": system_prompt },
                     { "role": "user", "content": user_prompt }
@@ -822,22 +979,31 @@ mod tests {
                 name: "mistral:7b".to_string(),
                 parameter_size: None,
                 family: None,
+                capabilities: vec!["completion".to_string()],
+                can_generate: true,
+                can_embed: false,
             },
             LocalModelInfo {
                 name: "qwen3:4b".to_string(),
                 parameter_size: None,
                 family: None,
+                capabilities: vec!["completion".to_string()],
+                can_generate: true,
+                can_embed: false,
             },
         ];
         assert_eq!(pick_preferred_model(&models), Some("qwen3:4b".to_string()));
     }
 
     #[test]
-    fn falls_back_to_first_model_when_nothing_matches() {
+    fn falls_back_to_first_generation_model_when_nothing_matches() {
         let models = vec![LocalModelInfo {
             name: "custom-model:latest".to_string(),
             parameter_size: None,
             family: None,
+            capabilities: vec!["completion".to_string()],
+            can_generate: true,
+            can_embed: false,
         }];
         assert_eq!(
             pick_preferred_model(&models),
@@ -846,10 +1012,36 @@ mod tests {
     }
 
     #[test]
+    fn never_selects_an_embedding_only_model_for_generation() {
+        let models = vec![LocalModelInfo {
+            name: "nomic-embed-text:latest".to_string(),
+            parameter_size: Some("137M".to_string()),
+            family: Some("nomic-bert".to_string()),
+            capabilities: vec!["embedding".to_string()],
+            can_generate: false,
+            can_embed: true,
+        }];
+
+        assert_eq!(pick_preferred_model(&models), None);
+    }
+
+    #[test]
     fn normalizes_unknown_fields_to_unknown() {
         assert_eq!(normalize_objective_kind(Some("not_real")), "unknown");
         assert_eq!(normalize_route(Some("also_fake")), "unknown");
         assert_eq!(normalize_objective_kind(Some("draft_email")), "draft_email");
+    }
+
+    #[test]
+    fn refinement_schema_is_closed_and_requires_safe_routing_fields() {
+        let schema = refinement_json_schema();
+        assert_eq!(schema["additionalProperties"], false);
+        assert!(schema["required"]
+            .as_array()
+            .is_some_and(|required| required.iter().any(|value| value == "warnings")));
+        assert!(schema["properties"]["objectiveKind"]["enum"]
+            .as_array()
+            .is_some_and(|values| values.iter().any(|value| value == "unknown")));
     }
 
     #[test]

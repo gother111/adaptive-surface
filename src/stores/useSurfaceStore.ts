@@ -8,6 +8,7 @@ import {
   type ControlPlaneProjection,
 } from "@/control-plane/runtime-event-reducer";
 import { classifyPartialTranscript } from "@/intent/intent-classifier";
+import { buildSurfaceDraft } from "@/intent/surface-draft";
 import type { IntentDetection } from "@/intent/types";
 import {
   defaultContextSources,
@@ -29,8 +30,13 @@ import { isGenerationSafeUtterance, startEmailGeneration } from "@/agents/email-
 import { initialSurfaces } from "@/lib/surface-fixtures";
 import { isTauriRuntime } from "@/lib/tauri";
 import { shouldRunFoundationBeforeWorkspace } from "@/local-context/context-routing-contract";
+import { matchNavigationIntent } from "@/local-context/navigation-intents";
 import { isLocalContextUtterance } from "@/local-context/foundation-intent-router";
-import { selectRoutedUtterance, shouldAttemptModelRouting } from "@/model-intent/model-intent-routing";
+import {
+  selectGenerationModelId,
+  selectRoutedUtterance,
+  shouldAttemptModelRouting,
+} from "@/model-intent/model-intent-routing";
 import { runFoundationCommand } from "@/local-context/work-command-runner";
 import { routeFoundationCommand } from "@/local-context/work-command-router";
 import type { FoundationCommand, FoundationCommandMemory } from "@/local-context/work-command-types";
@@ -329,10 +335,13 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
   receiveVoicePartial: (text, firstPartialLatencyMs = null) =>
     set((state) => {
       const activeIntent = classifyPartialTranscript(text);
+      const draftSurface = activeIntent ? buildSurfaceDraft(activeIntent, text) : null;
 
       return {
+        activeSurfaceId: draftSurface?.id ?? state.activeSurfaceId,
         partialTranscript: text,
         activeIntent,
+        draftSurface,
         firstPartialLatencyMs: state.firstPartialLatencyMs ?? firstPartialLatencyMs,
         transcript: upsertPartialTranscript(state.transcript, text),
       };
@@ -340,6 +349,14 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
   receiveVoiceFinal: (text) => {
     if (/\b(clear|reset)\s+(the\s+)?workspace\b/i.test(text)) {
       get().clearWorkspace();
+      return;
+    }
+
+    // Navigation phrases resolve before the command pipeline (M3 WP-D2,
+    // gap G2) — same precedent as the clear-workspace intercept above.
+    const navigationTarget = matchNavigationIntent(text);
+    if (navigationTarget) {
+      get().setActiveSurface(navigationTarget === "settings" ? "settings" : "context-map");
       return;
     }
 
@@ -476,9 +493,20 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
   refreshLocalModelStatus: async () => {
     try {
       const localModel = await loadLocalModelStatus();
-      set((state) => ({
-        modelRouting: { ...state.modelRouting, localModel },
-      }));
+      set((state) => {
+        const localModelId = selectGenerationModelId(state.settings.localModelId, localModel);
+        const settings =
+          localModelId === state.settings.localModelId
+            ? state.settings
+            : { ...state.settings, localModelId };
+        if (settings !== state.settings) {
+          persistSettings(settings);
+        }
+        return {
+          settings,
+          modelRouting: { ...state.modelRouting, localModel },
+        };
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to inspect the local model server.";
       set((state) => ({
@@ -642,6 +670,14 @@ async function refineFinalVoiceInBackground(
   intentKind: string | null,
   routeOutcome: Promise<RouteOutcome>,
 ) {
+  // Only ask the model to rescue an unknown deterministic route. Starting a
+  // second large-model request for an already-actionable command competes with
+  // drafting and cannot change the rendered result.
+  const outcome = await routeOutcome;
+  if (outcome !== "unknown") {
+    return;
+  }
+
   const requestId = crypto.randomUUID();
   set((state) => ({
     modelRouting: { ...state.modelRouting, phase: "routing", requestId, lastError: null },
@@ -699,7 +735,6 @@ async function refineFinalVoiceInBackground(
       },
     }));
 
-    const outcome = await routeOutcome;
     const routedText = selectRoutedUtterance(text, refinement);
     if (
       outcome === "unknown" &&

@@ -487,6 +487,11 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     }
   }
 
+  const generationModels = modelRouting.localModel?.models.filter((model) => model.canGenerate) ?? [];
+  const selectedGenerationModel = generationModels.some((model) => model.name === settings.localModelId)
+    ? settings.localModelId
+    : modelRouting.localModel?.preferredModel ?? "";
+
   return (
     <div className="mx-auto flex h-[calc(100vh-13rem)] max-w-6xl flex-col gap-8 overflow-y-auto px-8 pb-8 pt-8">
       <SurfaceHeader title={config.title} subtitle={config.subtitle} status={config.streamStatus} />
@@ -498,15 +503,19 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               <Network className="size-5 text-primary" />
               <h4 className="text-sm font-semibold">Local intelligence</h4>
             </div>
-            <Badge variant={modelRouting.localModel?.reachable ? "secondary" : "outline"}>
-              {modelRouting.localModel?.reachable ? "Ollama running" : "Ollama not detected"}
+            <Badge variant={modelRouting.localModel?.generationReady ? "secondary" : "outline"}>
+              {modelRouting.localModel?.generationReady
+                ? "Generation ready"
+                : modelRouting.localModel?.reachable
+                  ? "Model needed"
+                  : "Ollama not detected"}
             </Badge>
           </div>
           <div className="mt-4 surface-subpanel p-4">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-sm font-medium">
                 <BrainCircuit className="size-4 text-primary" />
-                {settings.localModelId ?? modelRouting.localModel?.preferredModel ?? "No local model yet"}
+                {selectedGenerationModel || "No generation model yet"}
               </div>
               <Button
                 type="button"
@@ -520,18 +529,18 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
             </div>
             <p className="mt-3 text-sm leading-6 text-muted-foreground">
               {modelRouting.localModel?.message ??
-                "Ollama powers intent refinement and drafting fully on this Mac. Install from ollama.com, then run: ollama pull qwen3:4b"}
+                "Ollama powers intent refinement and drafting fully on this Mac. This 32 GB setup recommends qwen3.5:27b."}
             </p>
-            {modelRouting.localModel?.models.length ? (
+            {generationModels.length ? (
               <div className="mt-3 space-y-2">
                 <Label htmlFor="local-model">Model for routing + drafting</Label>
                 <select
                   id="local-model"
                   className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm"
-                  value={settings.localModelId ?? modelRouting.localModel.preferredModel ?? ""}
+                  value={selectedGenerationModel ?? ""}
                   onChange={(event) => updateSettings({ localModelId: event.target.value || null })}
                 >
-                  {modelRouting.localModel.models.map((model) => (
+                  {generationModels.map((model) => (
                     <option key={model.name} value={model.name}>
                       {model.name}
                       {model.parameterSize ? ` (${model.parameterSize})` : ""}
@@ -539,9 +548,15 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
                   ))}
                 </select>
               </div>
+            ) : modelRouting.localModel?.reachable ? (
+              <p className="mt-3 rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-sm text-foreground">
+                The installed embedding model is kept for semantic search. Install <strong>qwen3.5:27b</strong> for
+                routing and drafting.
+              </p>
             ) : null}
             <div className="mt-3 flex flex-wrap gap-2">
               <Badge variant="outline">{modelRouting.localModel?.baseUrl ?? "http://127.0.0.1:11434"}</Badge>
+              {modelRouting.localModel?.embeddingReady ? <Badge variant="outline">Embeddings ready</Badge> : null}
               <Badge variant="outline">Runtime: {modelRouting.phase}</Badge>
               {modelRouting.lastRefinement ? (
                 <Badge variant="outline">

@@ -1075,13 +1075,15 @@ mod tests {
             })
             .expect("retrieval should run");
 
+        let non_semantic_channels = retrieval
+            .plan
+            .steps
+            .iter()
+            .filter(|step| step.channel != "semantic")
+            .map(|step| step.channel.as_str())
+            .collect::<Vec<_>>();
         assert_eq!(
-            retrieval
-                .plan
-                .steps
-                .iter()
-                .map(|step| step.channel.as_str())
-                .collect::<Vec<_>>(),
+            non_semantic_channels,
             vec![
                 "lexical",
                 "lexical-broad",
@@ -1089,7 +1091,15 @@ mod tests {
                 "event-anchoring"
             ]
         );
-        assert_eq!(retrieval.per_step_counts, vec![0, 1, 2, 0]);
+        let non_semantic_counts = retrieval
+            .plan
+            .steps
+            .iter()
+            .zip(&retrieval.per_step_counts)
+            .filter(|(step, _)| step.channel != "semantic")
+            .map(|(_, count)| *count)
+            .collect::<Vec<_>>();
+        assert_eq!(non_semantic_counts, vec![0, 1, 2, 0]);
         let ids = result_ids(&retrieval.results);
         assert!(ids.contains(&"event-october-conference"));
         assert!(ids.contains(&"file-oct-15"));

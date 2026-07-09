@@ -6,6 +6,7 @@ import { DebugHUD } from "@/components/debug/DebugHUD";
 import { MotionProvider } from "@/components/motion/MotionProvider";
 import { FloatingMicButton } from "@/components/voice/FloatingMicButton";
 import { contextGetReadinessMap } from "@/context-fabric/fabric-api";
+import { reconcileUnindexedSources } from "@/context-fabric/index-reconcile";
 import {
   readContextOnboardingDismissed,
   shouldShowContextOnboarding,
@@ -59,7 +60,14 @@ function useContextOnboardingFirstLaunch() {
   const setActiveSurface = useSurfaceStore((state) => state.setActiveSurface);
 
   useEffect(() => {
-    if (!isTauriRuntime() || readContextOnboardingDismissed()) {
+    if (!isTauriRuntime()) {
+      return;
+    }
+
+    // Granted-but-never-indexed folders start indexing on launch (gap G1).
+    void reconcileUnindexedSources();
+
+    if (readContextOnboardingDismissed()) {
       return;
     }
 

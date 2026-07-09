@@ -340,3 +340,24 @@ function watchStatus(sourceId: string, state: WatchStatus["state"], applying = f
     error: null,
   };
 }
+
+describe("minimal home summary line", () => {
+  it("names active sources and counts the rest", async () => {
+    const { summarizeSourceHealthLine } = await import("@/components/context/SourceHealthPanel");
+    expect(
+      summarizeSourceHealthLine([
+        { label: "Files", summary: "pavlosamoshko", status: "ok" },
+        { label: "Browser", summary: "Disabled", status: "off" },
+        { label: "Calendar", summary: "Disabled", status: "off" },
+        { label: "Photos", summary: "Disabled", status: "off" },
+      ]),
+    ).toBe("Files: pavlosamoshko · 3 more available");
+  });
+
+  it("invites setup when nothing is active", async () => {
+    const { summarizeSourceHealthLine } = await import("@/components/context/SourceHealthPanel");
+    expect(summarizeSourceHealthLine([{ label: "Browser", summary: "Disabled", status: "off" }])).toBe(
+      "No sources connected yet",
+    );
+  });
+});

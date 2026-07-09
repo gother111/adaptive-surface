@@ -35,4 +35,13 @@ describe("context onboarding first-launch decision", () => {
     expect(readContextOnboardingDismissed(storage)).toBe(true);
     expect(storage.getItem(CONTEXT_ONBOARDING_DISMISSAL_KEY)).toBe("true");
   });
+
+  it("ignores pre-v2 dismissal keys so redesigned onboarding greets again", () => {
+    const storage = createStorage({
+      "adaptive-surface:context-onboarding-dismissed": "true",
+    });
+
+    expect(CONTEXT_ONBOARDING_DISMISSAL_KEY).toMatch(/:v2$/);
+    expect(readContextOnboardingDismissed(storage)).toBe(false);
+  });
 });

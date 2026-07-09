@@ -28,6 +28,7 @@ import {
   contextDetectSources,
   contextGetReadinessMap,
   contextGrantPermission,
+  contextIndexSource,
   contextRegisterFolderSource,
 } from "@/context-fabric/fabric-api";
 import {
@@ -115,6 +116,20 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
 
     try {
       await Promise.all(requests.map((request) => contextGrantPermission(request)));
+      // Granting must make the fabric useful immediately (gap G1): kick off
+      // metadata indexing for every finder source this pack just enabled.
+      const finderSourceIds = new Set(
+        matchedSources
+          .filter((source) => source.adapter === "finder")
+          .map((source) => source.id),
+      );
+      for (const request of requests) {
+        if (finderSourceIds.has(request.sourceId)) {
+          void contextIndexSource(request.sourceId).catch(() => {
+            // Indexing status stays visible through the activity strip.
+          });
+        }
+      }
       await refreshReadiness();
       toast.success(`${pack.name} recorded at Level 1.`);
     } catch (caught) {
@@ -140,10 +155,14 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
         return;
       }
 
-      await contextRegisterFolderSource(path);
+      const registration = await contextRegisterFolderSource(path);
+      // A freshly granted folder starts indexing right away (gap G1).
+      void contextIndexSource(registration.source.id).catch(() => {
+        // Surfaced through the activity strip / source health instead.
+      });
       await refreshReadiness();
       setFolderState("success");
-      toast.success("Folder source added at Level 1.");
+      toast.success("Folder source added — indexing has started.");
     } catch (caught) {
       setFolderState("error");
       setError(caught instanceof Error ? caught.message : "Folder registration failed.");

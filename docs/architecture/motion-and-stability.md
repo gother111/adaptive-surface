@@ -1,10 +1,16 @@
 # Motion and Stability
 
-Motion exists to explain what changed, what stayed, and where an object belongs. The implementation uses CSS and small typed helpers instead of a new motion dependency.
+Motion exists to explain what changed, what stayed, and where an object belongs.
+The implementation uses semantic CSS tokens, typed presets, and Motion for React.
 
 ## Motion Tokens
 
 `src/styles.css` defines semantic timing variables for control feedback, content updates, local expansion, structural movement, and stage morphs. `src/surface-system/motion.ts` exposes matching typed motion plans.
+
+Live partial speech creates a deterministic typed surface immediately. Stable
+surface IDs are shared across preview, committed surface, and workspace cards so
+Motion can preserve object continuity during a stage morph instead of treating
+each state as unrelated content.
 
 ## Reduced Motion
 

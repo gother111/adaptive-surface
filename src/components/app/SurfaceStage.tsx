@@ -19,7 +19,7 @@ export function SurfaceStage({ surface }: SurfaceStageProps) {
         {surface ? (
           <m.div
             key="surface-populated"
-            className="absolute inset-0 min-h-0 pt-16 sm:pt-0"
+            className="absolute inset-0 min-h-0 pb-44 pt-16 sm:pt-0"
             variants={contentUpdateVariants}
             initial="initial"
             animate="animate"
