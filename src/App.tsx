@@ -50,7 +50,12 @@ function AppContent() {
             <FloatingMicButton />
           </GazeProviderRoot>
         </PerceptionProviderRoot>
-        <Toaster theme={resolvedTheme} position="top-right" richColors />
+        <Toaster
+          theme={resolvedTheme}
+          position="top-right"
+          richColors={false}
+          toastOptions={{ className: "m3-toast" }}
+        />
       </div>
     </TooltipProvider>
   );

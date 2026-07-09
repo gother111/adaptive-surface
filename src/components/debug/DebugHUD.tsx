@@ -5,6 +5,7 @@ import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/m
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
+import { useUiDiagnosticsStore } from "@/stores/useUiDiagnosticsStore";
 
 export function DebugHUD() {
   const open = useSurfaceStore((state) => state.debugHudOpen);
@@ -28,6 +29,7 @@ export function DebugHUD() {
   const appleContext = useSurfaceStore((state) => state.appleContext);
   const lastGoldenEvalStatus = useSurfaceStore((state) => state.lastGoldenEvalStatus);
   const modelRouting = useSurfaceStore((state) => state.modelRouting);
+  const uiErrors = useUiDiagnosticsStore((state) => state.errors);
   const activeObjective = objectives.find((objective) => objective.id === activeObjectiveId) ?? null;
   const reducedMotion = useReducedMotion() === true;
   const panelWillChange = useJustInTimeWillChange(reducedMotion ? "opacity" : "transform, opacity");
@@ -123,6 +125,21 @@ export function DebugHUD() {
             <pre className="mt-2 whitespace-pre-wrap break-words text-muted-foreground">
               {JSON.stringify(modelRouting.lastRefinement, null, 2)}
             </pre>
+          </DebugBlock>
+
+          <DebugBlock title="UI errors">
+            {uiErrors.length ? (
+              <div className="space-y-2">
+                {uiErrors.slice(0, 6).map((error) => (
+                  <div key={error.id} className="surface-row p-2">
+                    <div className="font-medium text-foreground">{error.area}</div>
+                    <div className="mt-1 whitespace-pre-wrap break-words text-muted-foreground">{error.detail}</div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-muted-foreground">None</div>
+            )}
           </DebugBlock>
 
           <DebugBlock title="Apple context">

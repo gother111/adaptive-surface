@@ -11,6 +11,7 @@ import {
   type SourceHealthStatus,
 } from "@/components/context/source-health";
 import { cn } from "@/lib/utils";
+import { productErrorMessage } from "@/lib/product-feedback";
 
 interface SourceHealthPanelProps {
   variant?: "full" | "compact" | "minimal";
@@ -63,7 +64,7 @@ export function SourceHealthPanel({
       if (!mountedRef.current) {
         return;
       }
-      setError(reason instanceof Error ? reason.message : "Failed to load source health.");
+      setError(productErrorMessage("source health", reason, "Source health could not be loaded."));
       setState("error");
     }
   }, []);

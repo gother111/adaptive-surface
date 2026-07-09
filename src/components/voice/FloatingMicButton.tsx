@@ -1,10 +1,10 @@
 import { Mic, MicOff, Sparkles } from "lucide-react";
 import { m, useReducedMotion } from "motion/react";
-import { toast } from "sonner";
 import { Presence } from "@/components/motion/Presence";
 import { getMotionPresetVariants } from "@/components/motion/presets";
 import { Button } from "@/components/ui/button";
 import type { IntentDetection } from "@/intent/types";
+import { notifyInfo } from "@/lib/product-feedback";
 import { cn } from "@/lib/utils";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 
@@ -104,12 +104,12 @@ export function FloatingMicButton() {
             <Button
               size="lg"
               className={cn(
-                "motion-control h-16 rounded-md border border-border-subtle px-7 text-primary-foreground shadow-[var(--shadow-surface)] hover:bg-primary/90",
+                "motion-control h-16 rounded-full border border-border-subtle px-7 text-primary-foreground shadow-[var(--shadow-surface)]",
                 "bg-primary ring-4 ring-primary/10",
               )}
               onClick={() => {
                 if (!supported) {
-                  toast.info("Dictation is unavailable in this browser. Run the native app (npm run tauri:dev) for local macOS dictation.");
+                  notifyInfo("Dictation is available in the native Mac app.");
                 }
                 toggle();
               }}

@@ -35,7 +35,7 @@ export function EvidenceDrawer({ result, planSteps }: EvidenceDrawerProps) {
         <m.aside
           key="empty"
           layout
-          className="surface-subpanel flex h-full min-h-[320px] flex-col justify-center p-5 text-sm leading-6 text-muted-foreground"
+          className="m3-side-sheet flex h-full min-h-[320px] flex-col justify-center p-5 text-sm leading-6 text-muted-foreground"
           variants={contentUpdateVariants}
           initial="initial"
           animate="animate"
@@ -60,7 +60,7 @@ export function EvidenceDrawer({ result, planSteps }: EvidenceDrawerProps) {
       <m.aside
         key={result.id}
         layout
-        className="surface-subpanel flex h-full min-h-[420px] flex-col overflow-hidden"
+        className="m3-side-sheet flex h-full min-h-[420px] flex-col overflow-hidden"
         variants={contentUpdateVariants}
         initial="initial"
         animate="animate"
@@ -149,7 +149,7 @@ function EvidenceDisclosure({
   const contentWillChange = useJustInTimeWillChange("transform, opacity");
 
   return (
-    <m.section layout className={cn("surface-row p-3", className)}>
+    <m.section layout className={cn("m3-filled-card p-3", className)}>
       <button
         type="button"
         className="flex w-full items-center justify-between gap-3 text-left text-sm font-semibold"
@@ -192,7 +192,7 @@ function EvidenceDisclosure({
 
 function EvidenceGroup({ group }: { group: EvidenceKindGroupViewModel }) {
   return (
-    <section className="rounded-md border border-border-subtle bg-surface-2/70 p-3">
+    <section className="m3-list-row border border-border-subtle p-3">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <p className="text-xs font-semibold">{group.label}</p>
         <Badge variant="outline" className="text-[10px]">

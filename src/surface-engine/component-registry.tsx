@@ -473,8 +473,8 @@ function LoadingSkeleton({ node }: SurfaceComponentRenderProps) {
   const rows = Math.max(1, Math.min(8, props.rows ?? 3));
 
   return (
-    <div className="rounded-lg border border-border-subtle bg-surface-2 p-4">
-      {props.label ? <div className="mb-3 flex items-center gap-2 text-sm text-muted-foreground"><CircleDashed className="size-4 animate-spin text-primary" />{props.label}</div> : null}
+    <div className="m3-filled-card p-4" aria-busy="true">
+      {props.label ? <div className="mb-3 text-sm text-muted-foreground">{props.label}</div> : null}
       <div className="space-y-2">
         {Array.from({ length: rows }).map((_, index) => (
           <SkeletonLine key={index} wide={index % 3 !== 1} />
@@ -512,7 +512,7 @@ function PaneLabel({ children }: { children: ReactNode }) {
 }
 
 function SkeletonLine({ wide }: { wide: boolean }) {
-  return <div className={cn("h-2.5 rounded-full bg-primary/25", wide ? "w-4/5" : "w-1/2")} />;
+  return <div className={cn("m3-shimmer h-2.5 rounded-full", wide ? "w-4/5" : "w-1/2")} />;
 }
 
 function toChildArray(children: ReactNode) {

@@ -1,9 +1,11 @@
 # M3 Design Elevation Plan — "pretty, fluid, mesmerizing"
 
-Status: approved direction 2026-07-06 (product owner chose m3.material.io as
-the reference). Branch `feature/m3-design`. Planner: Claude Code session;
-executor: Codex. Baseline screenshots: session scratchpad + committed under
-`docs/design/baseline/` once the tour completes.
+Status: implementation complete through WP-D5 on 2026-07-09. Frontend
+acceptance is browser-verified; native-only camera-rig acceptance remains
+separately gated because this cleanup did not launch the Tauri app. Product
+owner chose m3.material.io as the reference. Planner: Claude Code session;
+executor: Codex. Baseline screenshots are committed under
+`docs/design/baseline/`.
 
 ## Direction
 
@@ -122,7 +124,7 @@ Per-surface, judged against "pretty, fluid, mesmerizing" + the original
 - G5: onboarding auto-show blocked by stale dismissal flag across builds —
   version the flag. (WP-D2)
 
-## 2026-07-09 implementation checkpoint
+## 2026-07-09 completion checkpoint
 
 - Restored the live partial-speech preview corridor: deterministic intent now
   creates the real typed surface before final transcription.
@@ -131,5 +133,17 @@ Per-surface, judged against "pretty, fluid, mesmerizing" + the original
 - Kept protected interaction gates and reduced-motion fallbacks intact.
 - Corrected the local-model boundary so embedding-only models cannot be chosen
   for writing, and fixed chunked Ollama embedding-response decoding.
-- D3 through D5 remain open; this checkpoint strengthens the continuity spine
-  and local-intelligence foundation rather than claiming those work packages.
+- Completed D3 through shared M3 buttons, inputs, badges, switches, tooltips,
+  toast severity styling, and a product-language error boundary. Raw provider
+  details now stay in the Debug HUD instead of leaking into product surfaces.
+- Completed D4 with reusable filled-card, list-row, event-card, side-sheet,
+  permission-card, and Settings patterns across Search, Evidence, Context Map,
+  Permission, and Settings surfaces.
+- Completed D5 with a reduced-motion-safe solid shimmer, legacy Brief,
+  Decision, Approval, and Adaptive surface hierarchy, and a density/reflow pass.
+- Verification: `npm run typecheck`, 273 Vitest tests, and `npm run build` pass.
+  Codex internal-browser QA covered dark and light themes at 1280x720, compact
+  reflow at 900x720, onboarding, Settings, Search-unavailable, and Brief, with
+  zero browser console errors and no horizontal overflow.
+- Native source scanning, native permission prompts, and native-only camera-rig
+  screenshots were not exercised because the Tauri app was not launched.
