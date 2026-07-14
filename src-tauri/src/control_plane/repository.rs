@@ -3,6 +3,7 @@ use super::contracts::{
     RequestLedgerRecord, RequestStatus, RuntimeEventEnvelope, SafeDiagnostic, SessionId,
     TaskGraphId, RunId, CONTROL_PLANE_PROTOCOL_VERSION,
 };
+use super::data_guard::{scrub_event_for_persistence, scrub_snapshot_for_persistence};
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
 use std::fs;
@@ -72,6 +73,7 @@ impl InMemoryControlPlaneRepository {
 
 impl ControlPlaneRepository for InMemoryControlPlaneRepository {
     fn append_event(&mut self, event: &RuntimeEventEnvelope) -> Result<(), ControlPlaneError> {
+        let event = scrub_event_for_persistence(event);
         if self
             .events
             .iter()
@@ -82,14 +84,15 @@ impl ControlPlaneRepository for InMemoryControlPlaneRepository {
                 "runtime event identity or sequence already exists",
             ));
         }
-        self.events.push(event.clone());
+        self.events.push(event);
         Ok(())
     }
 
     fn save_snapshot(&mut self, snapshot: &ControlPlaneSessionSnapshot) -> Result<(), ControlPlaneError> {
+        let snapshot = scrub_snapshot_for_persistence(snapshot);
         self.snapshots
             .retain(|existing| existing.session_id != snapshot.session_id);
-        self.snapshots.push(snapshot.clone());
+        self.snapshots.push(snapshot);
         Ok(())
     }
 
@@ -310,7 +313,8 @@ impl SqliteControlPlaneRepository {
         request: Option<&RequestLedgerRecord>,
         request_status: Option<RequestStatusUpdate<'_>>,
     ) -> Result<(), ControlPlaneError> {
-        let json = serde_json::to_string(snapshot)
+        let persisted_snapshot = scrub_snapshot_for_persistence(snapshot);
+        let json = serde_json::to_string(&persisted_snapshot)
             .map_err(json_error("could not serialize session snapshot"))?;
         let transaction = self
             .connection
@@ -318,7 +322,8 @@ impl SqliteControlPlaneRepository {
             .map_err(sqlite_error("could not start control-plane persistence transaction"))?;
 
         for event in events {
-            let event_json = serde_json::to_string(event)
+            let persisted_event = scrub_event_for_persistence(event);
+            let event_json = serde_json::to_string(&persisted_event)
                 .map_err(json_error("could not serialize runtime event"))?;
             transaction
                 .execute(
@@ -326,11 +331,11 @@ impl SqliteControlPlaneRepository {
                      (event_id, sequence, session_id, objective_id, occurred_at_ms, payload_json)
                      values (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![
-                        event.event_id.as_str(),
-                        event.sequence as i64,
-                        event.session_id.as_str(),
-                        event.objective_id.as_str(),
-                        event.occurred_at_ms as i64,
+                        persisted_event.event_id.as_str(),
+                        persisted_event.sequence as i64,
+                        persisted_event.session_id.as_str(),
+                        persisted_event.objective_id.as_str(),
+                        persisted_event.occurred_at_ms as i64,
                         event_json,
                     ],
                 )
@@ -421,7 +426,8 @@ impl SqliteControlPlaneRepository {
 
 impl ControlPlaneRepository for SqliteControlPlaneRepository {
     fn append_event(&mut self, event: &RuntimeEventEnvelope) -> Result<(), ControlPlaneError> {
-        let json = serde_json::to_string(event).map_err(json_error("could not serialize runtime event"))?;
+        let event = scrub_event_for_persistence(event);
+        let json = serde_json::to_string(&event).map_err(json_error("could not serialize runtime event"))?;
         self.connection
             .execute(
                 "insert into runtime_events
@@ -687,5 +693,233 @@ fn json_error(message: &'static str) -> impl FnOnce(serde_json::Error) -> Contro
         message: message.to_string(),
         raw_diagnostic: Some(error.to_string()),
         retryable: false,
+    }
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+    use crate::control_plane::contracts::{
+        ArtifactEnvelope, ArtifactId, ArtifactStatus, Metadata, ObjectiveId, RunId,
+        RuntimeEventId, RuntimeEventPayload,
+    };
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    const UNIQUE_SUBJECT: &str = "RAW_SUBJECT_7F4A9C2E";
+    const UNIQUE_SENDER: &str = "RAW_SENDER_1D8B6E30";
+    const UNIQUE_PREVIEW: &str = "RAW_PREVIEW_5A2C0F91";
+    const UNIQUE_BODY: &str = "RAW_BODY_9E3D7B14";
+    const UNIQUE_MAIL_ID: &str = "RAW_MAIL_ID_4C8F2A61";
+    const UNIQUE_FUTURE_METADATA: &str = "RAW_FUTURE_METADATA_6B1E9D53";
+
+    #[test]
+    fn sqlite_never_stores_raw_apple_mail_artifact_fields() {
+        let path = std::env::temp_dir().join(format!(
+            "adaptive-surface-mail-privacy-{}-{}.sqlite3",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock should be after epoch")
+                .as_nanos()
+        ));
+        remove_sqlite_fixture(&path);
+
+        let (event, snapshot) = raw_privacy_fixture();
+
+        {
+            let mut repository =
+                SqliteControlPlaneRepository::open(path.clone()).expect("isolated SQLite should open");
+            repository
+                .save_events_and_snapshot(&[event], &snapshot)
+                .expect("privacy-safe event and snapshot should persist");
+        }
+
+        for candidate in sqlite_fixture_paths(&path) {
+            if !candidate.exists() {
+                continue;
+            }
+            let bytes = fs::read(&candidate).expect("SQLite fixture bytes should be readable");
+            for forbidden in forbidden_fixture_values() {
+                assert!(
+                    !bytes.windows(forbidden.len()).any(|window| window == forbidden.as_bytes()),
+                    "{} must not contain raw Apple Mail fixture bytes {forbidden}",
+                    candidate.display()
+                );
+            }
+        }
+
+        let mut repository =
+            SqliteControlPlaneRepository::open(path.clone()).expect("isolated SQLite should reopen");
+        let replay_json = serde_json::to_string(&(
+            repository.load_events().expect("events should replay"),
+            repository.load_snapshots().expect("snapshots should replay"),
+        ))
+        .expect("replayed records should serialize");
+        for forbidden in forbidden_fixture_values() {
+            assert!(!replay_json.contains(forbidden));
+        }
+        assert!(replay_json.contains("scrubbed_counts_and_provenance"));
+        assert!(replay_json.contains("rawAppleContentPersisted"));
+        drop(repository);
+        remove_sqlite_fixture(&path);
+    }
+
+    #[test]
+    fn journal_scrubs_historical_raw_rows_from_snapshot_and_catch_up() {
+        let path = std::env::temp_dir().join(format!(
+            "adaptive-surface-mail-replay-privacy-{}-{}.sqlite3",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock should be after epoch")
+                .as_nanos()
+        ));
+        remove_sqlite_fixture(&path);
+        let (event, snapshot) = raw_privacy_fixture();
+        let session_id = snapshot.session_id.clone();
+
+        {
+            let repository =
+                SqliteControlPlaneRepository::open(path.clone()).expect("isolated SQLite should open");
+            let event_json = serde_json::to_string(&event).expect("historical event should serialize");
+            let snapshot_json =
+                serde_json::to_string(&snapshot).expect("historical snapshot should serialize");
+            repository
+                .connection
+                .execute(
+                    "insert into runtime_events
+                     (event_id, sequence, session_id, objective_id, occurred_at_ms, payload_json)
+                     values (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        event.event_id.as_str(),
+                        event.sequence as i64,
+                        event.session_id.as_str(),
+                        event.objective_id.as_str(),
+                        event.occurred_at_ms as i64,
+                        event_json,
+                    ],
+                )
+                .expect("historical raw event fixture should insert");
+            repository
+                .connection
+                .execute(
+                    "insert into session_snapshots
+                     (session_id, plan_revision, updated_sequence, snapshot_json)
+                     values (?1, ?2, ?3, ?4)",
+                    params![session_id.as_str(), 1_i64, 1_i64, snapshot_json],
+                )
+                .expect("historical raw snapshot fixture should insert");
+        }
+
+        let repository =
+            SqliteControlPlaneRepository::open(path.clone()).expect("isolated SQLite should reopen");
+        let journal = crate::control_plane::journal::RuntimeJournal::new(
+            Box::new(repository),
+            crate::control_plane::publisher::SharedEventPublisher::noop(),
+        )
+        .expect("journal should load historical fixtures");
+        let snapshot = journal
+            .get_session_snapshot(session_id.clone())
+            .expect("snapshot should be available");
+        let catch_up = journal
+            .get_runtime_events_after(crate::control_plane::contracts::RuntimeEventsAfterInput {
+                session_id,
+                after_sequence: 0,
+                limit: Some(10),
+            })
+            .expect("catch-up should be available");
+        let replay_json =
+            serde_json::to_string(&(snapshot, catch_up)).expect("safe replay should serialize");
+        for forbidden in forbidden_fixture_values() {
+            assert!(!replay_json.contains(forbidden));
+        }
+        assert!(replay_json.contains("scrubbed_counts_and_provenance"));
+        drop(journal);
+        remove_sqlite_fixture(&path);
+    }
+
+    fn raw_privacy_fixture() -> (RuntimeEventEnvelope, ControlPlaneSessionSnapshot) {
+        let session_id = SessionId::new("privacy-session");
+        let objective_id = ObjectiveId::new("privacy-objective");
+        let run_id = RunId::new("privacy-run");
+        let mut item = Metadata::new();
+        item.insert("subject".to_string(), UNIQUE_SUBJECT.to_string());
+        item.insert("sender".to_string(), UNIQUE_SENDER.to_string());
+        item.insert("preview".to_string(), UNIQUE_PREVIEW.to_string());
+        let mut metadata = Metadata::new();
+        metadata.insert("source".to_string(), "Apple Mail metadata".to_string());
+        metadata.insert("mailCount".to_string(), "1".to_string());
+        metadata.insert("unreadCount".to_string(), "1".to_string());
+        metadata.insert("writesToDisk".to_string(), "false".to_string());
+        metadata.insert(
+            "futureUnreviewedPrivateField".to_string(),
+            UNIQUE_FUTURE_METADATA.to_string(),
+        );
+        let artifact = ArtifactEnvelope {
+            artifact_id: ArtifactId::new("privacy-artifact"),
+            artifact_type: "text/markdown".to_string(),
+            title: "Inbox triage catch-up".to_string(),
+            summary: "One Apple Mail row was triaged.".to_string(),
+            body: Some(UNIQUE_BODY.to_string()),
+            items: vec![item],
+            status: ArtifactStatus::DerivedInterpretation,
+            source_capability_id: "artifact.create".to_string(),
+            source_references: vec![UNIQUE_MAIL_ID.to_string()],
+            metadata,
+            created_at_ms: 1,
+        };
+        let event = RuntimeEventEnvelope {
+            protocol_version: CONTROL_PLANE_PROTOCOL_VERSION.to_string(),
+            event_id: RuntimeEventId::new("privacy-event"),
+            sequence: 1,
+            session_id: session_id.clone(),
+            objective_id: objective_id.clone(),
+            plan_revision: 1,
+            graph_id: None,
+            work_unit_id: None,
+            run_id,
+            occurred_at_ms: 1,
+            payload: RuntimeEventPayload::ArtifactAdded {
+                artifact: artifact.clone(),
+            },
+        };
+        let snapshot = ControlPlaneSessionSnapshot {
+            protocol_version: CONTROL_PLANE_PROTOCOL_VERSION.to_string(),
+            session_id,
+            objective_id: Some(objective_id),
+            active_graph_id: None,
+            plan_revision: 1,
+            next_sequence: 2,
+            task_graphs: Vec::new(),
+            artifacts: vec![artifact],
+            pending_approvals: Vec::new(),
+            recent_events: vec![event.clone()],
+        };
+        (event, snapshot)
+    }
+
+    fn forbidden_fixture_values() -> [&'static str; 6] {
+        [
+            UNIQUE_SUBJECT,
+            UNIQUE_SENDER,
+            UNIQUE_PREVIEW,
+            UNIQUE_BODY,
+            UNIQUE_MAIL_ID,
+            UNIQUE_FUTURE_METADATA,
+        ]
+    }
+
+    fn sqlite_fixture_paths(path: &std::path::Path) -> Vec<PathBuf> {
+        vec![
+            path.to_path_buf(),
+            PathBuf::from(format!("{}-wal", path.display())),
+            PathBuf::from(format!("{}-shm", path.display())),
+        ]
+    }
+
+    fn remove_sqlite_fixture(path: &std::path::Path) {
+        for candidate in sqlite_fixture_paths(path) {
+            let _ = fs::remove_file(candidate);
+        }
     }
 }

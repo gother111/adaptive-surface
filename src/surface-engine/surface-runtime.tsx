@@ -1,9 +1,14 @@
 import { Component, memo, useMemo, type CSSProperties, type ReactNode } from "react";
+import * as m from "motion/react-m";
+import { useReducedMotion } from "motion/react";
+import { createMotionTransition } from "@/components/motion/presets";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { getSurfaceComponent, SafeFallback } from "@/surface-engine/component-registry";
 import type { SurfaceBlueprint, SurfaceNode } from "@/surface-engine/blueprint";
 import { isKnownComponentType, isSurfaceBlueprint } from "@/surface-engine/validation";
+
+const sharedObjectTransition = createMotionTransition("shared-object-move");
 
 interface SurfaceRuntimeProps {
   blueprint: SurfaceBlueprint;
@@ -14,6 +19,7 @@ interface SurfaceRuntimeProps {
 
 export function SurfaceRuntime({ blueprint, surfaceId, onSelectNode, onFocusNode }: SurfaceRuntimeProps) {
   const validBlueprint = useMemo(() => isSurfaceBlueprint(blueprint), [blueprint]);
+  const reducedMotion = useReducedMotion() === true;
 
   if (!validBlueprint) {
     return (
@@ -33,7 +39,7 @@ export function SurfaceRuntime({ blueprint, surfaceId, onSelectNode, onFocusNode
   if (blueprint.layout.type === "spatial_canvas") {
     return (
       <div className="h-full min-h-0 overflow-hidden">
-        <div className="relative h-full min-h-[calc(100vh-13rem)] overflow-hidden">
+        <div className="surface-spatial-canvas relative h-full min-h-[calc(100vh-13rem)] overflow-hidden">
           {blueprint.components.map((node) => (
             <SurfaceRuntimeNode
               key={node.id}
@@ -43,6 +49,7 @@ export function SurfaceRuntime({ blueprint, surfaceId, onSelectNode, onFocusNode
               surfaceId={surfaceId}
               onSelectNode={onSelectNode}
               onFocusNode={onFocusNode}
+              layoutAnimationsEnabled={!reducedMotion}
             />
           ))}
         </div>
@@ -62,6 +69,7 @@ export function SurfaceRuntime({ blueprint, surfaceId, onSelectNode, onFocusNode
             surfaceId={surfaceId}
             onSelectNode={onSelectNode}
             onFocusNode={onFocusNode}
+            layoutAnimationsEnabled={!reducedMotion}
           />
         ))}
       </div>
@@ -76,6 +84,7 @@ const SurfaceRuntimeNode = memo(function SurfaceRuntimeNode({
   surfaceId,
   onSelectNode,
   onFocusNode,
+  layoutAnimationsEnabled,
 }: {
   node: SurfaceNode;
   blueprint: SurfaceBlueprint;
@@ -83,6 +92,7 @@ const SurfaceRuntimeNode = memo(function SurfaceRuntimeNode({
   surfaceId?: string;
   onSelectNode?: (surfaceId: string, nodeId: string) => void;
   onFocusNode?: (surfaceId: string, nodeId: string) => void;
+  layoutAnimationsEnabled: boolean;
 }) {
   if (node.visibility?.state === "hidden" || node.visibility?.state === "collapsed") {
     return null;
@@ -101,6 +111,7 @@ const SurfaceRuntimeNode = memo(function SurfaceRuntimeNode({
       surfaceId={surfaceId}
       onSelectNode={onSelectNode}
       onFocusNode={onFocusNode}
+      layoutAnimationsEnabled={layoutAnimationsEnabled}
     />
   ));
   const focused = blueprint.context?.metadata?.focusedNodeId === node.id;
@@ -127,12 +138,16 @@ const SurfaceRuntimeNode = memo(function SurfaceRuntimeNode({
   }
 
   return (
-    <div
+    <m.div
       className={cn(
-        "absolute transition-[left,top,width,height,box-shadow,opacity,transform] duration-200 ease-out",
+        "absolute",
         selected && "rounded-xl ring-1 ring-primary/55",
         focused && "rounded-xl shadow-[var(--shadow-surface)] ring-1 ring-primary/45",
       )}
+      data-motion-path={layoutAnimationsEnabled ? "flip" : "instant"}
+      layout={layoutAnimationsEnabled}
+      layoutId={surfaceId ? `surface-node:${surfaceId}:${node.id}` : `surface-node:${node.id}`}
+      transition={{ layout: sharedObjectTransition }}
       style={geometryStyle(node)}
       role={node.interaction?.selectable ? "button" : undefined}
       tabIndex={node.interaction?.focusable ? 0 : undefined}
@@ -140,7 +155,7 @@ const SurfaceRuntimeNode = memo(function SurfaceRuntimeNode({
       onFocus={() => surfaceId && onFocusNode?.(surfaceId, node.id)}
     >
       {nodeContent}
-    </div>
+    </m.div>
   );
 });
 
@@ -165,20 +180,15 @@ class NodeErrorBoundary extends Component<
 
 function RuntimeHeader({ blueprint }: SurfaceRuntimeProps) {
   return (
-    <div className="border-b border-border-subtle bg-background/70 px-6 py-4 backdrop-blur-xl lg:px-8">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
-            {blueprint.kind.replace(/_/g, " ")} surface
-          </div>
-          <h1 className="mt-1 truncate text-xl font-semibold">{blueprint.title}</h1>
-          {blueprint.subtitle ? (
-            <p className="mt-1 max-w-3xl text-sm leading-6 text-muted-foreground">{blueprint.subtitle}</p>
-          ) : null}
-        </div>
-        <div className="rounded-full border border-border-subtle bg-surface-2 px-3 py-1 text-xs text-muted-foreground">
-          {blueprint.mode.replace(/_/g, " ")}
-        </div>
+    <div className="px-6 pb-2 pt-6 lg:px-8">
+      <div className="mx-auto max-w-6xl">
+        <h1 className="truncate text-xl font-semibold">{blueprint.title}</h1>
+        {blueprint.subtitle ? (
+          <p className="mt-1 line-clamp-2 max-w-3xl text-sm leading-6 text-muted-foreground">{blueprint.subtitle}</p>
+        ) : null}
+        <span className="sr-only">
+          {blueprint.kind.replace(/_/g, " ")} surface, {blueprint.mode.replace(/_/g, " ")} mode
+        </span>
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
-import { Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { SourceHealthPanel } from "@/components/context/SourceHealthPanel";
+import type { SourceHealthSettingsTargetId } from "@/components/context/source-health";
 import { contextGetReadinessMap } from "@/context-fabric/fabric-api";
 import { buildHomeSuggestions, timeGreeting, type HomeSuggestion } from "@/context-fabric/home-suggestions";
 import type { ReadinessMap } from "@/context-fabric/types";
@@ -47,17 +47,19 @@ export function HomeComposition() {
     receiveVoiceFinal(suggestion.action.utterance);
   }
 
-  return (
-    <div className="mx-auto w-full max-w-2xl px-6 text-center">
-      <div className="surface-subpanel mx-auto mb-6 flex size-12 items-center justify-center rounded-2xl text-primary">
-        <Sparkles className="size-5" />
-      </div>
-      <h1 className="text-3xl font-semibold tracking-tight">{timeGreeting(new Date())}</h1>
-      <p className="mt-2 text-sm leading-6 text-muted-foreground">
-        Speak or type, and the surface adapts to what you need.
-      </p>
+  function openSettingsTarget(targetId: SourceHealthSettingsTargetId) {
+    if (typeof window !== "undefined") {
+      window.location.hash = targetId;
+    }
+    setActiveSurface("settings");
+  }
 
-      <div className="mt-7 flex flex-wrap items-center justify-center gap-2">
+  return (
+    <div className="mx-auto w-full max-w-3xl px-6 text-center">
+      <h1 className="cosmic-home-title">{timeGreeting(new Date())}</h1>
+      <p className="mt-4 text-base leading-7 text-muted-foreground">What would you like to do?</p>
+
+      <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
         {suggestions.map((suggestion) => (
           <button
             key={suggestion.id}
@@ -73,7 +75,7 @@ export function HomeComposition() {
       <div className="no-drag mx-auto mt-10 max-w-md">
         <SourceHealthPanel
           variant="minimal"
-          onJumpToSettingsTarget={() => setActiveSurface("settings")}
+          onJumpToSettingsTarget={openSettingsTarget}
         />
       </div>
     </div>

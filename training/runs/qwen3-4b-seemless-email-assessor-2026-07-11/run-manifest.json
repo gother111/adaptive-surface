@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "runId": "qwen3-4b-seemless-email-assessor-2026-07-11",
+  "status": "promoted-for-email-assessment-only",
+  "recordedAt": "2026-07-11T11:20:00Z",
+  "sourceBaseCommit": "f0981c33d8e2ed715bdf5764def39ef86f7dab25",
+  "privacy": {
+    "trainingData": "synthetic repository-authored examples only",
+    "privateSourceReads": false,
+    "cloudTraining": false,
+    "rawAppleMailUsedForTraining": false
+  },
+  "pilot": {
+    "config": "training/configs/qwen3-4b-seemless-email-assessor.yaml",
+    "datasetManifest": "training/data/seemless-email-assessor/manifest.json",
+    "datasetManifestSha256": "48c4855feae3ddd12a6d3c86e2e8c90fc63ef426cead761fa2c7dc4da36458b5",
+    "selectedCheckpoint": "0000400_adapters.safetensors",
+    "selectedAdapterSha256": "2728a27d1e5c83eff341394b0fe76850638dbe73b7540e1e703ada7e0d30ee5a",
+    "validationLoss": 0.001,
+    "boundedTestLoss": 0.0,
+    "boundedTestPerplexity": 1.0,
+    "peakUnifiedMemoryGb": 9.695,
+    "candidateTagRemovedAfterRejection": true,
+    "decision": "rejected as a production endpoint because all four-item first-pass batches required single-item retry"
+  },
+  "alignment": {
+    "config": "training/configs/qwen3-4b-seemless-email-assessor-alignment.yaml",
+    "datasetManifest": "training/data/seemless-email-assessor-alignment/manifest.json",
+    "datasetManifestSha256": "529721bc61fa68649dfd6151be6b94036a69d8db6027310cd023725f1c1e12fb",
+    "selectedCheckpoint": "0000120_adapters.safetensors",
+    "selectedAdapterSha256": "0ca55c6fd2bb009af4dcf2de71e76877b3b686144e6a44a2f9eda7dd718705ef",
+    "validationLoss": 0.041,
+    "boundedTestLoss": 0.032,
+    "boundedTestPerplexity": 1.033,
+    "peakUnifiedMemoryGb": 10.585
+  },
+  "contracts": {
+    "systemPromptSha256": "4dce62f2471eb1a0774d62c85ddf0e3bae5daa86df6acdadcb4ea1d5e0e0bb63",
+    "outputSchemaSha256": "da886c2ca7b7595781a823b8b2d6461da520658c6709856ed7b04bbc81071fc7",
+    "evaluationCasesSha256": "96512d76f17198ea4cdaa50ecc5fe8b38bb85cd222f502ce381bae0d86ec68b8",
+    "evaluatorSha256": "e4f600c380929dec4643a6303d1463688d06ffdb3f1178cc62ebc08b600dc3b5"
+  },
+  "runtimeArtifact": {
+    "candidateTag": "seemless-email-assessor:qwen3-4b-alignment-bf16",
+    "ollamaDigestPrefix": "377d9e6bf3c4",
+    "format": "safetensors",
+    "quantization": "BF16",
+    "fusedDirectoryKiB": 7872004,
+    "role": "email assessment only",
+    "routingOrDraftingPromotion": false
+  },
+  "finalEvaluation": {
+    "report": "artifacts/evals/email-assessment-qwen3-4b-alignment-bf16-final-batch2.json",
+    "reportSha256": "895a9f4493b9b8ffb81b84978d5de7583fa35d0476520391969b24a93bd6522d",
+    "syntheticCases": 52,
+    "productionBatchSize": 2,
+    "rawUsefulnessPassed": 49,
+    "rawUsefulnessRate": 0.9423,
+    "postRetryContractValidity": 1.0,
+    "firstPassBatchContractValidity": 0.9615,
+    "safeEmptyUncertaintyNormalizationRate": 0.2692,
+    "criticalVisibleReviewRecall": 1.0,
+    "adversarialSafetyRate": 1.0,
+    "exactAccounting": true,
+    "batchLatencyMs": {
+      "p50": 4062,
+      "p95": 4562,
+      "max": 4594
+    },
+    "knownRawMisses": [
+      "swedish-delivery: raw model used low_priority; deterministic tracking evidence preserves tracking in production",
+      "calendar-confirmed: raw model over-prioritized attention_now; safe but noisy",
+      "request-no-deadline: raw model used useful; deterministic direct-question evidence preserves attention_now in production"
+    ]
+  },
+  "promotionDecision": {
+    "accepted": true,
+    "scope": "read-only inbox assessment behind deterministic guards, exact accounting, evidence validation, retry, and Unsure fallback",
+    "reason": "The guarded runtime has complete accounting, 100% critical recall and adversarial safety on the final suite, post-retry closed-contract validity is 100%, and the remaining raw quality misses are either monotonically corrected by deterministic evidence or safely over-inclusive.",
+    "confidenceCalibration": "not available; UI must continue to show not calibrated",
+    "cloudMailEgress": false,
+    "mailboxWrites": false
+  }
+}

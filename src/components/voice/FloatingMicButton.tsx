@@ -1,7 +1,9 @@
 import { Mic, MicOff, Sparkles } from "lucide-react";
-import { m, useReducedMotion } from "motion/react";
+import * as m from "motion/react-m";
+import { useReducedMotion } from "motion/react";
+import { useMemo } from "react";
 import { Presence } from "@/components/motion/Presence";
-import { getMotionPresetVariants } from "@/components/motion/presets";
+import { createMotionTransition, getMotionPresetVariants } from "@/components/motion/presets";
 import { Button } from "@/components/ui/button";
 import type { IntentDetection } from "@/intent/types";
 import { notifyInfo } from "@/lib/product-feedback";
@@ -27,7 +29,6 @@ export interface FloatingMicPresentation {
   showWaveform: boolean;
 }
 
-const micBubbleSpring = { type: "spring", duration: 0.5, bounce: 0.15 } as const;
 const contentCrossfadeTransition = { duration: 0.17, ease: [0.2, 0, 0, 1] } as const;
 
 export function FloatingMicButton() {
@@ -40,6 +41,8 @@ export function FloatingMicButton() {
   const error = useSurfaceStore((state) => state.voiceError);
   const toggle = useSurfaceStore((state) => state.toggleListeningRequested);
   const reducedMotion = useReducedMotion() === true;
+  const bubbleLayoutTransition = useMemo(() => createMotionTransition("local-expand"), []);
+  const localExpandVariants = useMemo(() => getMotionPresetVariants("local-expand"), []);
   const presentation = getFloatingMicPresentation({
     activeIntent,
     error,
@@ -63,7 +66,7 @@ export function FloatingMicButton() {
         transition={
           reducedMotion
             ? { duration: 0.12, ease: [0.2, 0, 0, 1] }
-            : { opacity: contentCrossfadeTransition, layout: micBubbleSpring }
+            : { opacity: contentCrossfadeTransition, layout: bubbleLayoutTransition }
         }
       >
         <Presence mode="wait">
@@ -96,7 +99,7 @@ export function FloatingMicButton() {
           <m.div
             key="active-microphone-control"
             layoutId="voice:microphone-control"
-            variants={getMotionPresetVariants("local-expand")}
+            variants={localExpandVariants}
             initial="initial"
             animate="animate"
             exit="exit"
@@ -129,15 +132,11 @@ export function getFloatingMicPresentation(input: FloatingMicPresentationInput):
   const hasPartialTranscript = input.partialTranscript.trim().length > 0;
   const hasError = Boolean(input.error);
   const hasIntent = Boolean(input.activeIntent);
-  const intentLabel = input.activeIntent
-    ? `${input.activeIntent.title} · ${Math.round(input.activeIntent.confidence * 100)}%${
-        input.firstPartialLatencyMs ? ` · first words ${input.firstPartialLatencyMs}ms` : ""
-      }`
-    : null;
+  const intentLabel = input.activeIntent?.title ?? null;
 
   return {
     bubbleVisible: hasPartialTranscript || hasError || hasIntent,
-    buttonLabel: input.listeningRequested ? "Listening live" : "Speak surface",
+    buttonLabel: input.listeningRequested ? "Listening" : "Speak surface",
     contentKey: [
       hasIntent ? "intent" : "no-intent",
       hasPartialTranscript ? "transcript" : "no-transcript",

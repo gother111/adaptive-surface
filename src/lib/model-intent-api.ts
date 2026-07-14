@@ -2,6 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { isTauriRuntime } from "@/lib/tauri";
 import type {
+  AssessEmailBatchRequestV1,
+  AssessEmailBatchResponseV1,
+  ClassifyMailTopicsRequestV1,
+  ClassifyMailTopicsResponseV1,
   GenerateChunkPayload,
   GenerateSurfaceTextRequest,
   LocalIntentRefineRequest,
@@ -49,6 +53,44 @@ export async function refineIntentLocal(
   }
 
   return invoke<ModelIntentRefinement>("refine_intent_local", { request });
+}
+
+/** Local-only email assessment. Raw email data is sent only to Ollama on localhost. */
+export async function assessEmailBatchLocal(
+  request: AssessEmailBatchRequestV1,
+): Promise<AssessEmailBatchResponseV1> {
+  if (!isTauriRuntime()) {
+    return {
+      schema: "seemless.email_assessment.v1",
+      status: "unavailable",
+      provider: "ollama",
+      model: request.model ?? "",
+      assessments: [],
+      warnings: ["Local email assessment is available only inside the Tauri desktop runtime."],
+      latencyMs: 0,
+      calibratedConfidenceAvailable: false,
+    };
+  }
+  return invoke<AssessEmailBatchResponseV1>("assess_email_batch_local", { request });
+}
+
+/** Local-only topic classification. Raw email excerpts stay on localhost. */
+export async function classifyMailTopicsLocal(
+  request: ClassifyMailTopicsRequestV1,
+): Promise<ClassifyMailTopicsResponseV1> {
+  if (!isTauriRuntime()) {
+    return {
+      schema: "seemless.mail_topic_relevance.v1",
+      status: "unavailable",
+      provider: "ollama",
+      model: request.model ?? "",
+      classifications: [],
+      warnings: ["Local Mail topic classification is available only inside the Tauri desktop runtime."],
+      latencyMs: 0,
+      calibratedConfidenceAvailable: false,
+    };
+  }
+  return invoke<ClassifyMailTopicsResponseV1>("classify_mail_topics_local", { request });
 }
 
 /** Starts a streaming local generation; chunks arrive via onGenerationChunk. */

@@ -1,0 +1,40 @@
+Project leads return to work and find the truth split across mail, calendars,
+files, and browser pages. Finding one item is easy. Understanding what changed,
+what conflicts, what is still missing, and what needs a decision is not.
+
+This is Adaptive Surface's Build Week Project Catch-Up. I ask it to catch me up
+on Demo Project, identify what changed and what needs my decision, then draft
+the response. Judge mode uses explicit fictional data. It needs no account or
+device permission and does not access Mail, Calendar, local files, connected
+accounts, native providers, or external action adapters.
+
+The workspace appears immediately. Five fictional records arrive across mail,
+calendar, file, and browser context. Instead of producing a generic summary,
+the typed builder carries source identities into every factual claim. It finds
+the conflict between Friday, July seventeenth and Monday, July twentieth. It
+identifies the missing Legal response, separates evidence from inference, and
+shows the recommended next action without smoothing over uncertainty.
+
+I turn that into a reply and ask for a Friday follow-up. The source rail stays
+visible, the brief remains pinned, and the center becomes an editable reply. I
+can change the wording without losing the evidence. There is deliberately no
+Send action in judge mode.
+
+The reminder appears as an exact preview tied to one revision. I can deny it or
+approve the simulation. I will approve. The receipt states that no reminder was
+created. Executed is false. Mail, calendar, reminders, files, and network are
+all false. A suggestion never gains execution merely because it appeared in
+the interface.
+
+Adaptive Surface existed before Build Week, so we recorded the baseline and
+separated prior work from this extension. Codex implemented the typed
+contracts, pure state transitions, interface, regression tests, privacy gate,
+and browser quality checks. The broad plan was challenged independently by
+Codex and Claude Fable Five, then reconciled into this one vertical slice. The
+final submission will name the exact verified GPT Five point Six development
+session once its required evidence is captured.
+
+The result is one grounded path from scattered context to a decision, an
+editable reply, and a safe next action. Today the demonstration is deterministic
+and fictional. The same contracts are designed for explicit, user-approved
+local sources next.

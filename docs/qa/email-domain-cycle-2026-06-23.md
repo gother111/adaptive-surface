@@ -2,7 +2,7 @@
 
 ## Current Manual QA State
 
-- Source journey file: `/Users/pavlosamoshko/Downloads/voice_first_user_journeys_master_9000.md`
+- Source journey file: `<local-workflow-atlas>/voice_first_user_journeys_master_9000.md`
 - Workbook: `docs/qa/adaptive-surface-user-stories.xlsx`
 - Sheet: `Email Manual 9000`
 - Queue: `docs/qa/email-domain-journey-test-queue.json`

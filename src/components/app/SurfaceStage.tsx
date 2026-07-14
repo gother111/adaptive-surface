@@ -1,5 +1,5 @@
 import { Command } from "lucide-react";
-import { m } from "motion/react";
+import * as m from "motion/react-m";
 import { Presence } from "@/components/motion/Presence";
 import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
 import { SurfaceRenderer } from "@/surfaces/SurfaceRenderer";

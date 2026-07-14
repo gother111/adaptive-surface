@@ -183,7 +183,7 @@ async function runDailyWorkflow(utterances: string[]) {
   for (const utterance of utterances) {
     const foundation = routeFoundationCommand(utterance);
     if (foundation) {
-      const result = await runFoundationCommand(foundation, session, memory);
+      const result = await runFoundationCommand(foundation, session, memory, { appleAppBridgeEnabled: true });
       memory = result.memory;
       session = applyWorkspacePatches(session, result.patches);
       continue;

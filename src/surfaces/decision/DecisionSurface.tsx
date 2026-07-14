@@ -40,12 +40,10 @@ export function DecisionSurface({ config }: DecisionSurfaceProps) {
         ))}
       </StaggerGroup>
 
-      <div className="m3-legacy-hero p-5">
-        <p className="text-sm leading-6 text-primary">
-          No outside action runs from this surface until you choose an option and approve the
-          exact next step.
-        </p>
-      </div>
+      <p className="surface-row p-4 text-sm leading-6 text-muted-foreground">
+        No outside action runs from this surface until you choose an option and approve the exact
+        next step.
+      </p>
     </div>
   );
 }

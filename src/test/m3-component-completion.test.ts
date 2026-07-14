@@ -28,7 +28,13 @@ describe("M3 component completion", () => {
     }
 
     expect(styles).not.toContain("transition: all");
-    expect(styles).not.toContain("linear-gradient");
+    expect(styles).toContain("--cosmic-blue: #0175ff");
+    expect(styles).toContain("--cosmic-amber: #ffac0a");
+    expect(styles).toContain("--cosmic-champagne: #ffcd7d");
+    expect(styles).toContain(".cosmic-ambient");
+    expect(styles).toContain("prefers-reduced-transparency: reduce");
+    expect(styles).not.toContain("framerusercontent.com");
+    expect(source("src/components/app/AppShell.tsx")).toContain("data-atmosphere={atmosphere}");
   });
 
   it("routes product notices through the taxonomy boundary", () => {
@@ -48,7 +54,9 @@ describe("M3 component completion", () => {
     expect(source("src/surfaces/search/EvidenceDrawer.tsx")).toContain("m3-side-sheet");
     expect(source("src/surfaces/onboarding/PermissionCard.tsx")).toContain("m3-permission-card");
     expect(source("src/surfaces/settings/SettingsSurface.tsx")).toContain("m3-settings-surface");
-    expect(source("src/surfaces/brief/BriefSurface.tsx")).toContain("m3-shimmer");
-    expect(source("src/surfaces/adaptive/AdaptiveSurface.tsx")).toContain("m3-legacy-hero");
+    expect(source("src/surfaces/brief/BriefSurface.tsx")).not.toContain("m3-shimmer");
+    expect(source("src/surfaces/brief/BriefSurface.tsx")).not.toContain("Live activity");
+    expect(source("src/surfaces/adaptive/AdaptiveSurface.tsx")).not.toContain("m3-legacy-hero");
+    expect(source("src/surfaces/adaptive/AdaptiveSurface.tsx")).toContain("Activity details");
   });
 });

@@ -101,25 +101,17 @@ export const SafeFallback = memo(function SafeFallback({ node }: SurfaceComponen
 
 function SurfaceFrame({ node, children }: SurfaceComponentRenderProps) {
   const props = node.props as SurfaceFrameProps;
+  const statusLabel = props.statusLabel ?? (node.streaming ? "Building surface" : "Surface ready");
+  const showStatus = node.streaming || !["surface ready", "ready", "available", "complete"].includes(statusLabel.toLowerCase());
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-5 px-6 py-7 lg:px-8">
-      <div className="glass-panel rounded-xl p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            {props.eyebrow ? (
-              <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.16em] text-primary">
-                <Sparkles className="size-3.5" />
-                {props.eyebrow}
-              </div>
-            ) : null}
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <CircleDashed className={cn("size-4", node.streaming ? "animate-spin text-primary" : "text-muted-foreground")} />
-              {props.statusLabel ?? (node.streaming ? "Building surface" : "Surface ready")}
-            </div>
-          </div>
+      {showStatus ? (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
+          <CircleDashed className={cn("size-4", node.streaming ? "animate-spin text-primary" : "text-muted-foreground")} />
+          {statusLabel}
         </div>
-      </div>
+      ) : null}
       {children}
     </div>
   );

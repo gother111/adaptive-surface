@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { m } from "motion/react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import * as m from "motion/react-m";
+import { useReducedMotion } from "motion/react";
 import {
   BadgeAlert,
   BrainCircuit,
@@ -19,7 +20,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Presence } from "@/components/motion/Presence";
-import { getMotionPresetVariants } from "@/components/motion/presets";
+import { createMotionTransition, getMotionPresetVariants } from "@/components/motion/presets";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IndexingProgress } from "@/components/context/IndexingProgress";
@@ -61,9 +62,16 @@ import {
   loadLocalContextPreview,
 } from "@/lib/context-api";
 import { isTauriRuntime } from "@/lib/tauri";
+import { createLatestRequestGuard } from "@/lib/latest-request-guard";
 import { productErrorMessage } from "@/lib/product-feedback";
+import {
+  LOCAL_INTELLIGENCE_PRESETS,
+  isSelectableRoutingModelId,
+  selectGenerationModelId,
+  selectRoutingModelId,
+} from "@/model-intent/model-intent-routing";
 import { SurfaceHeader } from "@/surfaces/shared/SurfaceHeader";
-import { useSurfaceStore } from "@/stores/useSurfaceStore";
+import { useSurfaceStore, type AppleContextRequestToken } from "@/stores/useSurfaceStore";
 import type {
   AppleCalendarEvent,
   AppleContextBundle,
@@ -73,7 +81,11 @@ import type {
   ExternalAuthRequirement,
   LocalContextPreview,
 } from "@/types/context";
-import type { ContextSourceConfig, SurfaceConfig } from "@/types/surface";
+import type {
+  ContextSourceConfig,
+  LocalIntelligencePreset,
+  SurfaceConfig,
+} from "@/types/surface";
 
 interface SettingsSurfaceProps {
   config: SurfaceConfig;
@@ -81,20 +93,71 @@ interface SettingsSurfaceProps {
 
 type LoadState = "idle" | "loading" | "success" | "error";
 
+export async function loadApplePreviewForSettings(
+  token: AppleContextRequestToken,
+  boundary: {
+    load: () => Promise<AppleContextBundle>;
+    isCurrent: (requestToken: AppleContextRequestToken) => boolean;
+    commit: (bundle: AppleContextBundle, requestToken: AppleContextRequestToken) => void;
+  },
+) {
+  const preview = await boundary.load();
+  if (!boundary.isCurrent(token)) {
+    return null;
+  }
+  boundary.commit(preview, token);
+  return boundary.isCurrent(token) ? preview : null;
+}
+
+const LOCAL_INTELLIGENCE_PRESET_COPY: Record<
+  LocalIntelligencePreset,
+  { description: string; detail: string }
+> = {
+  precision: {
+    description: "Best measured routing quality",
+    detail: "BF16 specialist with qwen3.5:27b drafting.",
+  },
+  responsive: {
+    description: "Qualification-gated response profile",
+    detail: "No smaller candidate matched Precision. Safely using the BF16 router with qwen3.5:27b drafting.",
+  },
+};
+
+const SETTINGS_CATEGORIES = [
+  { id: "essentials", label: "Essentials" },
+  { id: "context-privacy", label: "Context & privacy" },
+  { id: "advanced", label: "Advanced" },
+] as const;
+
+type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number]["id"];
+
 export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const settings = useSurfaceStore((state) => state.settings);
   const updateSettings = useSurfaceStore((state) => state.updateSettings);
   const setActiveSurface = useSurfaceStore((state) => state.setActiveSurface);
+  const beginAppleContextRequest = useSurfaceStore((state) => state.beginAppleContextRequest);
+  const isAppleContextRequestCurrent = useSurfaceStore((state) => state.isAppleContextRequestCurrent);
   const setAppleContextBundle = useSurfaceStore((state) => state.setAppleContextBundle);
   const modelRouting = useSurfaceStore((state) => state.modelRouting);
   const refreshLocalModelStatus = useSurfaceStore((state) => state.refreshLocalModelStatus);
   const voiceProvider = useSurfaceStore((state) => state.voiceProvider);
   const voiceError = useSurfaceStore((state) => state.voiceError);
   const desktopRuntime = isTauriRuntime();
+  const reducedMotion = useReducedMotion() === true;
+  const presetSelectionTransition = useMemo(() => createMotionTransition("local-expand"), []);
+  const contentUpdateVariants = useMemo(() => getMotionPresetVariants("content-update"), []);
+  const localContextConfigured =
+    settings.trustedFileRoots.some((path) => path.trim().length > 0) ||
+    settings.personalFileIndexPath.trim().length > 0;
+  const localContextConfigurationKey = JSON.stringify([
+    settings.trustedFileRoots,
+    settings.personalFileIndexPath,
+  ]);
 
   const [localPreview, setLocalPreview] = useState<LocalContextPreview | null>(null);
   const [localState, setLocalState] = useState<LoadState>("idle");
   const [localError, setLocalError] = useState<string | null>(null);
+  const [localPreviewRequests] = useState(createLatestRequestGuard);
 
   const [applePreview, setApplePreview] = useState<AppleContextBundle | null>(null);
   const [appleState, setAppleState] = useState<LoadState>("idle");
@@ -132,15 +195,20 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const [semanticActionSourceId, setSemanticActionSourceId] = useState<string | null>(null);
   const [semanticModelInput, setSemanticModelInput] = useState("nomic-embed-text");
   const [semanticModelAction, setSemanticModelAction] = useState(false);
-  const contentUpdateVariants = getMotionPresetVariants("content-update");
+  const [activeCategory, setActiveCategory] = useState<SettingsCategory>("essentials");
+  const [pendingContextTarget, setPendingContextTarget] = useState<SourceHealthSettingsTargetId | null>(null);
 
   useEffect(() => {
-    void refreshLocalPreview();
+    localPreviewRequests.invalidate();
+    setLocalPreview(null);
+    setLocalState("idle");
+    setLocalError(null);
     void refreshAuthRequirements();
     void refreshLocalModelStatus();
-    // We want this to refresh only when the configured roots or index path change.
+    return () => localPreviewRequests.invalidate();
+    // Local paths are read only after the user explicitly requests a preview.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.personalFileIndexPath, settings.trustedFileRoots.join("|")]);
+  }, [localContextConfigurationKey]);
 
   useEffect(() => {
     void refreshContextFabricSources();
@@ -154,6 +222,14 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   }, []);
 
   useEffect(() => {
+    if (!settings.appleScriptEnabled) {
+      setApplePreview(null);
+      setAppleState("idle");
+      setAppleError(null);
+    }
+  }, [settings.appleScriptEnabled]);
+
+  useEffect(() => {
     if (typeof window === "undefined") {
       return;
     }
@@ -164,47 +240,95 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     }
   }, []);
 
-  function jumpToContextSourceTarget(targetId: SourceHealthSettingsTargetId) {
-    if (typeof window !== "undefined") {
-      window.location.hash = targetId;
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      pendingContextTarget === null ||
+      activeCategory !== settingsCategoryForContextTarget(pendingContextTarget)
+    ) {
+      return;
     }
 
-    window.requestAnimationFrame(() => {
-      const target = document.getElementById(targetId);
+    const animationFrame = window.requestAnimationFrame(() => {
+      const target = document.getElementById(pendingContextTarget);
       target?.scrollIntoView({ behavior: "smooth", block: "start" });
       if (target instanceof HTMLElement) {
         target.focus({ preventScroll: true });
       }
+      if (window.location.hash === `#${pendingContextTarget}`) {
+        window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+      }
+      setPendingContextTarget(null);
     });
+
+    return () => window.cancelAnimationFrame(animationFrame);
+  }, [activeCategory, pendingContextTarget]);
+
+  function jumpToContextSourceTarget(targetId: SourceHealthSettingsTargetId) {
+    if (typeof window !== "undefined") {
+      window.location.hash = targetId;
+    }
+    setActiveCategory(settingsCategoryForContextTarget(targetId));
+    setPendingContextTarget(targetId);
   }
 
   async function refreshLocalPreview() {
+    const requestToken = localPreviewRequests.begin();
+
+    if (!localContextConfigured) {
+      setLocalPreview(null);
+      setLocalState("idle");
+      setLocalError(null);
+      return;
+    }
+
     setLocalState("loading");
     setLocalError(null);
 
     try {
       const preview = await loadLocalContextPreview(
-        settings.trustedFileRoots,
+        [...settings.trustedFileRoots],
         settings.personalFileIndexPath,
       );
+      if (!localPreviewRequests.isCurrent(requestToken)) {
+        return;
+      }
       setLocalPreview(preview);
       setLocalState("success");
     } catch (error) {
+      if (!localPreviewRequests.isCurrent(requestToken)) {
+        return;
+      }
       setLocalState("error");
       setLocalError(productErrorMessage("settings: local context", error, "Local context could not be loaded. Try again."));
     }
   }
 
   async function refreshApplePreview() {
+    const requestToken = beginAppleContextRequest();
+    if (!requestToken) {
+      setAppleState("idle");
+      setAppleError("Enable Apple app bridge before reading Calendar, Notes, or Mail previews.");
+      return;
+    }
     setAppleState("loading");
     setAppleError(null);
 
     try {
-      const preview = await loadAppleContextBundle();
+      const preview = await loadApplePreviewForSettings(requestToken, {
+        load: loadAppleContextBundle,
+        isCurrent: isAppleContextRequestCurrent,
+        commit: setAppleContextBundle,
+      });
+      if (!preview) {
+        return;
+      }
       setApplePreview(preview);
-      setAppleContextBundle(preview);
       setAppleState("success");
     } catch (error) {
+      if (!isAppleContextRequestCurrent(requestToken)) {
+        return;
+      }
       setAppleState("error");
       setAppleError(productErrorMessage("settings: Apple context", error, "Apple app context could not be loaded. Try again."));
     }
@@ -489,17 +613,75 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   }
 
   const generationModels = modelRouting.localModel?.models.filter((model) => model.canGenerate) ?? [];
-  const selectedGenerationModel = generationModels.some((model) => model.name === settings.localModelId)
-    ? settings.localModelId
-    : modelRouting.localModel?.preferredModel ?? "";
+  const routingModels = generationModels.filter((model) => isSelectableRoutingModelId(model.name));
+  const activePreset = LOCAL_INTELLIGENCE_PRESETS[settings.localIntelligencePreset];
+  const effectiveRoutingModel = modelRouting.localModel
+    ? selectRoutingModelId(
+        settings.routingModelId,
+        modelRouting.localModel,
+        settings.localIntelligencePreset,
+      )
+    : settings.routingModelId;
+  const effectiveGenerationModel = modelRouting.localModel
+    ? selectGenerationModelId(
+        settings.generationModelId,
+        modelRouting.localModel,
+        settings.localIntelligencePreset,
+      )
+    : settings.generationModelId;
+  const routingSelectionUnavailable = Boolean(
+    settings.routingModelId && !routingModels.some((model) => model.name === settings.routingModelId),
+  );
+  const generationSelectionUnavailable = Boolean(
+    settings.generationModelId && !generationModels.some((model) => model.name === settings.generationModelId),
+  );
+  const automaticRoutingFallback = Boolean(
+    !settings.routingModelId &&
+    modelRouting.localModel?.reachable &&
+    effectiveRoutingModel &&
+    effectiveRoutingModel !== activePreset.routingModelIds[0],
+  );
+  const automaticGenerationFallback = Boolean(
+    !settings.generationModelId &&
+    modelRouting.localModel?.reachable &&
+    effectiveGenerationModel &&
+    effectiveGenerationModel !== activePreset.generationModelIds[0],
+  );
+  const qualificationFallback = Boolean(
+    !settings.routingModelId && activePreset.qualificationState === "fallback",
+  );
+  const checkingModels = modelRouting.statusChecking;
+  const activeCategoryLabel = SETTINGS_CATEGORIES.find((category) => category.id === activeCategory)?.label ?? "Settings";
 
   return (
     <div className="m3-settings-surface mx-auto flex h-[calc(100vh-13rem)] max-w-6xl flex-col gap-8 overflow-y-auto px-8 pb-8 pt-8">
       <SurfaceHeader title={config.title} subtitle={config.subtitle} status={config.streamStatus} />
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <section className="surface-panel p-5">
-          <div className="flex items-center justify-between gap-3">
+      <nav aria-label="Settings categories" className="flex flex-wrap gap-1">
+        {SETTINGS_CATEGORIES.map((category) => (
+          <Button
+            key={category.id}
+            type="button"
+            size="sm"
+            variant={activeCategory === category.id ? "secondary" : "ghost"}
+            aria-pressed={activeCategory === category.id}
+            aria-controls="settings-category-panel"
+            onClick={() => setActiveCategory(category.id)}
+          >
+            {category.label}
+          </Button>
+        ))}
+      </nav>
+
+      {activeCategory === "essentials" ? (
+        <div
+          id="settings-category-panel"
+          role="region"
+          aria-label={`${activeCategoryLabel} settings`}
+          className="grid gap-4 xl:grid-cols-2"
+        >
+          <section className="surface-panel p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <Network className="size-5 text-primary" />
               <h4 className="text-sm font-semibold">Local intelligence</h4>
@@ -514,40 +696,155 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
           </div>
           <div className="mt-4 surface-subpanel p-4">
             <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                <BrainCircuit className="size-4 text-primary" />
-                {selectedGenerationModel || "No generation model yet"}
+              <div>
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <BrainCircuit className="size-4 text-primary" />
+                  Local model roles
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Routing: {effectiveRoutingModel || "not ready"} · Drafting: {effectiveGenerationModel || "not ready"}
+                </p>
               </div>
               <Button
                 type="button"
                 size="sm"
                 variant="secondary"
                 onClick={() => void refreshLocalModelStatus()}
+                disabled={checkingModels}
+                aria-busy={checkingModels}
               >
-                <RefreshCw />
-                Check
+                <RefreshCw className={checkingModels ? "animate-spin" : undefined} />
+                {checkingModels ? "Checking" : "Check"}
               </Button>
             </div>
-            <p className="mt-3 text-sm leading-6 text-muted-foreground">
+            <p className="mt-3 text-sm leading-6 text-muted-foreground" role="status" aria-live="polite">
               {modelRouting.localModel?.message ??
                 "Ollama powers intent refinement and drafting fully on this Mac. This 32 GB setup recommends qwen3.5:27b."}
             </p>
-            {generationModels.length ? (
-              <div className="mt-3 space-y-2">
-                <Label htmlFor="local-model">Model for routing + drafting</Label>
-                <select
-                  id="local-model"
-                  className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm"
-                  value={selectedGenerationModel ?? ""}
-                  onChange={(event) => updateSettings({ localModelId: event.target.value || null })}
+            <fieldset className="mt-4 space-y-3" aria-describedby="local-intelligence-preset-help">
+              <legend className="text-sm font-medium">Runtime preset</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(Object.keys(LOCAL_INTELLIGENCE_PRESETS) as LocalIntelligencePreset[]).map((preset) => {
+                  const selected = settings.localIntelligencePreset === preset;
+                  const definition = LOCAL_INTELLIGENCE_PRESETS[preset];
+                  const copy = LOCAL_INTELLIGENCE_PRESET_COPY[preset];
+                  return (
+                    <m.label
+                      key={preset}
+                      htmlFor={`local-intelligence-preset-${preset}`}
+                      className={`relative isolate flex cursor-pointer gap-3 overflow-hidden rounded-lg border px-3 py-3 transition-colors ${
+                        selected
+                          ? "border-primary/60"
+                          : "border-border/70 bg-background/35 hover:border-primary/35"
+                      }`}
+                    >
+                      {selected ? (
+                        <m.span
+                          aria-hidden="true"
+                          className="absolute inset-0 -z-10 bg-primary/10"
+                          layoutId={reducedMotion ? undefined : "local-intelligence-preset-selection"}
+                          initial={reducedMotion ? { opacity: 0 } : false}
+                          animate={{ opacity: 1 }}
+                          transition={reducedMotion ? { duration: 0.12 } : presetSelectionTransition}
+                        />
+                      ) : null}
+                      <input
+                        id={`local-intelligence-preset-${preset}`}
+                        type="radio"
+                        name="local-intelligence-preset"
+                        value={preset}
+                        checked={selected}
+                        onChange={() => updateSettings({ localIntelligencePreset: preset })}
+                        className="mt-0.5 size-4 shrink-0 accent-primary"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold">{definition.label}</span>
+                        <span className="mt-0.5 block text-xs text-foreground">{copy.description}</span>
+                        <span className="mt-1 block text-xs leading-5 text-muted-foreground">{copy.detail}</span>
+                      </span>
+                    </m.label>
+                  );
+                })}
+              </div>
+              <p id="local-intelligence-preset-help" className="text-xs leading-5 text-muted-foreground">
+                Presets choose automatic local models only. Typed capability guards, detail-preservation checks,
+                and explicit approval gates stay identical in both modes. Only promoted routing models can be
+                selected below; a manual role choice overrides its preset default.
+              </p>
+            </fieldset>
+            <Presence initial={false}>
+              {qualificationFallback ? (
+                <m.p
+                  key="responsive-qualification-fallback"
+                  className="mt-3 rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-xs leading-5 text-foreground"
+                  role="status"
+                  variants={contentUpdateVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
                 >
-                  {generationModels.map((model) => (
-                    <option key={model.name} value={model.name}>
-                      {model.name}
-                      {model.parameterSize ? ` (${model.parameterSize})` : ""}
+                  Responsive qualification fallback: no smaller routing candidate matched Precision on both the
+                  39-case pilot and the 201-case adversarial suite. Seemless is using the promoted BF16 Precision
+                  router without weakening schemas, preservation checks, or approval gates.
+                </m.p>
+              ) : null}
+            </Presence>
+            {generationModels.length ? (
+              <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="routing-model">Routing specialist</Label>
+                  <select
+                    id="routing-model"
+                    className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm"
+                    value={settings.routingModelId ?? ""}
+                    onChange={(event) => updateSettings({ routingModelId: event.target.value || null })}
+                  >
+                    <option value="">
+                      Automatic{effectiveRoutingModel ? ` (${effectiveRoutingModel})` : ""}
                     </option>
-                  ))}
-                </select>
+                    {routingSelectionUnavailable ? (
+                      <option value={settings.routingModelId ?? ""}>
+                        {settings.routingModelId} (unavailable)
+                      </option>
+                    ) : null}
+                    {routingModels.map((model) => (
+                      <option key={model.name} value={model.name}>
+                        {model.name}
+                        {model.parameterSize ? ` (${model.parameterSize})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    Produces a typed routing hint. It cannot execute an action.
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="generation-model">Drafting model</Label>
+                  <select
+                    id="generation-model"
+                    className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm"
+                    value={settings.generationModelId ?? ""}
+                    onChange={(event) => updateSettings({ generationModelId: event.target.value || null })}
+                  >
+                    <option value="">
+                      Automatic{effectiveGenerationModel ? ` (${effectiveGenerationModel})` : ""}
+                    </option>
+                    {generationSelectionUnavailable ? (
+                      <option value={settings.generationModelId ?? ""}>
+                        {settings.generationModelId} (unavailable)
+                      </option>
+                    ) : null}
+                    {generationModels.map((model) => (
+                      <option key={model.name} value={model.name}>
+                        {model.name}
+                        {model.parameterSize ? ` (${model.parameterSize})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    Writes reviewable surface text; nothing is sent automatically.
+                  </p>
+                </div>
               </div>
             ) : modelRouting.localModel?.reachable ? (
               <p className="mt-3 rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-sm text-foreground">
@@ -555,8 +852,27 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
                 routing and drafting.
               </p>
             ) : null}
+            {routingSelectionUnavailable || generationSelectionUnavailable ? (
+              <p className="mt-3 rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-xs leading-5 text-foreground" role="status">
+                A saved manual model is unavailable or not qualified for its role. Seemless is using the safest
+                available automatic fallback for this session without changing your saved override.
+              </p>
+            ) : automaticRoutingFallback || automaticGenerationFallback ? (
+              <p className="mt-3 rounded-md border border-border/70 bg-background/35 px-3 py-2 text-xs leading-5 text-muted-foreground" role="status">
+                The preferred {settings.localIntelligencePreset === "responsive" ? "Responsive" : "Precision"}
+                {automaticRoutingFallback && automaticGenerationFallback
+                  ? " routing and drafting models are"
+                  : automaticRoutingFallback
+                    ? " routing model is"
+                    : " drafting model is"} unavailable. Using {effectiveRoutingModel || "no routing model"} for
+                routing and {effectiveGenerationModel || "no drafting model"} for drafting.
+              </p>
+            ) : null}
             <div className="mt-3 flex flex-wrap gap-2">
+              <Badge variant="secondary">Preset: {activePreset.label}</Badge>
               <Badge variant="outline">{modelRouting.localModel?.baseUrl ?? "http://127.0.0.1:11434"}</Badge>
+              {effectiveRoutingModel ? <Badge variant="outline">Routing: {effectiveRoutingModel}</Badge> : null}
+              {effectiveGenerationModel ? <Badge variant="outline">Drafting: {effectiveGenerationModel}</Badge> : null}
               {modelRouting.localModel?.embeddingReady ? <Badge variant="outline">Embeddings ready</Badge> : null}
               <Badge variant="outline">Runtime: {modelRouting.phase}</Badge>
               {modelRouting.lastRefinement ? (
@@ -573,10 +889,10 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
             checked={settings.modelIntentRoutingEnabled}
             onCheckedChange={(checked) => updateSettings({ modelIntentRoutingEnabled: checked })}
           />
-        </section>
+          </section>
 
-        <section className="surface-panel p-5">
-          <div className="flex items-center justify-between gap-3">
+          <section className="surface-panel p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <Mic2 className="size-5 text-primary" />
               <h4 className="text-sm font-semibold">Voice</h4>
@@ -605,9 +921,18 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               on-device recognition is supported. ⌘⇧Space toggles listening.
             </p>
           )}
-        </section>
+          </section>
+        </div>
+      ) : null}
 
-        <section className="surface-panel p-5">
+      {activeCategory === "context-privacy" ? (
+        <div
+          id="settings-category-panel"
+          role="region"
+          aria-label={`${activeCategoryLabel} settings`}
+          className="grid gap-4 xl:grid-cols-2"
+        >
+          <section className="surface-panel p-5">
           <div className="flex items-center gap-3">
             <KeyRound className="size-5 text-primary" />
             <h4 className="text-sm font-semibold">Permissions</h4>
@@ -622,11 +947,18 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
             label="Apple app bridge"
             description="Required for local read-only Calendar, Notes, and Mail previews through a narrow allowlisted bridge."
             checked={settings.appleScriptEnabled}
-            onCheckedChange={(checked) => updateSettings({ appleScriptEnabled: checked })}
+            onCheckedChange={(checked) => {
+              updateSettings({ appleScriptEnabled: checked });
+              if (!checked) {
+                setApplePreview(null);
+                setAppleState("idle");
+                setAppleError(null);
+              }
+            }}
           />
-        </section>
+          </section>
 
-        <section className="surface-panel p-5">
+          <section className="surface-panel p-5">
           <div className="flex items-center gap-3">
             <FolderCog className="size-5 text-primary" />
             <h4 className="text-sm font-semibold">Local file context</h4>
@@ -637,6 +969,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
             <Input
               id="indexPath"
               value={settings.personalFileIndexPath}
+              placeholder="Optional path selected by the user"
               onChange={(event) => updateSettings({ personalFileIndexPath: event.target.value })}
             />
           </div>
@@ -644,18 +977,36 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
           <div className="mt-5 surface-subpanel p-4">
             <p className="text-sm font-medium">Trusted folders</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              {settings.trustedFileRoots.map((path) => (
-                <Badge key={path} variant="secondary" className="bg-surface-2 text-foreground">
-                  {path}
-                </Badge>
-              ))}
+              {settings.trustedFileRoots.length ? (
+                settings.trustedFileRoots.map((path) => (
+                  <Badge key={path} variant="secondary" className="bg-surface-2 text-foreground">
+                    {path}
+                  </Badge>
+                ))
+              ) : (
+                <p className="text-sm text-muted-foreground">No trusted folders selected.</p>
+              )}
             </div>
-            <div className="mt-4 flex items-center gap-3">
+            <p className="mt-2 text-xs text-muted-foreground">
+              Folder grants remain managed by the existing Context Map access boundary.
+            </p>
+            <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full sm:w-auto"
+                onClick={() => setActiveSurface("context-map")}
+              >
+                <MapIcon />
+                Open Context Map
+              </Button>
               <Button
                 type="button"
                 size="sm"
+                className="w-full sm:w-auto"
                 onClick={() => void refreshLocalPreview()}
-                disabled={localState === "loading"}
+                disabled={!localContextConfigured || localState === "loading"}
               >
                 <RefreshCw className={localState === "loading" ? "animate-spin" : undefined} />
                 Refresh local context
@@ -664,17 +1015,137 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
             </div>
             {localError ? <p className="mt-3 text-sm text-destructive">{localError}</p> : null}
           </div>
-        </section>
-      </div>
+          </section>
 
-      <section className="surface-panel p-5">
+          <section className="surface-panel p-5 xl:col-span-2">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <ShieldCheck className="mt-0.5 size-5 text-primary" />
+                <div>
+                  <h4 className="text-sm font-semibold">Connected sources</h4>
+                  <p className="text-sm text-muted-foreground">
+                    Review and remove the metadata access you have granted.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button type="button" variant="secondary" size="sm" onClick={() => setActiveSurface("context-map")}>
+                  <MapIcon />
+                  Open Context Map
+                </Button>
+                {desktopRuntime ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void refreshContextFabricSources()}
+                    disabled={fabricState === "loading"}
+                  >
+                    <RefreshCw className={fabricState === "loading" ? "animate-spin" : undefined} />
+                    Refresh access
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            {desktopRuntime ? (
+              <>
+                <Presence>
+                  {fabricError ? (
+                    <m.p
+                      key="context-access-error"
+                      className="mt-4 text-sm text-destructive"
+                      variants={contentUpdateVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                    >
+                      {fabricError}
+                    </m.p>
+                  ) : null}
+                </Presence>
+                <Presence mode="wait">
+                  {fabricSources.length ? (
+                    <m.div
+                      key="context-access-populated"
+                      id="context-source-files"
+                      tabIndex={-1}
+                      className="mt-5 grid gap-4 xl:grid-cols-2"
+                      variants={contentUpdateVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                    >
+                      {fabricSources.map((item) => (
+                        <FabricSourceCard
+                          key={item.source.id}
+                          item={item}
+                          grants={fabricGrants[item.source.id] ?? []}
+                          revokingGrantId={revokingGrantId}
+                          onRevoke={(grantId) => void revokeContextGrant(grantId)}
+                        />
+                      ))}
+                    </m.div>
+                  ) : (
+                    <m.div
+                      key="context-access-empty"
+                      id="context-source-files"
+                      tabIndex={-1}
+                      variants={contentUpdateVariants}
+                      initial="initial"
+                      animate="animate"
+                      exit="exit"
+                    >
+                      <EmptyState body="No Context Fabric sources are registered yet. Open the Context Map to add one." />
+                    </m.div>
+                  )}
+                </Presence>
+              </>
+            ) : (
+              <EmptyState body="Source access controls are available inside the Tauri desktop app." />
+            )}
+          </section>
+        </div>
+      ) : null}
+
+      {activeCategory === "advanced" ? (
+        <div
+          id="settings-category-panel"
+          role="region"
+          aria-label={`${activeCategoryLabel} settings`}
+          className="space-y-8"
+        >
+          <section className="surface-panel p-5">
+            <div className="flex items-start gap-3">
+              <Network className="mt-0.5 size-5 text-primary" />
+              <div>
+                <h4 className="text-sm font-semibold">Local intelligence diagnostics</h4>
+                <p className="text-sm text-muted-foreground">
+                  Runtime details for troubleshooting local routing and drafting.
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Badge variant="outline">{modelRouting.localModel?.baseUrl ?? "http://127.0.0.1:11434"}</Badge>
+              {modelRouting.localModel?.embeddingReady ? <Badge variant="outline">Embeddings ready</Badge> : null}
+              <Badge variant="outline">Runtime: {modelRouting.phase}</Badge>
+              {modelRouting.lastRefinement ? (
+                <Badge variant="outline">
+                  Last routing: {modelRouting.lastRefinement.status}
+                  {modelRouting.lastRefinement.latencyMs !== null ? ` · ${modelRouting.lastRefinement.latencyMs}ms` : ""}
+                </Badge>
+              ) : null}
+            </div>
+          </section>
+
+          <section className="surface-panel p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3">
             <ShieldCheck className="mt-0.5 size-5 text-primary" />
             <div>
-              <h4 className="text-sm font-semibold">Context sources</h4>
+              <h4 className="text-sm font-semibold">Context diagnostics</h4>
               <p className="text-sm text-muted-foreground">
-                Metadata grants for Context Fabric sources detected on this Mac.
+                Source health, indexing, sync, and semantic details for troubleshooting.
               </p>
             </div>
           </div>
@@ -776,42 +1247,6 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               onEmbed={(sourceId) => void embedSourceNow(sourceId)}
             />
 
-            <Presence mode="wait">
-              {fabricSources.length ? (
-                <m.div
-                  key="context-source-files-populated"
-                  id="context-source-files"
-                  tabIndex={-1}
-                  className="mt-5 grid gap-4 xl:grid-cols-2"
-                  variants={contentUpdateVariants}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
-                >
-                  {fabricSources.map((item) => (
-                    <FabricSourceCard
-                      key={item.source.id}
-                      item={item}
-                      grants={fabricGrants[item.source.id] ?? []}
-                      revokingGrantId={revokingGrantId}
-                      onRevoke={(grantId) => void revokeContextGrant(grantId)}
-                    />
-                  ))}
-                </m.div>
-              ) : (
-                <m.div
-                  key="context-source-files-empty"
-                  id="context-source-files"
-                  tabIndex={-1}
-                  variants={contentUpdateVariants}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
-                >
-                  <EmptyState body="No Context Fabric sources are registered yet. Open the Context Map and scan this Mac." />
-                </m.div>
-              )}
-            </Presence>
           </>
         ) : (
           <EmptyState body="Context Fabric source controls are available inside the Tauri desktop app. Browser dev mode does not call native source or grant commands." />
@@ -844,7 +1279,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               <div>
                 <h4 className="text-sm font-semibold">Local context preview</h4>
                 <p className="text-sm text-muted-foreground">
-                  Live scan of your approved local folders plus the personal directory index file.
+                  Preview only the folders and optional index file you explicitly configured.
                 </p>
               </div>
             </div>
@@ -888,7 +1323,11 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               />
             </div>
           ) : (
-            <EmptyState body="Run the local context refresh to inspect your approved folders and personal directory file." />
+            <EmptyState
+              body={localContextConfigured
+                ? "Run the local context refresh to inspect your configured folders and index file."
+                : "Choose a trusted folder or optional index path before loading local context."}
+            />
           )}
         </section>
 
@@ -907,12 +1346,18 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               type="button"
               size="sm"
               onClick={() => void refreshApplePreview()}
-              disabled={appleState === "loading"}
+              disabled={!settings.appleScriptEnabled || appleState === "loading"}
             >
               <RefreshCw className={appleState === "loading" ? "animate-spin" : undefined} />
               Preview Apple apps
             </Button>
           </div>
+
+          {!settings.appleScriptEnabled ? (
+            <p className="mt-4 text-sm text-muted-foreground" role="status">
+              Apple app bridge is off. No Calendar, Notes, or Mail preview will be read.
+            </p>
+          ) : null}
 
           {appleError ? <p className="mt-4 text-sm text-destructive">{appleError}</p> : null}
 
@@ -1033,6 +1478,8 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
           ))}
         </div>
       </section>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1051,7 +1498,7 @@ function SettingToggle({ label, description, checked, onCheckedChange }: Setting
         <p className="text-sm font-medium">{label}</p>
         <p className="mt-1 text-sm leading-5 text-muted-foreground">{description}</p>
       </div>
-      <Switch checked={checked} onCheckedChange={onCheckedChange} />
+      <Switch aria-label={label} checked={checked} onCheckedChange={onCheckedChange} />
     </div>
   );
 }
@@ -1497,12 +1944,6 @@ function FabricSourceCard({
         </Badge>
       </div>
 
-      <div className="mt-4 flex flex-wrap gap-2 text-xs">
-        <Badge variant="outline">Kind: {item.source.kind}</Badge>
-        <Badge variant="outline">Adapter: {item.source.adapter}</Badge>
-        <Badge variant="outline">Health: {item.source.health}</Badge>
-      </div>
-
       <Presence mode="wait">
         {activeGrants.length ? (
           <m.div
@@ -1791,8 +2232,13 @@ function isSourceHealthSettingsTargetId(value: string): value is SourceHealthSet
     value === "context-source-browser" ||
     value === "context-source-calendar" ||
     value === "context-source-photos" ||
-    value === "context-source-graph"
+    value === "context-source-graph" ||
+    value === "context-source-semantic"
   );
+}
+
+function settingsCategoryForContextTarget(targetId: SourceHealthSettingsTargetId): SettingsCategory {
+  return targetId === "context-source-files" ? "context-privacy" : "advanced";
 }
 
 function labelForMode(mode: ContextSourceConfig["accessMode"]) {

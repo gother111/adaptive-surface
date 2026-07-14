@@ -27,7 +27,7 @@ export interface LocalCapabilityDefinition {
 }
 
 export const localCapabilityRegistry: Record<LocalCapabilityId, LocalCapabilityDefinition> = {
-  "apple.mail": definition("apple.mail", "Apple Mail", "AppleScript", "needs-permission", ["read", "list", "search", "draft"], ["show recent emails", "open latest email fully"]),
+  "apple.mail": definition("apple.mail", "Apple Mail", "AppleScript", "needs-permission", ["read", "list", "search", "draft"], ["show recent emails", "find email about Samas", "open latest email fully"]),
   "apple.calendar": definition("apple.calendar", "Apple Calendar", "AppleScript", "needs-permission", ["read", "list", "create"], ["show today's calendar"]),
   "apple.reminders": definition("apple.reminders", "Apple Reminders", "AppleScript", "needs-permission", ["read", "list", "create", "update"], ["show my reminders"]),
   "apple.notes": definition("apple.notes", "Apple Notes", "AppleScript", "needs-permission", ["read", "list", "search", "create", "update"], ["show recent notes", "open latest note fully"]),

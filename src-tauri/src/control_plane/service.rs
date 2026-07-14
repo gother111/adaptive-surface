@@ -11,6 +11,7 @@ use super::repository::{
     ControlPlaneRepository, InMemoryControlPlaneRepository, SqliteControlPlaneRepository,
 };
 use super::scheduler::{SchedulerConfig, SchedulerRun, TaskScheduler};
+use crate::apple::AppleAppBridgeGate;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -20,11 +21,13 @@ pub struct ControlPlaneService {
 }
 
 impl ControlPlaneService {
-    pub fn new_app() -> Result<Self, ControlPlaneError> {
+    pub fn new_app(
+        apple_app_bridge_gate: AppleAppBridgeGate,
+    ) -> Result<Self, ControlPlaneError> {
         let repository = SqliteControlPlaneRepository::open(default_sqlite_path())?;
         Self::new(
             Box::new(repository),
-            Arc::new(AppleMailMetadataProvider),
+            Arc::new(AppleMailMetadataProvider::new(apple_app_bridge_gate)),
             SchedulerConfig::default(),
         )
     }
@@ -32,7 +35,9 @@ impl ControlPlaneService {
     pub fn in_memory() -> Self {
         Self::new(
             Box::new(InMemoryControlPlaneRepository::new()),
-            Arc::new(AppleMailMetadataProvider),
+            Arc::new(AppleMailMetadataProvider::new(
+                AppleAppBridgeGate::default(),
+            )),
             SchedulerConfig::default(),
         )
         .unwrap_or_else(|error| panic!("in-memory control-plane repository should initialize: {}", error.message))

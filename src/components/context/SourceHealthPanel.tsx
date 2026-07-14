@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { m } from "motion/react";
+import * as m from "motion/react-m";
 import { ArrowRight, RefreshCw, ShieldCheck } from "lucide-react";
 import { Presence } from "@/components/motion/Presence";
 import { getMotionPresetVariants } from "@/components/motion/presets";
@@ -83,25 +83,30 @@ export function SourceHealthPanel({
 
   if (variant === "minimal") {
     const lines = snapshot?.lines ?? [];
-    const jumpTarget = (lines.find((line) => line.status !== "off") ?? lines[0])?.targetId;
+    const attentionLine = lines.find((line) => line.status === "attention");
+    const jumpTarget: SourceHealthSettingsTargetId = attentionLine?.targetId ?? "context-source-graph";
+
+    if ((state === "loading" && !snapshot) || (state === "ready" && !attentionLine)) {
+      return null;
+    }
+
     return (
       <button
         type="button"
         onClick={() => {
-          if (jumpTarget && onJumpToSettingsTarget) {
+          if (onJumpToSettingsTarget) {
             onJumpToSettingsTarget(jumpTarget);
           }
         }}
         className="surface-row group flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:border-[var(--m3-outline,var(--border-subtle))]"
-        aria-label="Open context sources"
       >
-        <ShieldCheck className="size-4 shrink-0 text-primary" />
+        <ShieldCheck aria-hidden="true" className="size-4 shrink-0 text-primary" />
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {state === "loading" && !snapshot
-            ? "Checking what the fabric can see…"
-            : summarizeSourceHealthLine(lines)}
+          {state === "error"
+            ? "Context status needs attention"
+            : attentionLine?.summary ?? summarizeSourceHealthLine(lines)}
         </span>
-        <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+        <ArrowRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
       </button>
     );
   }

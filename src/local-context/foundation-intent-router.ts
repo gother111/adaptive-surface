@@ -32,6 +32,7 @@ const LOCAL_CONTEXT_WORDS = [
   "email",
   "emails",
   "mail",
+  "mails",
   "inbox",
   "calendar",
   "schedule",

@@ -10,13 +10,15 @@ mod speech;
 use apple::{
     create_calendar_event, create_note, create_reminder, load_apple_context_bundle,
     load_calendar_events, load_capability_diagnostics, load_mail_messages, load_notes,
-    load_reminders, open_mail_compose, read_mail_message, read_note, search_contacts,
-    update_reminder,
+    fetch_mail_bodies, load_reminders, open_mail_compose, read_mail_message, read_note,
+    scan_mail_page, search_contacts,
+    set_apple_app_bridge_enabled, update_reminder, AppleAppBridgeGate,
 };
 use control_plane::{OperationCommand, RuntimeEventsAfterInput, SubmitObjectiveInput};
 use contextd::PermissionGrantRequest;
 use ollama::{
-    cancel_surface_generation, generate_surface_text, load_local_model_status, refine_intent_local,
+    assess_email_batch_local, cancel_surface_generation, classify_mail_topics_local,
+    generate_surface_text, load_local_model_status, refine_intent_local,
 };
 use speech::{
     speech_poll_events, speech_reset_segment, speech_start_dictation, speech_status,
@@ -343,8 +345,12 @@ fn read_local_file(query: FileReadQuery) -> Result<FileReadResult, String> {
 fn submit_final_utterance(
     app: tauri::AppHandle,
     state: tauri::State<'_, control_plane::ControlPlaneService>,
+    apple_app_bridge_gate: tauri::State<'_, AppleAppBridgeGate>,
     input: SubmitObjectiveInput,
 ) -> Result<control_plane::SubmitObjectiveResponse, String> {
+    if control_plane::is_inbox_triage_utterance(&input.utterance) {
+        apple_app_bridge_gate.ensure_read_enabled()?;
+    }
     state
         .set_event_publisher(Arc::new(control_plane::TauriEventPublisher::new(app)))
         .map_err(|error| error.message)?;
@@ -707,14 +713,17 @@ fn context_search_files(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let control_plane_service = control_plane::ControlPlaneService::new_app()
-        .expect("control-plane SQLite repository should initialize");
+    let apple_app_bridge_gate = AppleAppBridgeGate::default();
+    let control_plane_service =
+        control_plane::ControlPlaneService::new_app(apple_app_bridge_gate.clone())
+            .expect("control-plane SQLite repository should initialize");
     let contextd_service = contextd::ContextdService::new_app()
         .expect("contextd SQLite index should initialize");
 
     tauri::Builder::default()
         .manage(control_plane_service)
         .manage(contextd_service)
+        .manage(apple_app_bridge_gate)
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_shell::init())
@@ -722,10 +731,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             load_local_context_preview,
+            set_apple_app_bridge_enabled,
             load_calendar_events,
             create_calendar_event,
             load_mail_messages,
             read_mail_message,
+            scan_mail_page,
+            fetch_mail_bodies,
             load_notes,
             read_note,
             create_note,
@@ -740,6 +752,8 @@ pub fn run() {
             load_external_auth_requirements,
             load_native_permission_debug,
             load_local_model_status,
+            assess_email_batch_local,
+            classify_mail_topics_local,
             refine_intent_local,
             generate_surface_text,
             cancel_surface_generation,

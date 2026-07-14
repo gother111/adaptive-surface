@@ -1,4 +1,4 @@
-import { Bug, Camera, Crosshair, EyeOff, Hand, MousePointer2, RotateCcw } from "lucide-react";
+import { Bug, Camera, Crosshair, EyeOff, Hand, MousePointer2, RotateCcw, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -15,9 +15,10 @@ const providers: Array<{ id: GazeProviderId; label: string; icon: typeof EyeOff 
 
 interface GazeSettingsPanelProps {
   className?: string;
+  onClose?: () => void;
 }
 
-export function GazeSettingsPanel({ className }: GazeSettingsPanelProps) {
+export function GazeSettingsPanel({ className, onClose }: GazeSettingsPanelProps) {
   const {
     providerId,
     status,
@@ -54,8 +55,22 @@ export function GazeSettingsPanel({ className }: GazeSettingsPanelProps) {
             Local opt-in target focus. Eyes nominate; voice or keyboard acts.
           </p>
         </div>
-        <div className="rounded-full border border-white/10 bg-background/50 px-2 py-1 text-[11px] text-muted-foreground">
-          {status}
+        <div className="flex items-center gap-2">
+          <div className="rounded-full border border-white/10 bg-background/50 px-2 py-1 text-[11px] text-muted-foreground">
+            {status}
+          </div>
+          {onClose ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-11"
+              aria-label="Close gaze controls"
+              onClick={onClose}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          ) : null}
         </div>
       </div>
 

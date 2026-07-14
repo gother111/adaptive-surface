@@ -1,4 +1,6 @@
-import { m, useReducedMotion } from "motion/react";
+import * as m from "motion/react-m";
+import { useReducedMotion } from "motion/react";
+import { lazy, Suspense } from "react";
 import { Presence } from "@/components/motion/Presence";
 import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
 import type { SurfaceConfig } from "@/types/surface";
@@ -7,10 +9,13 @@ import { useSurfaceStore } from "@/stores/useSurfaceStore";
 import { AdaptiveSurface } from "@/surfaces/adaptive/AdaptiveSurface";
 import { ApprovalSurface } from "@/surfaces/approval/ApprovalSurface";
 import { BriefSurface } from "@/surfaces/brief/BriefSurface";
-import { CanvasSurface } from "@/surfaces/canvas/CanvasSurface";
 import { DecisionSurface } from "@/surfaces/decision/DecisionSurface";
 import { OnboardingContextMap } from "@/surfaces/onboarding/OnboardingContextMap";
 import { SettingsSurface } from "@/surfaces/settings/SettingsSurface";
+
+const CanvasSurface = lazy(() => import("@/surfaces/canvas/CanvasSurface").then((module) => ({
+  default: module.CanvasSurface,
+})));
 
 interface SurfaceRendererProps {
   config: SurfaceConfig;
@@ -39,7 +44,11 @@ export function SurfaceRenderer({ config }: SurfaceRendererProps) {
         content = <BriefSurface config={config} />;
         break;
       case "canvas":
-        content = <CanvasSurface config={config} />;
+        content = (
+          <Suspense fallback={<CanvasSurfaceFallback />}>
+            <CanvasSurface config={config} />
+          </Suspense>
+        );
         break;
       case "decision":
         content = <DecisionSurface config={config} />;
@@ -88,5 +97,16 @@ export function SurfaceRenderer({ config }: SurfaceRendererProps) {
         {content}
       </m.div>
     </Presence>
+  );
+}
+
+function CanvasSurfaceFallback() {
+  return (
+    <div className="grid h-[calc(100vh-13rem)] place-items-center bg-canvas-subtle px-8" aria-busy="true">
+      <div className="m3-shimmer surface-subpanel w-full max-w-sm p-5 text-center">
+        <div className="text-sm font-medium">Preparing canvas</div>
+        <div className="mt-2 text-xs text-muted-foreground">Loading the spatial editing tools only when they are needed.</div>
+      </div>
+    </div>
   );
 }

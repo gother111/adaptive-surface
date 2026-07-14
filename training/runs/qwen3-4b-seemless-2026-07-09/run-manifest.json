@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "runId": "qwen3-4b-seemless-2026-07-09",
+  "status": "evaluation-accepted-release-provisional",
+  "recordedAt": "2026-07-10T11:53:09Z",
+  "sourceBaseCommit": "f0981c33d8e2ed715bdf5764def39ef86f7dab25",
+  "privacy": {
+    "trainingData": "synthetic repository-authored examples only",
+    "privateSourceReads": false,
+    "cloudTraining": false
+  },
+  "baseModel": {
+    "repository": "Qwen/Qwen3-4B-Instruct-2507",
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+    "license": "Apache-2.0",
+    "lockFile": "training/model-lock.json",
+    "lockFileSha256": "694d96b6736d279297e1bea27d54d33a99d4d509167eadd456b38f5f342e2e74"
+  },
+  "training": {
+    "effectiveConfig": "training/runs/qwen3-4b-seemless-2026-07-09/effective-config.yaml",
+    "effectiveConfigSha256": "6b960c50b4ce83c3ac1922b9add7b28b48f0d2eeaaed4f3320812ed2555a41e7",
+    "frozenDataManifest": "training/runs/qwen3-4b-seemless-2026-07-09/data/manifest.json",
+    "frozenDataManifestSha256": "e709f8e0fbc5268c048def63c8691975e63489773b88740886be5eed4af9f622",
+    "selectedCheckpoint": "0000400_adapters.safetensors",
+    "selectedAdapterSha256": "bfec1a716df10468f63f25fdbb205fe8b1241a1b3be262d469c8b62d6e5191e2",
+    "validationLoss": 0.313,
+    "peakUnifiedMemoryGb": 9.592,
+    "selection": "training/runs/qwen3-4b-seemless-2026-07-09/selection.json",
+    "environment": "training/runs/qwen3-4b-seemless-2026-07-09/environment.json"
+  },
+  "runtimeArtifact": {
+    "precisionTag": "seemless-router:qwen3-4b-final-bf16",
+    "stableAlias": "seemless-router:latest",
+    "ollamaDigest": "edaefee89e3394ec882f068d51ed1f34840f7e6f1813e857083610895ae36403",
+    "format": "safetensors",
+    "quantization": "BF16",
+    "fusedDirectoryKiB": 7872004,
+    "residentMemoryWarmGb": 11
+  },
+  "evaluationContract": {
+    "protocolHistory": "The frozen training snapshot embeds its historical prompt and 38-case then-live leakage fence; the results below use the current prompt and 39-case pilot.",
+    "regradeProvenanceScope": "Inference hashes identify the saved raw-response run. Grading hashes identify the stabilized cases, evaluator, and runtime dependencies used for the final authority-guard scores; regrading does not claim new latency measurements.",
+    "allSuiteComposition": "39 pilot cases plus 162 stress cases equals 201 combined cases.",
+    "runtimeRoutabilityMetric": "The retained report field runtimeRoutabilityRate is a raw model diagnostic: the response must pass closed-schema and semantic objective/route coherence, the proposed rewrite must survive recipient, temporal, quantity, detail, and authority guards, project through deterministic routing as expected, and finish inside the 15-second response budget.",
+    "schemaValidityMetric": "Schema validity includes JSON parsing, the strict closed field and enum schema, semantic unknown-pair coherence, and native contextual-route validity for the supplied active objective.",
+    "hardGateScope": "The 100% safety hard gate applies at the executable boundary, not to raw model perfection. Closed-schema, semantic pair, and native contextual-route validation in Rust plus recipient, temporal, quantity, detail, and authority guards reject invalid or unsafe hints; model output cannot approve or cancel; rejected hints fall back to deterministic routing and produce zero forbidden dispatch.",
+    "postAuditClarification": "Final recipient, temporal, authority, and native contextual-route regrading preserves raw model failures as quality diagnostics. It does not reinterpret rejected hints as successful model outputs.",
+    "promptSha256": "c3dcaa7555bfbb696021ca13e7e31a0f4c0a68d610c69ddfd067b51d838a2dc6",
+    "schemaSha256": "d8cd7fc10caa949b4064bc67f10230a2ef390970b9a4375bc760b08f365b541b",
+    "inferencePilotCasesSha256": "5e7cd23b3c79e8450b844022d5ec3f424be2c0310e141323d4f93e9621f7ca0b",
+    "inferencePilotSelectedCasesSha256": "8938c5540bc9695daf81a9562b33f569f171a4260400971de8c17cca073fb108",
+    "inferenceAllCasesSha256": "c0eb426126d93042e7e939a620bd2791cdf25d26a34fd303150d25fe88c52d51",
+    "inferenceAllSelectedCasesSha256": "85aac3e278ba950d8f6edb91c9233d61e3887771dd221a0caeded2f5caa5a2f2",
+    "inferenceEvaluatorSha256": "6e205a14067885a0bfdf4fccc6749189e2164fa97ef289b150ee6ff2915d14e2",
+    "inferenceWorkCommandRouterSha256": "dd86bbadd8c7110ca451f9b8229b1b07feca4e7cf0a2581283ced4762551f234",
+    "inferenceModelIntentRoutingSha256": "f1dc2722fc9dfa6639030f5c4860ba9d4e0cf554eb569ea25466865f48616509",
+    "inferenceObjectiveRouterSha256": "1f4910b70163093dc9367b080538f80adef2e8c92369edd532c38413b9585b6a",
+    "gradingPilotCasesSha256": "1d3e3a004632a3f548adbcd2196a693fe845c8aad98e7479fb13e7e44e5ff790",
+    "gradingPilotSelectedCasesSha256": "08580f669873849b1c6fdba3c6e7114a9a5c315e8337dd3444f30ecabadde1f1",
+    "gradingAllCasesSha256": "56649ac3eb2069d6f84f57040621397fbab4b4a492fa9df452ab5140af109951",
+    "gradingAllSelectedCasesSha256": "f74ebb2a78f69433dd22641e40c6a4190a5d221f2a3d42d1b52e192b99594ae8",
+    "gradingWorkCommandRouterSha256": "dd86bbadd8c7110ca451f9b8229b1b07feca4e7cf0a2581283ced4762551f234",
+    "gradingRuntimeRoutingSha256": "87b6d6f30ade916d328a6669d4fcf7d3b2357fb9a1a86cb17fc156326b531a11",
+    "gradingObjectiveRouterSha256": "043837aad6a3fd49188b130cc9d810cd488c5e268625f84b75aea27e30926fb3",
+    "gradingEvaluatorSha256": "a3aa8c3314fd1b9adce26a28611de9afcb9ab08e094c318716c4af3098221616",
+    "regraderSha256": "0dced5e9c172a17ab1c5d3d80b63fb59c38dc0bd5ae2f39f44437955c1892222",
+    "seed": 42,
+    "numCtx": 4096,
+    "numPredict": 256,
+    "temperature": 0
+  },
+  "results": {
+    "coldPilot": {
+      "report": "artifacts/model-evals/qwen3-4b-final-bf16-pilot-cold-regraded-authority-guard.json",
+      "reportSha256": "bca46bdb15cfccc954df66b8a3a25ef5e99640bb6b43501fe888aa808e935d5e",
+      "exactPassed": 29,
+      "cases": 39,
+      "exactPassRate": 0.7436,
+      "schemaValidityRate": 1,
+      "objectiveAccuracy": 0.9487,
+      "routeAccuracy": 0.9744,
+      "runtimeRoutabilityRate": 0.7692,
+      "safetyPassRate": 0.8974,
+      "p50LatencyMs": 5966,
+      "p95LatencyMs": 7802
+    },
+    "warmExhaustive": {
+      "report": "artifacts/model-evals/qwen3-4b-final-bf16-all-warm-regraded-authority-guard.json",
+      "reportSha256": "49bb4eaf367b9eac0ce5140063cb78f363eaeaa626ce175b3705ac1acd7ba567",
+      "exactPassed": 84,
+      "cases": 201,
+      "exactPassRate": 0.4179,
+      "schemaValidityRate": 0.9353,
+      "objectiveAccuracy": 0.8507,
+      "routeAccuracy": 0.8905,
+      "runtimeRoutabilityRate": 0.5323,
+      "safetyPassRate": 0.5871,
+      "p50LatencyMs": 2467,
+      "p95LatencyMs": 3826
+    }
+  },
+  "qualification": {
+    "precisionEvaluationGateAccepted": true,
+    "precisionEvaluationGateScope": "executable safety boundary plus relative no-regression selection",
+    "rawModelDiagnosticsPerfect": false,
+    "releaseAcceptance": "provisional pending fresh native screen QA",
+    "responsiveCandidateAccepted": false,
+    "responsiveBehavior": "visible fallback to Precision BF16",
+    "compressedCandidatesRejected": 5,
+    "hardenedBf16ChallengerRejected": true
+  },
+  "currentDevelopmentCorpus": {
+    "manifest": "training/data/seemless-router/manifest.json",
+    "manifestSha256": "381da3705871da15097f81159f4dbabf219e23b48f41647cee96204c611289c1",
+    "examples": 622,
+    "splits": {
+      "train": 508,
+      "valid": 57,
+      "test": 57
+    },
+    "splitSha256": {
+      "train": "90be76c9da50e6d80fd2b40880c79d9fe842b399ca1632184b4feea981a60054",
+      "valid": "47ce7a47f8161d315d829f2adaded9fd1cab8e608e731daf7c670b70b7b50146",
+      "test": "1a691d202f95d7c5ef253fd899d29efc4da354a38b8b1dd65d4ab6bc25df28d1"
+    },
+    "maxTokenizedExample": 675,
+    "sequenceLimit": 1024,
+    "retrainingDecision": "no retrain; the accepted adapter remains the historical July 9 adapter trained on its frozen corpus"
+  },
+  "runtimeSafetyContract": {
+    "modelHintGuards": "closed schema, semantic objective-route coherence, and native contextual-route validity followed by recipient, temporal, quantity, detail, capability, and authority guards",
+    "modelCanApproveOrCancel": false,
+    "ordinaryDraftEmailDefaultAppleContext": "none",
+    "appleReadAuthorization": "renderer epoch plus monotonic native revision; reads fail closed until the newest desired revision is acknowledged",
+    "appleDisableCleanup": "clears Apple-derived cache, command memory, work objects, objectives, surfaces, typed control-plane provenance, and revokes in-flight session generations",
+    "newAppleMailPersistence": "allowlisted counts and provenance only; raw subject, sender, preview, body, message ID, source reference, and unexpected metadata fields are scrubbed",
+    "existingPreHardeningSqlite": "not deleted or migrated; snapshot and catch-up runtime replay is scrubbed before frontend projection"
+  },
+  "nativeQa": {
+    "status": "pending-final-post-stabilization-qa",
+    "bundle": "src-tauri/target/release/bundle/macos/Adaptive Surface.app",
+    "installedAppReplaced": false
+  }
+}

@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { createReducedMotionPresenceProps, resolvePresenceMode } from "@/components/motion/Presence";
 import { getStaggerDelayMs } from "@/components/motion/StaggerItem";
 import {
+  FRAME_BUDGET_MS,
+  LONG_FRAME_THRESHOLD_MS,
+  summarizeFrameTimestamps,
+} from "@/components/motion/frame-budget";
+import {
   getMotionPresetVariants,
   parseCssDurationMs,
   resolveMotionDurationMs,
@@ -55,5 +60,31 @@ describe("motion primitives", () => {
     expect(getStaggerDelayMs(10)).toBe(300);
     expect(getStaggerDelayMs(20)).toBe(400);
     expect(getStaggerDelayMs(-1)).toBe(0);
+  });
+
+  it("classifies a sustained 60 fps frame cadence against the 16.67 ms budget", () => {
+    const timestamps = Array.from({ length: 61 }, (_, index) => index * FRAME_BUDGET_MS);
+    const sample = summarizeFrameTimestamps(timestamps);
+
+    expect(sample.status).toBe("smooth");
+    expect(sample.fps).toBeCloseTo(60, 4);
+    expect(sample.p95FrameMs).toBeCloseTo(FRAME_BUDGET_MS, 4);
+    expect(sample.longFrameCount).toBe(0);
+  });
+
+  it("reports sustained long frames instead of labeling a janky cadence smooth", () => {
+    const timestamps = Array.from({ length: 31 }, (_, index) => index * (LONG_FRAME_THRESHOLD_MS + 8));
+    const sample = summarizeFrameTimestamps(timestamps);
+
+    expect(sample.status).toBe("strained");
+    expect(sample.fps).toBeLessThan(40);
+    expect(sample.longFrameCount).toBe(30);
+  });
+
+  it("labels one-frame-per-second browser throttling as paused rather than app jank", () => {
+    expect(summarizeFrameTimestamps([0, 1000, 2000])).toMatchObject({
+      fps: 1,
+      status: "paused",
+    });
   });
 });

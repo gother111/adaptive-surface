@@ -14,6 +14,7 @@ export type SurfaceKind =
   | "capability_status"
   | "email_list"
   | "email_detail"
+  | "email_dashboard"
   | "calendar_day"
   | "reminder_list"
   | "notes_list"
@@ -251,6 +252,7 @@ export interface FoundationSurfaceProps {
   detail?: Record<string, unknown>;
   body?: string;
   error?: string | null;
+  provenance?: FoundationSurfaceProvenance;
   permissionHint?: string;
   suggestedNextAction?: string;
   retrieval?: CompiledRetrieval;
@@ -260,6 +262,13 @@ export interface FoundationSurfaceProps {
     preview: Record<string, unknown>;
   };
 }
+
+export type FoundationSurfaceProvenance = {
+  owner: "control_plane";
+  kind: "inbox_triage";
+  source: "apple_mail";
+  sourceCapabilityId: "mail.search" | "artifact.create";
+};
 
 export interface TableFrameProps {
   title: string;

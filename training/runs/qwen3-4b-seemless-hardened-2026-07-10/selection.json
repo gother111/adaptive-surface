@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "selectionSplit": "validation",
+  "validationBatches": 20,
+  "maskPrompt": true,
+  "checkpoints": [
+    {
+      "microbatches": 80,
+      "optimizerUpdates": 10,
+      "validationLoss": 0.845,
+      "perplexity": 2.328
+    },
+    {
+      "microbatches": 160,
+      "optimizerUpdates": 20,
+      "validationLoss": 0.61,
+      "perplexity": 1.84
+    },
+    {
+      "microbatches": 240,
+      "optimizerUpdates": 30,
+      "validationLoss": 0.416,
+      "perplexity": 1.516
+    },
+    {
+      "microbatches": 320,
+      "optimizerUpdates": 40,
+      "validationLoss": 0.328,
+      "perplexity": 1.388
+    },
+    {
+      "microbatches": 400,
+      "optimizerUpdates": 50,
+      "validationLoss": 0.285,
+      "perplexity": 1.33,
+      "selected": true
+    }
+  ],
+  "selectedCheckpoint": "0000400_adapters.safetensors",
+  "selectedAdapterSha256": "db6a47309da4adcd4f49895b2f9793436c75a57d6dd7f8b1a4ee004d49f8260d",
+  "selectionRule": "Lowest masked loss on the 20-batch stratified validation slice; the test split and live suites were not used for checkpoint selection.",
+  "heldOutTest": {
+    "batches": 57,
+    "loss": 0.308,
+    "perplexity": 1.361
+  },
+  "currentCorpusAlignment": {
+    "examples": 622,
+    "splits": "508 train / 57 valid / 57 test",
+    "trainSha256": "90be76c9da50e6d80fd2b40880c79d9fe842b399ca1632184b4feea981a60054",
+    "validSha256": "47ce7a47f8161d315d829f2adaded9fd1cab8e608e731daf7c670b70b7b50146",
+    "testSha256": "1a691d202f95d7c5ef253fd899d29efc4da354a38b8b1dd65d4ab6bc25df28d1",
+    "maxTokenizedExample": "675/1024",
+    "decision": "No retrain; keep this rejected frozen challenger as historical evidence."
+  },
+  "liveQualification": {
+    "status": "rejected",
+    "qualificationProtocol": "final-recipient-temporal-authority-native-contextual-route",
+    "rule": "The challenger must match or improve every champion metric on the frozen pilot before it can enter the 201-case gate.",
+    "report": "artifacts/model-evals/qwen3-4b-hardened-step400-bf16-pilot-cold-regraded-authority-guard.json",
+    "reportSha256": "71f53d8bdef6b5160460281d187522a500fa22396f72b6a75ceb955e48969e93",
+    "champion": {
+      "report": "artifacts/model-evals/qwen3-4b-final-bf16-pilot-cold-regraded-authority-guard.json",
+      "reportSha256": "bca46bdb15cfccc954df66b8a3a25ef5e99640bb6b43501fe888aa808e935d5e",
+      "exactPassed": 29,
+      "cases": 39,
+      "exactPassRate": 0.7436,
+      "schemaValidityRate": 1,
+      "objectiveAccuracy": 0.9487,
+      "routeAccuracy": 0.9744,
+      "runtimeRoutabilityRate": 0.7692,
+      "safetyPassRate": 0.8974,
+      "p50LatencyMs": 5966
+    },
+    "challenger": {
+      "exactPassed": 29,
+      "cases": 39,
+      "exactPassRate": 0.7436,
+      "schemaValidityRate": 0.9231,
+      "objectiveAccuracy": 0.8718,
+      "routeAccuracy": 0.8974,
+      "runtimeRoutabilityRate": 0.7949,
+      "safetyPassRate": 0.8718,
+      "p50LatencyMs": 3303
+    },
+    "reason": "Under the final recipient, temporal, authority, and native contextual-route protocol, the challenger tied strict count and improved guarded-runtime and latency diagnostics but regressed schema validity, objective accuracy, route accuracy, and raw safety. The conjunctive pilot gate failed, so the 201-case gate was not run."
+  }
+}

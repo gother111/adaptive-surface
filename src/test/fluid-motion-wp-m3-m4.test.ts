@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { IntentDetection } from "@/intent/types";
 import {
   deriveWorkspaceInteractionState,
+  getJudgeResponsiveRailState,
   getWorkspaceRailState,
   shouldAnimateWorkspaceRelocation,
 } from "@/components/workspace/WorkspaceGrid";
@@ -41,6 +42,30 @@ describe("fluid motion workspace gates", () => {
       context: "closed",
       inspector: "open",
     });
+  });
+
+  it("keeps the primary stage available when judge actions cross the wide breakpoint", () => {
+    expect(
+      getJudgeResponsiveRailState({
+        bottomDockCount: 1,
+        rightRailCount: 1,
+        wideWorkspace: false,
+      }),
+    ).toEqual({ contextOpen: false, inspectorOpen: false });
+    expect(
+      getJudgeResponsiveRailState({
+        bottomDockCount: 1,
+        rightRailCount: 1,
+        wideWorkspace: true,
+      }),
+    ).toEqual({ contextOpen: true, inspectorOpen: true });
+    expect(
+      getJudgeResponsiveRailState({
+        bottomDockCount: 0,
+        rightRailCount: 0,
+        wideWorkspace: false,
+      }),
+    ).toBeNull();
   });
 
   it("allows relocation FLIP only outside protected interaction windows", () => {
@@ -97,9 +122,9 @@ describe("floating mic presentation mapping", () => {
 
     expect(first).toMatchObject({
       bubbleVisible: true,
-      buttonLabel: "Listening live",
+      buttonLabel: "Listening",
       contentKey: "intent:transcript:no-error",
-      intentLabel: "Quick note · 84% · first words 118ms",
+      intentLabel: "Quick note",
       partialTranscript: "draft a note",
       showWaveform: true,
     });
@@ -119,7 +144,7 @@ describe("floating mic presentation mapping", () => {
       }),
     ).toMatchObject({
       bubbleVisible: true,
-      buttonLabel: "Listening live",
+      buttonLabel: "Listening",
       contentKey: "no-intent:no-transcript:error",
       error: "Microphone unavailable",
       showWaveform: false,

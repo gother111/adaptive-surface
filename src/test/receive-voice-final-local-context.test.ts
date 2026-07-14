@@ -25,6 +25,25 @@ describe("receiveVoiceFinal local context routing", () => {
     expect(state.workspaceSession.surfaces.some((surface) => surface.kind === "calendar" && surface.role === "supporting")).toBe(true);
   });
 
+  it("runs a keyword Mail search as typed supporting context during active work", () => {
+    useSurfaceStore.getState().clearWorkspace();
+    useSurfaceStore.getState().receiveVoiceFinal("draft an email to Yurii saying I'll reply tomorrow");
+
+    useSurfaceStore.getState().receiveVoiceFinal("check my emails for Samas");
+    const state = useSurfaceStore.getState();
+    const mailSearch = state.workspaceSession.surfaces.find((surface) => surface.id === "foundation-email_list");
+
+    expect(state.workspaceSession.primarySurfaceId).toBe("workspace-email-draft");
+    expect(mailSearch).toMatchObject({
+      kind: "email_list",
+      role: "supporting",
+      props: {
+        command: "check my emails for Samas",
+        adapter: "scan_mail_page",
+      },
+    });
+  });
+
   it("can explicitly switch away from and back to an email draft", () => {
     useSurfaceStore.getState().clearWorkspace();
     useSurfaceStore.getState().receiveVoiceFinal("draft an email to Yurii saying I'll reply tomorrow");

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { assertAppleAppBridgeReadAcknowledged } from "@/lib/context-api";
 import { isTauriRuntime } from "@/lib/tauri";
 import type {
   ApprovalRequest,
@@ -18,6 +19,9 @@ let runtimeEventListener: Promise<UnlistenFn> | null = null;
 
 export async function submitFinalUtterance(input: SubmitObjectiveInput): Promise<SubmitObjectiveResponse> {
   ensureTauri("The live control plane is available only inside the Tauri desktop runtime.");
+  if (isMigratedInboxTriageUtterance(input.utterance)) {
+    assertAppleAppBridgeReadAcknowledged();
+  }
   return invoke<SubmitObjectiveResponse>("submit_final_utterance", { input });
 }
 
@@ -73,4 +77,9 @@ function ensureTauri(message: string) {
   if (!isTauriRuntime()) {
     throw new Error(message);
   }
+}
+
+function isMigratedInboxTriageUtterance(utterance: string): boolean {
+  const text = utterance.toLocaleLowerCase();
+  return text.includes("inbox triage") || (text.includes("triage") && /\b(inbox|email|mail)\b/.test(text));
 }

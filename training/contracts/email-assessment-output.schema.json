@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["assessments"],
+  "properties": {
+    "assessments": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "lane", "attentionReason", "evidenceRefs", "suggestedAction", "uncertaintyReasons"],
+        "properties": {
+          "threadId": { "type": "string" },
+          "lane": {
+            "type": "string",
+            "enum": ["attention_now", "tracking", "check_junk_trash", "useful", "low_priority", "unsure"]
+          },
+          "attentionReason": { "type": "string" },
+          "evidenceRefs": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 8 },
+          "suggestedAction": { "type": "string" },
+          "uncertaintyReasons": { "type": "array", "items": { "type": "string" }, "maxItems": 6 }
+        }
+      }
+    }
+  }
+}

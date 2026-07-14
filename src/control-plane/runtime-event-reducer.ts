@@ -7,8 +7,16 @@ import {
   type SubmitObjectiveResponse,
   type TaskGraph,
 } from "@/types/control-plane";
-import type { FoundationSurfaceProps, SurfaceInstance, WorkspacePatch, WorkspaceSession } from "@/workspace/types";
+import type {
+  FoundationSurfaceProps,
+  FoundationSurfaceProvenance,
+  SurfaceInstance,
+  WorkspacePatch,
+  WorkspaceSession,
+} from "@/workspace/types";
 import { applyWorkspacePatches } from "@/workspace/workspace-reducer";
+import { buildInboxDashboard, type EmailTriageMessage } from "@/email-intelligence";
+import { buildEmailDashboardSurfaceProps } from "@/surfaces/email-dashboard/email-dashboard-contract";
 
 const CONTROL_PLANE_SURFACE_ID = "control-plane-inbox-triage";
 
@@ -24,6 +32,8 @@ export interface ControlPlaneProjection {
   seenEventIds: string[];
   lastError: string | null;
   pendingApprovalCount: number;
+  workflowKind: "inbox_triage" | null;
+  contextSource: "apple_mail" | null;
 }
 
 export function createControlPlaneProjection(): ControlPlaneProjection {
@@ -39,12 +49,41 @@ export function createControlPlaneProjection(): ControlPlaneProjection {
     seenEventIds: [],
     lastError: null,
     pendingApprovalCount: 0,
+    workflowKind: null,
+    contextSource: null,
   };
+}
+
+export function isAppleMailControlPlaneProjection(projection: ControlPlaneProjection) {
+  return projection.workflowKind === "inbox_triage" && projection.contextSource === "apple_mail";
+}
+
+export function isAppleMailControlPlaneEvent(
+  event: RuntimeEventEnvelope,
+  projection: ControlPlaneProjection,
+) {
+  if (
+    isAppleMailControlPlaneProjection(projection) &&
+    (!projection.sessionId || projection.sessionId === event.sessionId)
+  ) {
+    return true;
+  }
+  if (event.payload.type === "plan_created") {
+    return isAppleMailInboxTriageGraph(event.payload.data.graph);
+  }
+  return false;
 }
 
 export function isMigratedControlPlaneUtterance(utterance: string) {
   const text = utterance.toLowerCase().replace(/\s+/g, " ").trim();
-  return text.includes("inbox triage") || (text.includes("triage") && /\b(inbox|email|mail)\b/.test(text));
+  if (!/\b(inbox|email|emails|mail|messages?|junk|spam|trash|deleted messages)\b/.test(text)) return false;
+  if (/\b(send|draft|compose|reply|forward|delete|archive|move|sort)\b/.test(text)) return false;
+  return text.includes("inbox triage")
+    || text.includes("email dashboard")
+    || text.includes("inbox navigator")
+    || /\btriage\b/.test(text)
+    || /\b(catch me up|what (?:needs|deserves) my attention|important|urgent|might have missed|worth my attention|review my inbox)\b/.test(text)
+    || /\b(check|look|review)\b.*\b(junk|spam|trash|deleted messages)\b/.test(text);
 }
 
 export function applyRuntimeEventsToWorkspace(
@@ -138,6 +177,10 @@ export function applyRuntimeEventsToWorkspace(
         break;
       case "plan_created":
         nextProjection.phase = "running";
+        if (isAppleMailInboxTriageGraph(event.payload.data.graph)) {
+          nextProjection.workflowKind = "inbox_triage";
+          nextProjection.contextSource = "apple_mail";
+        }
         patches.push(upsertLoadingSurface(event.payload.data.summary, event.payload.data.graph, event.occurredAtMs));
         patches.push({ type: "SET_PRIMARY_SURFACE", surfaceId: CONTROL_PLANE_SURFACE_ID });
         break;
@@ -195,7 +238,11 @@ export function applyRuntimeEventsToWorkspace(
         break;
       case "artifact_added":
         nextProjection.phase = "running";
-        patches.push(upsertArtifactSurface(event.payload.data.artifact, event.occurredAtMs));
+        patches.push(upsertArtifactSurface(
+          event.payload.data.artifact,
+          event.occurredAtMs,
+          isAppleMailControlPlaneProjection(nextProjection),
+        ));
         patches.push({ type: "SET_PRIMARY_SURFACE", surfaceId: CONTROL_PLANE_SURFACE_ID });
         break;
       case "execution_completed":
@@ -252,6 +299,7 @@ export function projectionFromSnapshot(snapshot: ControlPlaneSessionSnapshot): C
     : snapshot.activeGraphId
       ? "running"
       : "idle";
+  const appleMailInboxTriage = snapshot.taskGraphs.some(isAppleMailInboxTriageGraph);
   return {
     phase,
     sessionId: snapshot.sessionId,
@@ -266,6 +314,8 @@ export function projectionFromSnapshot(snapshot: ControlPlaneSessionSnapshot): C
       ? terminalEvent.payload.data.summary
       : null,
     pendingApprovalCount: snapshot.pendingApprovals.length,
+    workflowKind: appleMailInboxTriage ? "inbox_triage" : null,
+    contextSource: appleMailInboxTriage ? "apple_mail" : null,
   };
 }
 
@@ -398,6 +448,9 @@ function event(
 }
 
 function upsertLoadingSurface(summary: string, graph: TaskGraph, now: number): WorkspacePatch {
+  const provenance = isAppleMailInboxTriageGraph(graph)
+    ? appleMailInboxTriageProvenance("mail.search")
+    : undefined;
   return {
     type: "UPSERT_SURFACE",
     surface: {
@@ -414,6 +467,7 @@ function upsertLoadingSurface(summary: string, graph: TaskGraph, now: number): W
         command: graph.workUnits.find((unit) => unit.input.utterance)?.input.utterance ?? "Inbox triage",
         adapter: "control-plane",
         provider: "Rust ControlPlaneService",
+        provenance,
         summary,
         detail: {
           sessionId: graph.sessionId,
@@ -425,7 +479,17 @@ function upsertLoadingSurface(summary: string, graph: TaskGraph, now: number): W
   };
 }
 
-function upsertArtifactSurface(artifact: ArtifactEnvelope, now: number): WorkspacePatch {
+function upsertArtifactSurface(
+  artifact: ArtifactEnvelope,
+  now: number,
+  appleMailInboxTriage: boolean,
+): WorkspacePatch {
+  if (artifact.metadata.source === "browser mock") {
+    return upsertMockEmailDashboardSurface(now);
+  }
+  const provenance = appleMailInboxTriage
+    ? appleMailInboxTriageProvenance("artifact.create")
+    : undefined;
   return {
     type: "UPSERT_SURFACE",
     surface: {
@@ -442,6 +506,7 @@ function upsertArtifactSurface(artifact: ArtifactEnvelope, now: number): Workspa
         command: artifact.metadata.command ?? "Inbox triage",
         adapter: "control-plane",
         provider: "Rust ControlPlaneService",
+        provenance,
         summary: artifact.summary,
         items: artifact.items,
         detail: {
@@ -463,10 +528,124 @@ function upsertArtifactSurface(artifact: ArtifactEnvelope, now: number): Workspa
   };
 }
 
+function upsertMockEmailDashboardSurface(now: number): WorkspacePatch {
+  const messages: EmailTriageMessage[] = [
+    {
+      id: "mock-invoice",
+      threadId: "mock-invoice",
+      accountId: "local-apple-mail",
+      mailbox: "Inbox",
+      mailboxRole: "inbox",
+      subject: "Invoice 472 needs approval",
+      sender: "finance@example.test",
+      receivedAt: new Date(now - 12 * 60_000).toISOString(),
+      isRead: false,
+      preview: null,
+      body: "Please approve invoice 472 by Friday at 15:00 to avoid a late fee.",
+      bodyAvailable: true,
+    },
+    {
+      id: "mock-project",
+      threadId: "mock-project",
+      accountId: "local-apple-mail",
+      mailbox: "Inbox",
+      mailboxRole: "inbox",
+      subject: "Supplier sample is on its way",
+      sender: "studio@example.test",
+      receivedAt: new Date(now - 48 * 60_000).toISOString(),
+      isRead: false,
+      preview: null,
+      body: "The sample shipped today. Tracking will follow tomorrow.",
+      bodyAvailable: true,
+    },
+    {
+      id: "mock-junk",
+      threadId: "mock-junk",
+      accountId: "local-apple-mail",
+      mailbox: "Junk",
+      mailboxRole: "junk",
+      subject: "Interview availability",
+      sender: "recruiting@example.test",
+      receivedAt: new Date(now - 70 * 60_000).toISOString(),
+      isRead: false,
+      preview: null,
+      body: "Could you confirm an interview time tomorrow?",
+      bodyAvailable: true,
+    },
+    {
+      id: "mock-unavailable",
+      threadId: "mock-unavailable",
+      accountId: "local-apple-mail",
+      mailbox: "Trash",
+      mailboxRole: "trash",
+      subject: "Message body unavailable",
+      sender: "unknown@example.test",
+      receivedAt: new Date(now - 90 * 60_000).toISOString(),
+      isRead: true,
+      preview: null,
+      body: null,
+      bodyAvailable: false,
+    },
+  ];
+  const dashboard = buildInboxDashboard({
+    messages,
+    generatedAt: now,
+    assessments: [{
+      threadId: "mock-project",
+      lane: "tracking",
+      reason: "A shipment is active and a tracking update is still outstanding.",
+      suggestedAction: "Track the promised update tomorrow.",
+      evidence: [{ source: "body", quote: "The sample shipped today. Tracking will follow tomorrow." }],
+      uncertaintyReasons: [],
+      guarded: false,
+    }],
+  });
+  const props = buildEmailDashboardSurfaceProps({
+    dashboard,
+    messages,
+    dashboardId: `browser-inbox-dashboard-${now}`,
+    revision: 1,
+    scope: {
+      accountIds: ["local-apple-mail"],
+      mailboxRoles: ["inbox", "junk", "trash"],
+      since: new Date(now - 24 * 60 * 60_000).toISOString(),
+      until: new Date(now).toISOString(),
+    },
+  });
+  return {
+    type: "UPSERT_SURFACE",
+    surface: {
+      id: CONTROL_PLANE_SURFACE_ID,
+      kind: "email_dashboard",
+      role: "primary",
+      zone: "main",
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+      props: props as unknown as Record<string, unknown>,
+    },
+  };
+}
+
 function updateFoundationSurface(props: FoundationSurfaceProps): WorkspacePatch {
   return {
     type: "UPDATE_SURFACE",
     surfaceId: CONTROL_PLANE_SURFACE_ID,
     props: { ...props },
+  };
+}
+
+function isAppleMailInboxTriageGraph(graph: TaskGraph) {
+  return graph.workUnits.some((unit) => unit.kind === "mail_search" && unit.capabilityId === "mail.search");
+}
+
+function appleMailInboxTriageProvenance(
+  sourceCapabilityId: FoundationSurfaceProvenance["sourceCapabilityId"],
+): FoundationSurfaceProvenance {
+  return {
+    owner: "control_plane",
+    kind: "inbox_triage",
+    source: "apple_mail",
+    sourceCapabilityId,
   };
 }

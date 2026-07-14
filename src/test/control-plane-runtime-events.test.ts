@@ -11,7 +11,7 @@ import { createInitialWorkspaceSession } from "@/workspace/workspace-reducer";
 import type { RuntimeEventEnvelope } from "@/types/control-plane";
 
 describe("control-plane runtime events", () => {
-  it("projects artifact events into the existing document surface", () => {
+  it("projects browser-mock inbox artifacts into the typed dashboard surface", () => {
     const response = createMockControlPlaneResponse("Catch me up on inbox triage.", 10);
     const completionEvents = createMockControlPlaneCompletionEvents(response, "Catch me up on inbox triage.");
     const reduced = applyRuntimeEventsToWorkspace(
@@ -22,11 +22,10 @@ describe("control-plane runtime events", () => {
 
     expect(reduced.projection.phase).toBe("succeeded");
     expect(reduced.workspaceSession.primarySurfaceId).toBe("control-plane-inbox-triage");
-    expect(reduced.workspaceSession.surfaces[0]?.kind).toBe("document");
-    expect(reduced.workspaceSession.surfaces[0]?.props.detail).toMatchObject({
-      writesToDisk: "false",
-      writesToMailbox: "false",
-      fullBodiesRead: "false",
+    expect(reduced.workspaceSession.surfaces[0]?.kind).toBe("email_dashboard");
+    expect(reduced.workspaceSession.surfaces[0]?.props.provenance).toMatchObject({
+      writesToMailbox: false,
+      rawAppleContentPersisted: false,
     });
   });
 
@@ -132,5 +131,13 @@ describe("control-plane runtime events", () => {
     expect(isMigratedControlPlaneUtterance("Plan the next steps for inbox triage.")).toBe(true);
     expect(state.controlPlane.phase).toBe("succeeded");
     expect(state.workspaceSession.primarySurfaceId).toBe("control-plane-inbox-triage");
+  });
+
+  it("recognizes natural read-only inbox navigation without stealing mail actions", () => {
+    expect(isMigratedControlPlaneUtterance("What needs my attention in email today?")).toBe(true);
+    expect(isMigratedControlPlaneUtterance("Check my Junk and Trash for anything important.")).toBe(true);
+    expect(isMigratedControlPlaneUtterance("Show my email dashboard for the past 12 hours.")).toBe(true);
+    expect(isMigratedControlPlaneUtterance("Sort my inbox")).toBe(false);
+    expect(isMigratedControlPlaneUtterance("Draft a reply to this email")).toBe(false);
   });
 });

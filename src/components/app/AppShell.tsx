@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { m, useReducedMotion } from "motion/react";
+import { useCallback, useEffect, useState } from "react";
+import * as m from "motion/react-m";
+import { useReducedMotion } from "motion/react";
 import { DevDrawer } from "@/components/app/DevDrawer";
 import { FloatingSurfaceControls } from "@/components/app/FloatingSurfaceControls";
 import { SurfaceStage } from "@/components/app/SurfaceStage";
@@ -10,7 +11,7 @@ import { WorkspaceStage } from "@/components/workspace/WorkspaceStage";
 import { GazeSettingsPanel } from "@/gaze/react/GazeSettingsPanel";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 
-export function AppShell() {
+export function AppShell({ judgeMode = false }: { judgeMode?: boolean }) {
   const [devDrawerOpen, setDevDrawerOpen] = useState(false);
   const [gazePanelOpen, setGazePanelOpen] = useState(false);
   const reducedMotion = useReducedMotion() === true;
@@ -30,9 +31,36 @@ export function AppShell() {
     draftSurface && activeSurfaceId === draftSurface.id
       ? draftSurface
       : surfaces.find((surface) => surface.id === activeSurfaceId) ?? null;
+  const atmosphere =
+    activeSurfaceId === "blank" && !hasWorkspaceSurfaces
+      ? "home"
+      : activeSurfaceId === "settings"
+        ? "quiet"
+        : "work";
+
+  const closeGazePanel = useCallback(() => {
+    setGazePanelOpen(false);
+    window.requestAnimationFrame(() => document.getElementById("app-menu-trigger")?.focus());
+  }, []);
+
+  useEffect(() => {
+    if (!gazePanelOpen) {
+      return;
+    }
+
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        closeGazePanel();
+      }
+    }
+
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [closeGazePanel, gazePanelOpen]);
 
   return (
-    <main className="surface-app relative h-screen overflow-hidden">
+    <div className="surface-app relative h-screen overflow-hidden" data-atmosphere={atmosphere}>
+      <div className="cosmic-ambient" aria-hidden="true" />
       <Presence mode="wait">
         {showWorkspaceStage ? (
           <m.div
@@ -66,6 +94,7 @@ export function AppShell() {
       </Presence>
       <FloatingSurfaceControls
         activeSurface={activeSurface}
+        judgeMode={judgeMode}
         gazePanelOpen={gazePanelOpen}
         onToggleGazePanel={() => setGazePanelOpen((open) => !open)}
         onOpenDevDrawer={() => setDevDrawerOpen(true)}
@@ -83,14 +112,14 @@ export function AppShell() {
             onAnimationStart={gazePanelWillChange.onAnimationStart}
             onAnimationComplete={gazePanelWillChange.onAnimationComplete}
           >
-            <GazeSettingsPanel />
+            <GazeSettingsPanel onClose={closeGazePanel} />
           </m.div>
         ) : null}
       </Presence>
       <FoundationCommandBar />
-      {import.meta.env.DEV ? (
+      {!judgeMode && import.meta.env.DEV ? (
         <DevDrawer open={devDrawerOpen} onOpenChange={setDevDrawerOpen} activeSurfaceId={activeSurfaceId} />
       ) : null}
-    </main>
+    </div>
   );
 }

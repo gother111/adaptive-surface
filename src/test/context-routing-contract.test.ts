@@ -67,6 +67,23 @@ describe("context routing contract", () => {
     ).toBe(false);
   });
 
+  it("executes a typed Mail search during active work instead of dropping its query", () => {
+    expect(
+      shouldRunFoundationBeforeWorkspace(
+        "check my emails for Samas",
+        command({
+          kind: "search_mail",
+          utterance: "check my emails for Samas",
+          surfaceKind: "email_list",
+          adapter: "scan_mail_page",
+          payload: { query: "Samas", mailboxRoles: ["inbox", "junk", "trash", "archive", "sent", "other"] },
+        }),
+        sessionWithPrimarySurface(),
+        activeObjective(),
+      ),
+    ).toBe(true);
+  });
+
   it("lets explicit primary switches replace the current workspace focus", () => {
     expect(isExplicitPrimaryContextSwitch("switch to calendar instead")).toBe(true);
     expect(isExplicitPrimaryContextSwitch("check calendar but do not switch")).toBe(false);

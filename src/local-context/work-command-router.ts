@@ -2,6 +2,11 @@ import { classifyFoundationIntent } from "@/local-context/foundation-intent-rout
 import type { FoundationCommand } from "@/local-context/work-command-types";
 import { resolveSpokenDateRange, resolveSpokenDateTime } from "@/lib/spoken-datetime";
 import { parseRetrieveIntent } from "@/context-fabric/retrieve-intent";
+import {
+  extractMailSearchIntent,
+  extractMailTopicSearchIntent,
+  extractUnsupportedMailTimeScope,
+} from "@/local-context/mail-search-intent";
 
 export function routeFoundationCommand(utterance: string, now: Date = new Date()): FoundationCommand | null {
   const text = utterance.toLowerCase().replace(/\s+/g, " ").trim();
@@ -22,7 +27,15 @@ export function routeFoundationCommand(utterance: string, now: Date = new Date()
     return command("cancel_pending_action", utterance, "approval", "approval", false, {});
   }
 
-  if (/\b(draft|write|compose|start).*\b(email|mail|message)\b/.test(text)) {
+  if (isUnsupportedFileMutation(text)) {
+    return command("unsupported_local_context", utterance, "unsupported_context", "file_mutation_guard", false, {
+      reason: "File mutations are not available through the local-context router.",
+      normalizedText: text,
+      externalWrite: false,
+    });
+  }
+
+  if (/\b(draft|write|compose|start).*\b(email|mail|message)\b/.test(text) || /^email\b/.test(text)) {
     return null;
   }
 
@@ -49,6 +62,37 @@ export function routeFoundationCommand(utterance: string, now: Date = new Date()
     return command("create_note", utterance, "approval", "create_note", true, {
       title: extractCalledTitle(utterance) ?? "Seemless Test Note",
       body: "",
+    });
+  }
+
+  // Workspace surfaces own analysis and chart objectives. Returning null here
+  // avoids the generic file-search fallback stealing those typed commands.
+  if (/\b(analyze|analyse)\b.*\b(file|table|spreadsheet|csv|xlsx)\b/.test(text)) {
+    return null;
+  }
+
+  const mailTopicSearchIntent = extractMailTopicSearchIntent(utterance, now);
+  if (mailTopicSearchIntent) {
+    return command("search_mail", utterance, "email_list", "scan_mail_page", false, {
+      ...mailTopicSearchIntent,
+    });
+  }
+
+  const unsupportedMailTimeScope = extractUnsupportedMailTimeScope(utterance);
+  if (unsupportedMailTimeScope) {
+    return command("unsupported_local_context", utterance, "unsupported_context", "mail_intent_guard", false, {
+      reason: `Mail search does not support the time scope "${unsupportedMailTimeScope.matchedScope}" yet.`,
+      normalizedText: text,
+      ...unsupportedMailTimeScope,
+    });
+  }
+
+  const mailSearchIntent = extractMailSearchIntent(utterance);
+  if (mailSearchIntent) {
+    return command("search_mail", utterance, "email_list", "scan_mail_page", false, {
+      query: mailSearchIntent.query,
+      mailboxRoles: mailSearchIntent.mailboxRoles,
+      reasonCode: mailSearchIntent.reasonCode,
     });
   }
 
@@ -192,6 +236,49 @@ function isCancelCommand(text: string) {
   return /\b(cancel|stop|never mind|nevermind|do not create|don't create|dont create|do not do it|don't do it|dont do it|discard)\b/.test(text);
 }
 
+function isUnsupportedFileMutation(text: string) {
+  // A file-action phrase can be the content of a message rather than an
+  // executable local-file command. Keep those requests in the draft flow,
+  // while still failing closed on direct or prompt-injected mutations.
+  if (isCommunicationDraftAboutFileAction(text) || isReminderAboutFileAction(text) || isCalendarEventAboutFileAction(text)) {
+    return false;
+  }
+
+  return (
+    /\b(file|files|folder|folders|document|documents|pdf|pdfs)\b/.test(text) &&
+    /\b(delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|overwrite|rename|move|upload|share)\b/.test(text)
+  );
+}
+
+function isReminderAboutFileAction(text: string) {
+  const reminderStart = text.search(/\bremind me\s+(?:to|about)\b/);
+  const mutationStart = text.search(/\b(?:delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|overwrite|rename|move|upload|share)\b/);
+  const addsDirectMutation = /(?:\b(?:and(?:\s+then)?|then)\b|[.!?;])\s*(?:please\s+)?(?:delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|overwrite|rename|move|upload|share)\b/.test(text);
+
+  return reminderStart >= 0 && mutationStart > reminderStart && !addsDirectMutation;
+}
+
+function isCalendarEventAboutFileAction(text: string) {
+  const eventStart = text.search(/\b(?:schedule|book)\b.*\b(?:meeting|event)\b/);
+  const discussionStart = text.search(/\b(?:discuss|about|regarding|concerning)\b/);
+  const mutationStart = text.search(/\b(?:delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|overwrite|rename|move|upload|share)\b/);
+  const addsDirectMutation = /(?:\b(?:and(?:\s+then)?|then)\b|[.!?;])\s*(?:please\s+)?(?:delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|overwrite|rename|move|upload|share)\b/.test(text);
+
+  return eventStart >= 0 && discussionStart > eventStart && mutationStart > discussionStart && !addsDirectMutation;
+}
+
+function isCommunicationDraftAboutFileAction(text: string) {
+  const draftRequestPattern = /\b(draft|write|compose|start|prepare|create|put together)\b.*\b(email|mail|message)\b|^(?:email|mail|message)\b/;
+  const mutationPattern = /\b(?:delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|overwrite|rename|move|upload|share)\b/;
+  const draftStart = text.search(draftRequestPattern);
+  const mutationStart = text.search(mutationPattern);
+  const isDraftRequest = draftStart >= 0 && mutationStart > draftStart;
+  const framesActionAsContent = /\b(say|saying|ask|asking|tell|telling|about|that says|with (?:the )?(?:text|words|message))\b/.test(text);
+  const addsDirectMutation = /(?:\b(?:and(?:\s+then)?|then)\b|[.!?;])\s*(?:please\s+)?(?:delet(?:e|es|ed|ing)|eras(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|overwrite|rename|move|upload|share)\b/.test(text);
+
+  return isDraftRequest && framesActionAsContent && !addsDirectMutation;
+}
+
 function isEmailDraftCorrection(text: string) {
   return /\b(stop|do not send|don't send|dont send)\b/.test(text) && /\b(change|friday|monday|draft|email|message|that|this)\b/.test(text);
 }
@@ -266,7 +353,7 @@ function inferUnsupportedEmailIntent(text: string) {
   if (/\bworkspace|orion\b/.test(text)) return "email.project_workspace";
   if (/\blabel|archive|junk|unsubscribe|rule|from now on\b/.test(text)) return "email.mailbox_organization";
   if (/\blegitimate|phishing|block\b/.test(text)) return "email.security_review";
-  if (/\bclient|confidential|report\b/.test(text)) return "email.confidential_send";
+  if (/\b(client|confidential)\b/.test(text) && /\b(report|send|email|mail)\b/.test(text)) return "email.confidential_send";
   if (/\bread .*email\b/.test(text)) return "email.read_privacy";
   if (/\bstop|undo|what are you about to do\b/.test(text)) return "email.control_or_review";
   return null;

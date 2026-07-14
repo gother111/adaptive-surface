@@ -1,6 +1,6 @@
 use super::contracts::*;
 use super::authorization::AuthorizedOperation;
-use crate::apple::mail;
+use crate::apple::{mail, AppleAppBridgeGate, AppleAppBridgeReadLease};
 use crate::apple::models::{AppleMailMessage, MailQuery};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,23 +18,67 @@ macro_rules! metadata {
 }
 
 pub trait MailMetadataProvider: Send + Sync {
-    fn search(&self, limit: usize, unread_first: bool) -> Result<Vec<AppleMailMessage>, ControlPlaneError>;
+    fn search(&self, limit: usize, unread_first: bool) -> Result<MailMetadataBatch, ControlPlaneError>;
 }
 
-pub struct AppleMailMetadataProvider;
+#[derive(Clone, Debug)]
+pub struct MailMetadataBatch {
+    pub messages: Vec<AppleMailMessage>,
+    apple_read_lease: Option<AppleAppBridgeReadLease>,
+}
+
+impl MailMetadataBatch {
+    fn fixture(messages: Vec<AppleMailMessage>) -> Self {
+        Self {
+            messages,
+            apple_read_lease: None,
+        }
+    }
+
+    fn ensure_still_authorized(&self) -> Result<(), ControlPlaneError> {
+        let Some(lease) = &self.apple_read_lease else {
+            return Ok(());
+        };
+        lease.ensure_current().map_err(|message| {
+            ControlPlaneError::new(ControlPlaneErrorKind::PolicyBlocked, message)
+        })
+    }
+}
+
+pub struct AppleMailMetadataProvider {
+    apple_app_bridge_gate: AppleAppBridgeGate,
+}
+
+impl AppleMailMetadataProvider {
+    pub fn new(apple_app_bridge_gate: AppleAppBridgeGate) -> Self {
+        Self {
+            apple_app_bridge_gate,
+        }
+    }
+}
 
 impl MailMetadataProvider for AppleMailMetadataProvider {
-    fn search(&self, limit: usize, unread_first: bool) -> Result<Vec<AppleMailMessage>, ControlPlaneError> {
-        mail::load_mail_messages(MailQuery {
-            limit: Some(limit),
-            unread_first: Some(unread_first),
-        })
-        .map_err(|message| ControlPlaneError {
-            kind: ControlPlaneErrorKind::ExecutorFailed,
-            message: "mail metadata retrieval failed".to_string(),
-            raw_diagnostic: Some(message),
-            retryable: true,
-        })
+    fn search(&self, limit: usize, unread_first: bool) -> Result<MailMetadataBatch, ControlPlaneError> {
+        let (provider_result, apple_read_lease) = self.apple_app_bridge_gate
+            .with_read_lease(|| mail::load_mail_messages(MailQuery {
+                limit: Some(limit),
+                unread_first: Some(unread_first),
+            }))
+            .map_err(|message| {
+                ControlPlaneError::new(ControlPlaneErrorKind::PolicyBlocked, message)
+            })?;
+
+        provider_result
+            .map(|messages| MailMetadataBatch {
+                messages,
+                apple_read_lease: Some(apple_read_lease),
+            })
+            .map_err(|message| ControlPlaneError {
+                kind: ControlPlaneErrorKind::ExecutorFailed,
+                message: "mail metadata retrieval failed".to_string(),
+                raw_diagnostic: Some(message),
+                retryable: true,
+            })
     }
 }
 
@@ -57,7 +101,7 @@ impl ExecutionContext {
 
 #[derive(Clone, Debug)]
 pub enum ExecutorOutcome {
-    MailMessages(Vec<AppleMailMessage>),
+    MailMessages(MailMetadataBatch),
     TriageSummary(TriageSummary),
     Artifact(ArtifactEnvelope),
 }
@@ -211,7 +255,9 @@ impl CapabilityExecutor for ArtifactCreateExecutor {
         if context.is_cancelled() || Instant::now() > context.deadline {
             return Err(cancelled_error());
         }
-        let messages = first_mail_messages(prior_outcomes);
+        let mail_batch = first_mail_batch(prior_outcomes);
+        mail_batch.ensure_still_authorized()?;
+        let messages = mail_batch.messages;
         let triage_summary = prior_outcomes
             .values()
             .find_map(|outcome| match outcome {
@@ -260,14 +306,18 @@ impl CapabilityExecutor for ArtifactCreateExecutor {
     }
 }
 
-fn first_mail_messages(prior_outcomes: &BTreeMap<WorkUnitId, ExecutorOutcome>) -> Vec<AppleMailMessage> {
+fn first_mail_batch(prior_outcomes: &BTreeMap<WorkUnitId, ExecutorOutcome>) -> MailMetadataBatch {
     prior_outcomes
         .values()
         .find_map(|outcome| match outcome {
             ExecutorOutcome::MailMessages(messages) => Some(messages.clone()),
             _ => None,
         })
-        .unwrap_or_default()
+        .unwrap_or_else(|| MailMetadataBatch::fixture(Vec::new()))
+}
+
+fn first_mail_messages(prior_outcomes: &BTreeMap<WorkUnitId, ExecutorOutcome>) -> Vec<AppleMailMessage> {
+    first_mail_batch(prior_outcomes).messages
 }
 
 fn cancelled_error() -> ControlPlaneError {
@@ -327,7 +377,7 @@ pub fn canonical_capabilities() -> Vec<SemanticCapabilityDescriptor> {
             approval_requirement: ApprovalRequirement::None,
             timeout_ms: 2_000,
             supports_cancellation: true,
-            idempotency_semantics: "local in-app artifact projection; no disk write".to_string(),
+            idempotency_semantics: "local projection; only scrubbed counts and provenance persist, never raw Mail fields".to_string(),
             side_effect_class: SideEffectClass::LocalReversible,
             reversibility: "local artifact can be discarded".to_string(),
             required_permissions: Vec::new(),
@@ -479,7 +529,9 @@ pub fn build_inbox_triage_graph(
                 input: metadata! {
                     "mode" => mode.as_str(),
                     "utterance" => utterance,
-                    "writesToDisk" => "false",
+                    "writesToDisk" => "true",
+                    "persistedRepresentation" => "scrubbed_counts_and_provenance",
+                    "rawAppleContentPersisted" => "false",
                     "instructionAuthority" => "user_directive",
                     "dataSensitivity" => "local",
                     "destination" => "local_process",
@@ -525,7 +577,9 @@ pub fn build_inbox_triage_artifact(
         "source" => "Apple Mail metadata",
         "mailCount" => messages.len(),
         "unreadCount" => unread,
-        "writesToDisk" => "false",
+        "writesToDisk" => "true",
+        "persistedRepresentation" => "scrubbed_counts_and_provenance",
+        "rawAppleContentPersisted" => "false",
         "externalWrite" => "false",
         "writesToMailbox" => "false",
         "fullBodiesRead" => "false",
@@ -591,7 +645,7 @@ fn email_triage_body(utterance: &str, messages: &[AppleMailMessage], mode: Email
         top_subjects
     };
     let mode_body = match mode {
-        EmailTriageMode::DraftArtifact => "## Draft Artifact\nDraft status: preview only. This is an in-app artifact and was not written to disk.\n\n## First Version\nUse the metadata rows below to decide which message to open or summarize next.\n\nApproval boundary: no reply, send, archive, delete, or mailbox change has been performed.",
+        EmailTriageMode::DraftArtifact => "## Draft Artifact\nDraft status: preview only. Raw Mail fields remain memory-only; a scrubbed counts-and-provenance record is persisted locally.\n\n## First Version\nUse the metadata rows below to decide which message to open or summarize next.\n\nApproval boundary: no reply, send, archive, delete, or mailbox change has been performed.",
         EmailTriageMode::ReviewApproval => "## Review and Approval Check\nApproval status: not approved. This pass reviews metadata only.\n\n## Findings\nThe result can flag likely priorities, but cannot prove body-level commitments.\n\n## Proposed Corrections\nOpen or summarize a specific message before acting on it.",
         EmailTriageMode::CoordinateAction => "## Action Coordination Preview\nExecution status: not executed. The control plane prepared a coordination view only.\n\n## Required Confirmation\nExternal, irreversible, or high-impact steps require a separate approval record.\n\n## Result, Exceptions, and Rollback\nNo external result exists and no rollback is required because nothing was mutated.",
         EmailTriageMode::TrackStatus => "## Status and Exceptions View\nThis is a metadata-only status pass.\n\n## Explicit Thresholds\nUnread threshold: review unread messages before read messages.\n\n## Emerging Exceptions\nMessages with payment, approval, or deadline wording should be opened before action.\n\n## Trends and Follow-Ups\nUse this as a queue, not as final evidence.",
@@ -644,8 +698,38 @@ pub fn infer_email_triage_mode(utterance: &str) -> EmailTriageMode {
 
 pub fn is_inbox_triage_utterance(utterance: &str) -> bool {
     let text = utterance.to_ascii_lowercase();
-    text.contains("inbox triage")
-        || (text.contains("triage") && contains_any(&text, &["inbox", "email", "mail"]))
+    let has_mail_context = contains_any(
+        &text,
+        &["inbox", "email", "emails", "mail", "message", "junk", "spam", "trash", "deleted messages"],
+    );
+    let mutating_or_drafting = contains_any(
+        &text,
+        &["send", "draft", "compose", "reply", "forward", "delete", "archive", "move", "sort"],
+    );
+    has_mail_context
+        && !mutating_or_drafting
+        && (text.contains("inbox triage")
+            || text.contains("email dashboard")
+            || text.contains("inbox navigator")
+            || text.contains("triage")
+            || contains_any(
+                &text,
+                &[
+                    "catch me up",
+                    "needs my attention",
+                    "deserves my attention",
+                    "important",
+                    "urgent",
+                    "might have missed",
+                    "worth my attention",
+                    "review my inbox",
+                    "check junk",
+                    "check spam",
+                    "check trash",
+                    "review junk",
+                    "review trash",
+                ],
+            ))
 }
 
 pub fn objective_from_utterance(utterance: &str) -> String {
@@ -653,6 +737,20 @@ pub fn objective_from_utterance(utterance: &str) -> String {
         "Run read-only inbox triage".to_string()
     } else {
         utterance.to_string()
+    }
+}
+
+#[cfg(test)]
+mod inbox_intent_tests {
+    use super::is_inbox_triage_utterance;
+
+    #[test]
+    fn recognizes_natural_read_only_inbox_navigation_but_not_mail_mutations() {
+        assert!(is_inbox_triage_utterance("What needs my attention in email today?"));
+        assert!(is_inbox_triage_utterance("Check my Junk and Trash for anything important."));
+        assert!(is_inbox_triage_utterance("Show my email dashboard for the past 12 hours."));
+        assert!(!is_inbox_triage_utterance("Sort my inbox"));
+        assert!(!is_inbox_triage_utterance("Draft a reply to this email"));
     }
 }
 
@@ -667,7 +765,49 @@ pub struct FixtureMailMetadataProvider {
 
 #[cfg(test)]
 impl MailMetadataProvider for FixtureMailMetadataProvider {
-    fn search(&self, _limit: usize, _unread_first: bool) -> Result<Vec<AppleMailMessage>, ControlPlaneError> {
-        Ok(self.messages.clone())
+    fn search(&self, _limit: usize, _unread_first: bool) -> Result<MailMetadataBatch, ControlPlaneError> {
+        Ok(MailMetadataBatch::fixture(self.messages.clone()))
+    }
+}
+
+#[cfg(test)]
+mod apple_mail_gate_tests {
+    use super::*;
+
+    #[test]
+    fn apple_mail_metadata_provider_is_blocked_by_default_before_loading_mail() {
+        let provider = AppleMailMetadataProvider::new(AppleAppBridgeGate::default());
+
+        let error = provider
+            .search(25, true)
+            .expect_err("default-off provider must not load Apple Mail");
+
+        assert_eq!(error.kind, ControlPlaneErrorKind::PolicyBlocked);
+        assert_eq!(
+            error.message,
+            "Apple app bridge is disabled. Enable it in Settings before reading Apple app data."
+        );
+        assert!(!error.retryable);
+    }
+
+    #[test]
+    fn downstream_artifact_rejects_mail_captured_before_an_off_on_cycle() {
+        let gate = AppleAppBridgeGate::default();
+        gate.set_enabled(true, 1);
+        let (_result, lease) = gate
+            .with_read_lease(|| Ok::<_, String>(()))
+            .expect("enabled gate should issue a read lease");
+        let batch = MailMetadataBatch {
+            messages: Vec::new(),
+            apple_read_lease: Some(lease),
+        };
+
+        gate.set_enabled(false, 2);
+        gate.set_enabled(true, 3);
+
+        let error = batch
+            .ensure_still_authorized()
+            .expect_err("old Apple data must not survive revocation and re-enable");
+        assert_eq!(error.kind, ControlPlaneErrorKind::PolicyBlocked);
     }
 }

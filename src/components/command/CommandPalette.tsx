@@ -1,6 +1,7 @@
 import { Command } from "cmdk";
 import { Search } from "lucide-react";
-import { m, useReducedMotion } from "motion/react";
+import * as m from "motion/react-m";
+import { useReducedMotion } from "motion/react";
 import { Presence } from "@/components/motion/Presence";
 import { surfaceMetas } from "@/lib/surface-fixtures";
 import { cn } from "@/lib/utils";
@@ -25,7 +26,7 @@ export function CommandPalette() {
       {open ? (
         <m.div
           key="command-palette"
-          className="fixed inset-0 z-50 grid place-items-start bg-scrim px-4 pt-[14vh] backdrop-blur-sm"
+          className="fixed inset-0 z-50 grid place-items-start bg-scrim px-4 pt-[14vh]"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}

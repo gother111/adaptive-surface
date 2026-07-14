@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { runFoundationCommand } from "@/local-context/work-command-runner";
-import type { FoundationCommand } from "@/local-context/work-command-types";
+import { runFoundationCommand as runFoundationCommandWithPolicy } from "@/local-context/work-command-runner";
+import type { FoundationCommand, FoundationCommandMemory } from "@/local-context/work-command-types";
 import type { AppleCalendarEvent, AppleMailMessage, AppleMailMessageDetail, AppleNotePreview, AppleReminder } from "@/types/context";
 import { applyWorkspacePatches, createInitialWorkspaceSession } from "@/workspace/workspace-reducer";
-import type { SurfaceInstance } from "@/workspace/types";
+import type { SurfaceInstance, WorkspaceSession } from "@/workspace/types";
 
 const contextMocks = vi.hoisted(() => ({
   loadMailMessages: vi.fn(async (): Promise<AppleMailMessage[]> => {
@@ -41,6 +41,14 @@ vi.mock("@/lib/context-api", () => ({
   createReminder: contextMocks.createReminder,
   openMailCompose: vi.fn(async () => ({ id: "", ok: true, message: "opened draft in Mail" })),
 }));
+
+function runFoundationCommand(
+  command: FoundationCommand,
+  session: WorkspaceSession,
+  memory: FoundationCommandMemory,
+) {
+  return runFoundationCommandWithPolicy(command, session, memory, { appleAppBridgeEnabled: true });
+}
 
 function surface(id: string, kind: SurfaceInstance["kind"], role: SurfaceInstance["role"]): SurfaceInstance {
   return {
@@ -208,7 +216,7 @@ describe("foundation command lifecycle", () => {
         startAt: "2026-06-22T10:00:00Z",
         endAt: "2026-06-22T11:00:00Z",
         location: null,
-        notes: "Prep agenda -::~:~::~:~::- Join with Google Meet: https://meet.google.com/abc-defg-hij Or dial: (US) +1 555-000-0000 PIN: 123456# More phone numbers: https://tel.meet/abc Learn more about Meet at: https://support.google.com/a/users/answer/9282720 Please do not edit this section. -::~:~::~:~::-",
+        notes: "Prep agenda -::~:~::~:~::- Join with Google Meet: https://meet.google.com/abc-defg-hij Or dial: (US) +1 555-000-0000 PIN: 123456# More phone numbers: https://tel.meet/abc Learn more about Meet at: https://support.google.com/meet/answer/9282720 Please do not edit this section. -::~:~::~:~::-",
       },
     ]);
     const command: FoundationCommand = {

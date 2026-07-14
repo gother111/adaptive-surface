@@ -2,9 +2,9 @@
 
 ## Canonical Roots
 
-- Repository root: `/Users/pavlosamoshko/Documents/New project`
-- Frontend root: `/Users/pavlosamoshko/Documents/New project`
-- Tauri root: `/Users/pavlosamoshko/Documents/New project/src-tauri`
+- Repository root: `<repo-root>`
+- Frontend root: `<repo-root>`
+- Tauri root: `<repo-root>/src-tauri`
 - Package manager: npm, proven by `package-lock.json`
 - Branch: `main`
 

@@ -1,0 +1,4 @@
+# Reproducible Apple Silicon training environment.
+mlx-lm[train]==0.31.3
+# mlx-lm 0.31.3 is incompatible with the Transformers 5.x AutoTokenizer API.
+transformers==4.57.6

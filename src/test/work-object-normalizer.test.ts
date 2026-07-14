@@ -40,14 +40,14 @@ describe("work object normalizers", () => {
 
   it("normalizes trusted local files and directories", () => {
     const objects = normalizeFileDirectoryToWorkObjects({
-      trustedRoots: ["/Users/pavlosamoshko/Documents"],
+      trustedRoots: ["/fixture-home/Documents"],
       personalIndexPath: "/tmp/index.md",
       indexFound: false,
       totalFiles: 1,
       totalDirectories: 1,
       scannedEntries: 2,
       topExtensions: [{ extension: "pdf", count: 1 }],
-      recentFiles: [{ path: "/Users/pavlosamoshko/Documents/latest.pdf", modifiedAtMs: 1 }],
+      recentFiles: [{ path: "/fixture-home/Documents/latest.pdf", modifiedAtMs: 1 }],
       indexPreview: [],
     });
     expect(objects.some((object) => object.kind === "directory")).toBe(true);

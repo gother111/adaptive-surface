@@ -125,7 +125,22 @@ describe("M3 token foundation", () => {
     );
   });
 
-  it("maps semantic color tokens to existing M3 color roles", () => {
+  it("keeps Cosmic Glass text roles above 4.5 against the canvas", () => {
+    const stylesCss = readFileSync(stylesPath, "utf8");
+    const lightTokens = parseCustomProperties(readRuleBlock(stylesCss, ":root,\n.light"));
+    const darkTokens = parseCustomProperties(readRuleBlock(stylesCss, ".dark"));
+
+    for (const textToken of ["--text-primary", "--text-secondary", "--text-tertiary"]) {
+      expect(contrastRatio(lightTokens[textToken], lightTokens["--canvas"]), `light ${textToken}`).toBeGreaterThanOrEqual(
+        4.5,
+      );
+      expect(contrastRatio(darkTokens[textToken], darkTokens["--canvas"]), `dark ${textToken}`).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    }
+  });
+
+  it("maps semantic color tokens to M3 roles or declared Cosmic Glass colors", () => {
     const stylesCss = readFileSync(stylesPath, "utf8");
     const m3Css = readFileSync(m3TokensPath, "utf8");
     const m3LightTokens = parseCustomProperties(readRuleBlock(m3Css, ":root,\n.light"));
@@ -145,8 +160,14 @@ describe("M3 token foundation", () => {
 
       expect(lightLeaves.length, `light ${token}`).toBeGreaterThan(0);
       expect(darkLeaves.length, `dark ${token}`).toBeGreaterThan(0);
-      expect(lightLeaves.every((leaf) => m3ColorTokenNames.has(leaf)), `light ${token}`).toBe(true);
-      expect(darkLeaves.every((leaf) => m3ColorTokenNames.has(leaf)), `dark ${token}`).toBe(true);
+      expect(
+        lightLeaves.every((leaf) => isDeclaredColorLeaf(leaf, lightVariables, m3ColorTokenNames)),
+        `light ${token}`,
+      ).toBe(true);
+      expect(
+        darkLeaves.every((leaf) => isDeclaredColorLeaf(leaf, darkVariables, m3ColorTokenNames)),
+        `dark ${token}`,
+      ).toBe(true);
     }
   });
 
@@ -200,6 +221,13 @@ function resolveLeafTokens(token: string, variables: Record<string, string>, vis
   if (references.length === 0) return [token];
 
   return references.flatMap((reference) => resolveLeafTokens(reference, variables, new Set(visited)));
+}
+
+function isDeclaredColorLeaf(token: string, variables: Record<string, string>, m3ColorTokenNames: Set<string>) {
+  if (m3ColorTokenNames.has(token)) return true;
+
+  const value = variables[token];
+  return /^(#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab|color-mix)\()/i.test(value ?? "");
 }
 
 function toKebabCase(roleName: string) {

@@ -7,12 +7,24 @@ import {
   PanelLeftClose,
   Sparkles,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { HomeComposition } from "@/components/home/HomeComposition";
 import { GazeTarget } from "@/gaze/react/GazeTarget";
+import {
+  isProjectCatchUpJudgeReceiptSurface,
+  isProjectCatchUpJudgeReplySurface,
+  readProjectCatchUpJudgeApprovalPreview,
+  type ProjectCatchUpApprovalResolutionV1,
+} from "@/project-catchup/judge-actions";
+import { isProjectCatchUpJudgeMode } from "@/project-catchup/judge-workspace";
 import { SearchWorkspace } from "@/surfaces/search/SearchWorkspace";
+import { EmailDashboardSurface } from "@/surfaces/email-dashboard/EmailDashboardSurface";
 import { WorkspaceGrid } from "@/components/workspace/WorkspaceGrid";
+import { useSurfaceStore } from "@/stores/useSurfaceStore";
 import type {
   CalendarPanelProps,
   ChartFrameProps,
@@ -26,6 +38,8 @@ import type {
   TableFrameProps,
   WorkspaceSession,
 } from "@/workspace/types";
+
+const FOUNDATION_LOADING_ROW_WIDTHS = ["78%", "100%", "64%"] as const;
 
 interface WorkspaceStageProps {
   session: WorkspaceSession;
@@ -108,7 +122,17 @@ function renderWorkspaceSurface(surface: SurfaceInstance) {
   }
 
   if (surface.kind === "email_draft") {
-    return <EmailDraftSurface props={readEmailProps(surface.props)} />;
+    return (
+      <EmailDraftSurface
+        surfaceId={surface.id}
+        props={readEmailProps(surface.props)}
+        editable={isProjectCatchUpJudgeReplySurface(surface.id, surface.props)}
+      />
+    );
+  }
+
+  if (surface.kind === "email_dashboard") {
+    return <EmailDashboardSurface surfaceId={surface.id} props={surface.props} />;
   }
 
   if (surface.kind === "calendar") {
@@ -144,31 +168,81 @@ function renderWorkspaceSurface(surface: SurfaceInstance) {
   }
 
   if (isFoundationSurface(surface.kind)) {
-    return <FoundationPanel props={surface.props as unknown as FoundationSurfaceProps} />;
+    return (
+      <FoundationPanel
+        surfaceId={surface.id}
+        props={surface.props as unknown as FoundationSurfaceProps}
+      />
+    );
   }
 
   return null;
 }
 
-function EmailDraftSurface({ props }: { props: EmailDraftSurfaceProps }) {
+function EmailDraftSurface({
+  surfaceId,
+  props,
+  editable,
+}: {
+  surfaceId: string;
+  props: EmailDraftSurfaceProps;
+  editable: boolean;
+}) {
+  const judgeMode = isProjectCatchUpJudgeMode();
+  const updateReply = useSurfaceStore((state) => state.updateProjectCatchUpReply);
+  const titleId = useId();
+  const toId = useId();
+  const subjectId = useId();
+  const bodyId = useId();
+  const safetyId = useId();
+
   return (
-    <section className="surface-panel flex h-full min-h-[520px] flex-col overflow-hidden">
+    <section
+      aria-labelledby={titleId}
+      data-surface-id={surfaceId}
+      className="surface-panel flex h-full min-h-[420px] flex-col overflow-hidden sm:min-h-[520px]"
+    >
       <div className="border-b border-border-subtle px-5 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm font-semibold">
+          <h3 id={titleId} className="flex items-center gap-2 text-sm font-semibold">
             <Mail className="size-4 text-primary" />
             Email draft
-          </div>
+          </h3>
           <div className="flex flex-wrap items-center gap-2">
             {props.statusLabel ? <Badge variant="outline">{props.statusLabel}</Badge> : null}
-            <Badge variant="secondary">{props.tone}</Badge>
+            {judgeMode ? <Badge variant="secondary">{props.tone}</Badge> : null}
           </div>
         </div>
         <div className="mt-4 grid gap-2 text-sm">
-          <FieldRow label="To" value={props.to || "Recipient forming..."} />
-          <FieldRow label="Subject" value={props.subject || "Untitled"} />
+          {editable ? (
+            <>
+              <div className="grid grid-cols-[64px_minmax(0,1fr)] items-center gap-3">
+                <Label htmlFor={toId} className="text-muted-foreground">To</Label>
+                <Input
+                  id={toId}
+                  aria-describedby={props.statusLabel ? safetyId : undefined}
+                  value={props.to}
+                  onChange={(event) => updateReply("to", event.target.value)}
+                />
+              </div>
+              <div className="grid grid-cols-[64px_minmax(0,1fr)] items-center gap-3">
+                <Label htmlFor={subjectId} className="text-muted-foreground">Subject</Label>
+                <Input
+                  id={subjectId}
+                  aria-describedby={props.statusLabel ? safetyId : undefined}
+                  value={props.subject}
+                  onChange={(event) => updateReply("subject", event.target.value)}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <FieldRow label="To" value={props.to || "Recipient forming..."} />
+              <FieldRow label="Subject" value={props.subject || "Untitled"} />
+            </>
+          )}
         </div>
-        {props.sourceChips?.length ? (
+        {props.sourceChips?.length && judgeMode ? (
           <div className="mt-4 flex flex-wrap gap-2">
             {props.sourceChips.map((chip) => (
               <Badge key={chip} variant="outline" className="border-border-subtle bg-surface-2 text-muted-foreground">
@@ -176,24 +250,61 @@ function EmailDraftSurface({ props }: { props: EmailDraftSurfaceProps }) {
               </Badge>
             ))}
           </div>
+        ) : props.sourceChips?.length ? (
+          <details className="mt-3 text-xs text-muted-foreground">
+            <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">
+              Sources · {props.sourceChips.length}
+            </summary>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {props.sourceChips.map((chip) => (
+                <Badge key={chip} variant="outline" className="border-border-subtle bg-surface-2 text-muted-foreground">
+                  {chip}
+                </Badge>
+              ))}
+            </div>
+          </details>
         ) : null}
         {props.statusLabel ? (
-          <div className="mt-4 rounded-md border border-primary/20 bg-primary/10 px-3 py-2 text-xs font-medium text-primary">
+          <div id={safetyId} className="mt-4 rounded-md border border-primary/20 bg-primary/10 px-3 py-2 text-xs font-medium text-primary">
             {props.statusDetail ?? `${props.statusLabel}. No mail has been sent.`}
             {props.safetyChecklist?.length ? (
-              <ul className="mt-2 list-disc space-y-1 pl-4 text-primary/90">
-                {props.safetyChecklist.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
+              judgeMode ? (
+                <ul className="mt-2 list-disc space-y-1 pl-4 text-primary/90">
+                  {props.safetyChecklist.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              ) : (
+                <details className="mt-2 text-primary/90">
+                  <summary className="flex min-h-11 cursor-pointer items-center">Safety details</summary>
+                  <ul className="mt-2 list-disc space-y-1 pl-4">
+                    {props.safetyChecklist.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </details>
+              )
             ) : null}
           </div>
         ) : null}
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-5">
-        <div className="surface-subpanel min-h-full whitespace-pre-wrap p-5 text-[15px] leading-7 text-foreground">
-          {props.body}
-        </div>
+        {editable ? (
+          <>
+            <Label htmlFor={bodyId} className="sr-only">Reply body</Label>
+            <textarea
+              id={bodyId}
+              aria-describedby={props.statusLabel ? safetyId : undefined}
+              value={props.body}
+              onChange={(event) => updateReply("body", event.target.value)}
+              className="surface-subpanel min-h-full w-full resize-y p-5 text-[15px] leading-7 text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            />
+          </>
+        ) : (
+          <div className="surface-subpanel min-h-full whitespace-pre-wrap p-5 text-[15px] leading-7 text-foreground">
+            {props.body}
+          </div>
+        )}
       </div>
     </section>
   );
@@ -313,92 +424,307 @@ function FilesPanel({ props }: { props: FilesPanelProps }) {
   );
 }
 
-function FoundationPanel({ props }: { props: FoundationSurfaceProps }) {
+function FoundationPanel({
+  surfaceId,
+  props,
+}: {
+  surfaceId: string;
+  props: FoundationSurfaceProps;
+}) {
+  const judgeMode = isProjectCatchUpJudgeMode();
   const items = props.items ?? [];
   const detailEntries = props.detail ? Object.entries(props.detail).filter(([, value]) => value !== undefined && value !== null && value !== "") : [];
+  const approvalPreview = readProjectCatchUpJudgeApprovalPreview(surfaceId, props);
+  const isJudgeReceipt = isProjectCatchUpJudgeReceiptSurface(surfaceId, props);
+  const receiptRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const receipt = receiptRef.current;
+    if (!isJudgeReceipt || !receipt) {
+      return;
+    }
+
+    receipt.focus({ preventScroll: true });
+    const frame = window.requestAnimationFrame(() => {
+      receipt
+        .closest<HTMLElement>('[aria-label="Pending interactions"]')
+        ?.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    });
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [isJudgeReceipt]);
 
   return (
-    <PanelShell icon={<Sparkles className="size-4 text-primary" />} title={props.title} badge={props.status}>
-      <div className="space-y-3">
-        <div className="surface-row p-3 text-xs leading-5 text-muted-foreground">
-          <div><span className="text-foreground">Command:</span> {props.command}</div>
-          <div><span className="text-foreground">Adapter:</span> {props.adapter}</div>
-          {props.provider ? <div><span className="text-foreground">Provider:</span> {props.provider}</div> : null}
-          {props.errorKind ? <div><span className="text-foreground">Error kind:</span> {props.errorKind}</div> : null}
-          {typeof props.didOpenExternalApp === "boolean" ? (
-            <div><span className="text-foreground">External app opened:</span> {props.didOpenExternalApp ? "yes" : "no"}</div>
+    <div
+      ref={receiptRef}
+      tabIndex={isJudgeReceipt ? -1 : undefined}
+      aria-label={isJudgeReceipt ? props.title : undefined}
+      className={isJudgeReceipt ? "rounded-md focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" : undefined}
+    >
+      <PanelShell icon={<Sparkles className="size-4 text-primary" />} title={props.title} badge={props.status}>
+        <div className="space-y-3">
+          <div aria-live="polite" aria-atomic="true" className="sr-only">
+            {props.title}: {props.status}. {props.summary}
+          </div>
+          {approvalPreview ? <ProjectCatchUpJudgeApprovalCard preview={approvalPreview} /> : null}
+          {!judgeMode && props.summary ? (
+            <div className="surface-row p-3 text-sm leading-6 text-foreground">{props.summary}</div>
           ) : null}
-          {props.summary ? <div className="mt-2 text-foreground">{props.summary}</div> : null}
-        </div>
+          <FoundationMetadata
+            props={props}
+            collapsed={!judgeMode || Boolean(approvalPreview) || isJudgeReceipt}
+            includeSummary={judgeMode}
+          />
 
-        {props.approval ? (
-          <div className="rounded-md border border-warning/30 bg-warning/10 p-3 text-sm">
-            <div className="font-medium text-foreground">Approval needed: {props.approval.label}</div>
-            <pre className="mt-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">
-              {JSON.stringify(props.approval.preview, null, 2)}
-            </pre>
-          </div>
-        ) : null}
-
-        {items.length ? (
-          <div className="space-y-2">
-            {items.map((item, index) => (
-              <article key={`${props.title}-${index}`} className="surface-row p-3 text-sm">
-                <ObjectPreview item={item} />
-              </article>
-            ))}
-          </div>
-        ) : props.status === "empty" ? (
-          <EmptyPanelText status={props.status} label="The adapter returned no matching data." />
-        ) : null}
-
-        {detailEntries.length ? (
-          <div className="surface-row p-3 text-xs leading-5 text-muted-foreground">
-            {detailEntries.map(([key, value]) => (
-              <div key={key} className="grid grid-cols-[120px_minmax(0,1fr)] gap-2">
-                <span className="text-foreground">{key}</span>
-                <span className="min-w-0 break-words">{String(value)}</span>
+          {props.approval ? (
+            approvalPreview ? null : (
+              <div className="rounded-md border border-warning/30 bg-warning/10 p-3 text-sm">
+                <div className="font-medium text-foreground">Approval needed: {props.approval.label}</div>
+                <pre className="mt-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                  {JSON.stringify(props.approval.preview, null, 2)}
+                </pre>
               </div>
-            ))}
-          </div>
-        ) : null}
+            )
+          ) : null}
 
-        {props.body ? (
-          <div className="surface-subpanel max-h-[46vh] overflow-auto whitespace-pre-wrap p-4 text-sm leading-6">
-            {props.body}
-          </div>
-        ) : null}
+          {items.length ? (
+            <div className="space-y-2">
+              {items.map((item, index) => (
+                <article key={foundationItemKey(props.title, item, index)} className="surface-row p-3 text-sm">
+                  <ObjectPreview item={item} compact={!judgeMode} />
+                </article>
+              ))}
+            </div>
+          ) : props.status === "loading" ? (
+            <FoundationLoadingState />
+          ) : props.status === "empty" ? (
+            <EmptyPanelText status={props.status} label="The adapter returned no matching data." />
+          ) : null}
 
-        {props.error ? (
-          <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs leading-5 text-destructive-foreground">
-            <div className="font-medium">Exact error</div>
-            <div className="mt-1 break-words">{props.error}</div>
-          </div>
-        ) : null}
+          {detailEntries.length ? (
+            <FoundationDetailEntries entries={detailEntries} collapsed={!judgeMode} />
+          ) : null}
 
-        {props.permissionHint || props.suggestedNextAction ? (
-          <div className="rounded-md border border-warning/30 bg-warning/10 p-3 text-xs leading-5 text-muted-foreground">
-            {props.permissionHint ? <p>{props.permissionHint}</p> : null}
-            {props.suggestedNextAction ? <p className="mt-1">{props.suggestedNextAction}</p> : null}
-          </div>
-        ) : null}
-      </div>
-    </PanelShell>
+          {props.body ? (
+            <div className="surface-subpanel max-h-[46vh] overflow-auto whitespace-pre-wrap p-4 text-sm leading-6">
+              {props.body}
+            </div>
+          ) : null}
+
+          {props.error ? (
+            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs leading-5 text-destructive-foreground">
+              <div className="font-medium">Exact error</div>
+              <div className="mt-1 break-words">{props.error}</div>
+            </div>
+          ) : null}
+
+          {props.permissionHint || props.suggestedNextAction ? (
+            <div className="rounded-md border border-warning/30 bg-warning/10 p-3 text-xs leading-5 text-muted-foreground">
+              {props.permissionHint ? <p>{props.permissionHint}</p> : null}
+              {props.suggestedNextAction ? <p className="mt-1">{props.suggestedNextAction}</p> : null}
+            </div>
+          ) : null}
+        </div>
+      </PanelShell>
+    </div>
   );
 }
 
-function ObjectPreview({ item }: { item: Record<string, unknown> }) {
+function FoundationMetadata({
+  props,
+  collapsed,
+  includeSummary,
+}: {
+  props: FoundationSurfaceProps;
+  collapsed: boolean;
+  includeSummary: boolean;
+}) {
+  const content = (
+    <>
+      <div><span className="text-foreground">Command:</span> {props.command}</div>
+      <div><span className="text-foreground">Adapter:</span> {props.adapter}</div>
+      {props.provider ? <div><span className="text-foreground">Provider:</span> {props.provider}</div> : null}
+      {props.errorKind ? <div><span className="text-foreground">Error kind:</span> {props.errorKind}</div> : null}
+      {typeof props.didOpenExternalApp === "boolean" ? (
+        <div><span className="text-foreground">External app opened:</span> {props.didOpenExternalApp ? "yes" : "no"}</div>
+      ) : null}
+      {includeSummary && props.summary ? <div className="mt-2 text-foreground">{props.summary}</div> : null}
+    </>
+  );
+
+  if (collapsed) {
+    return (
+      <details className="surface-row p-3 text-xs leading-5 text-muted-foreground">
+        <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">Implementation details</summary>
+        <div className="mt-2">{content}</div>
+      </details>
+    );
+  }
+
+  return <div className="surface-row p-3 text-xs leading-5 text-muted-foreground">{content}</div>;
+}
+
+function FoundationDetailEntries({
+  entries,
+  collapsed,
+}: {
+  entries: Array<[string, unknown]>;
+  collapsed: boolean;
+}) {
+  const content = entries.map(([key, value]) => (
+    <div key={key} className="grid grid-cols-[120px_minmax(0,1fr)] gap-2">
+      <span className="text-foreground">{key}</span>
+      <span className="min-w-0 break-words">{String(value)}</span>
+    </div>
+  ));
+
+  if (collapsed) {
+    return (
+      <details className="surface-row p-3 text-xs leading-5 text-muted-foreground">
+        <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">Details</summary>
+        <div className="mt-2">{content}</div>
+      </details>
+    );
+  }
+
+  return <div className="surface-row p-3 text-xs leading-5 text-muted-foreground">{content}</div>;
+}
+
+function ProjectCatchUpJudgeApprovalCard({
+  preview,
+}: {
+  preview: NonNullable<ReturnType<typeof readProjectCatchUpJudgeApprovalPreview>>;
+}) {
+  const resolveApproval = useSurfaceStore((state) => state.resolveProjectCatchUpReminderApproval);
+  const titleId = useId();
+  const safetyId = useId();
+
+  function resolve(decision: ProjectCatchUpApprovalResolutionV1["decision"]) {
+    resolveApproval({
+      approvalId: preview.approvalId,
+      actionProposalId: preview.actionProposalId,
+      previewId: preview.id,
+      previewRevision: preview.previewRevision,
+      decision,
+    });
+  }
+
+  return (
+    <div
+      role="group"
+      aria-labelledby={titleId}
+      aria-describedby={safetyId}
+      className="min-w-0 overflow-hidden rounded-md border border-warning/30 bg-warning/10 p-4 text-sm"
+    >
+      <h4 id={titleId} className="font-medium text-foreground">Approval needed: simulated reminder</h4>
+      <dl className="mt-3 grid gap-2 text-xs leading-5">
+        <div className="grid grid-cols-[80px_minmax(0,1fr)] gap-3">
+          <dt className="text-muted-foreground">Reminder</dt>
+          <dd className="min-w-0 font-medium text-foreground">{preview.title}</dd>
+        </div>
+        <div className="grid grid-cols-[80px_minmax(0,1fr)] gap-3">
+          <dt className="text-muted-foreground">Due</dt>
+          <dd className="min-w-0"><time dateTime={preview.dueAt}>{preview.timingText}</time></dd>
+        </div>
+      </dl>
+      <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
+        <Button type="button" variant="outline" className="min-h-11 w-full whitespace-normal px-2 text-xs sm:w-auto sm:px-3 sm:text-sm" onClick={() => resolve("deny")}>
+          Deny reminder
+        </Button>
+        <Button
+          type="button"
+          aria-label="Approve simulated reminder"
+          className="min-h-11 w-full whitespace-normal px-2 text-xs sm:w-auto sm:px-3 sm:text-sm"
+          onClick={() => resolve("approve")}
+        >
+          Approve simulation
+        </Button>
+      </div>
+      <p id={safetyId} className="mt-3 rounded-md bg-background/60 p-3 text-xs leading-5 text-foreground">
+        Simulation only. Neither choice can create a reminder or change an external app.
+      </p>
+    </div>
+  );
+}
+
+function FoundationLoadingState() {
+  return (
+    <div
+      aria-hidden="true"
+      className="surface-subpanel space-y-3 p-4"
+    >
+      {FOUNDATION_LOADING_ROW_WIDTHS.map((width) => (
+        <div key={width} className="space-y-2 motion-safe:animate-pulse">
+          <div className="h-3 rounded-sm bg-surface-selected" style={{ width }} />
+          <div className="h-2 rounded-sm bg-surface-2" style={{ width: "88%" }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ObjectPreview({ item, compact }: { item: Record<string, unknown>; compact: boolean }) {
   const title = pickString(item, ["title", "subject", "displayName", "name", "label", "id"]);
   const subtitle = pickString(item, ["subtitle", "sender", "folder", "calendarName", "listName", "organization", "path"]);
   const body = pickString(item, ["preview", "body", "contentPreview", "notes", "readableType"]);
+  const activityType = pickString(item, ["activityType"]);
+  const reviewStatus = pickString(item, ["reviewStatus"]);
+  const mailbox = pickString(item, ["mailbox"]);
+  const receivedAt = pickString(item, ["receivedAt"]);
+  const provenance = pickString(item, ["provenance"]);
 
   return (
     <div>
-      <div className="font-medium">{title}</div>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <h4 className="font-medium">{title}</h4>
+        {activityType ? (
+          <Badge variant={reviewStatus === "needs_review" ? "outline" : "secondary"}>
+            {activityType}
+          </Badge>
+        ) : null}
+      </div>
       {subtitle ? <div className="mt-1 break-words text-xs leading-5 text-muted-foreground">{subtitle}</div> : null}
+      {mailbox || receivedAt ? (
+        <div className="mt-1 text-[11px] leading-5 text-muted-foreground">
+          {[mailbox, receivedAt ? formatPreviewTimestamp(receivedAt) : ""].filter(Boolean).join(" · ")}
+        </div>
+      ) : null}
       {body ? <div className="mt-2 break-words text-xs leading-5 text-muted-foreground">{body}</div> : null}
+      {compact && provenance ? (
+        <details className="mt-2 text-[11px] leading-5 text-muted-foreground">
+          <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">Source details</summary>
+          <div className="mt-2 break-all">{provenance}</div>
+        </details>
+      ) : (
+        provenance ? (
+          <div className="mt-2 break-all border-t border-border-subtle pt-2 text-[11px] leading-5 text-muted-foreground">
+            {provenance}
+          </div>
+        ) : null
+      )}
     </div>
   );
+}
+
+function formatPreviewTimestamp(value: string) {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function foundationItemKey(
+  surfaceTitle: string,
+  item: Record<string, unknown>,
+  index: number,
+) {
+  return typeof item.id === "string" && item.id.trim()
+    ? item.id
+    : `${surfaceTitle}-${index}`;
 }
 
 function EmptyPanelText({ status, label }: { status: string; label: string }) {
@@ -479,14 +805,18 @@ function PanelShell({
   badge: string;
   children: ReactNode;
 }) {
+  const titleId = useId();
+  const judgeMode = isProjectCatchUpJudgeMode();
+  const showBadge = judgeMode || !["available", "ready", "complete", "fixture"].includes(badge.toLowerCase());
+
   return (
-    <section className="surface-panel overflow-hidden p-4">
+    <section aria-labelledby={titleId} className="surface-panel overflow-hidden p-4">
       <div className="mb-4 flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
           {icon}
-          <span className="truncate">{title}</span>
+          <h3 id={titleId} className="truncate">{title}</h3>
         </div>
-        <Badge variant="secondary">{badge}</Badge>
+        {showBadge ? <Badge variant="secondary">{badge}</Badge> : null}
       </div>
       {children}
     </section>
@@ -530,6 +860,7 @@ function readEmailProps(props: Record<string, unknown>): EmailDraftSurfaceProps 
 
 function surfaceLabel(surface: SurfaceInstance) {
   if (surface.kind === "email_draft") return "Email draft";
+  if (surface.kind === "email_dashboard") return "Inbox navigator";
   if (surface.kind === "calendar") return "Calendar";
   if (surface.kind === "mail") return "Mail";
   if (surface.kind === "notes") return "Notes";

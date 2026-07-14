@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "host": {
+    "architecture": "arm64",
+    "processor": "Apple M1 Max",
+    "unifiedMemoryBytes": 34359738368,
+    "macOS": "26.5.2",
+    "macOSBuild": "25F84"
+  },
+  "tools": {
+    "python": "3.12.7",
+    "uv": "0.8.22",
+    "ollama": "0.31.1",
+    "mlx": "0.32.0",
+    "mlxLm": "0.31.3",
+    "transformers": "4.57.6",
+    "tokenizers": "0.22.2",
+    "numpy": "2.5.1",
+    "safetensors": "0.8.0"
+  },
+  "training": {
+    "peakUnifiedMemoryGb": 9.592,
+    "trainableParameters": 11010000,
+    "trainableParameterPercent": 0.274,
+    "batchSize": 1,
+    "gradientAccumulationSteps": 8,
+    "maxSequenceLength": 1024
+  }
+}

@@ -1,13 +1,10 @@
 import type { ContextSourceConfig } from "@/types/surface";
 
-export const defaultTrustedFileRoots = [
-  "/Users/pavlosamoshko/Downloads",
-  "/Users/pavlosamoshko/Desktop",
-  "/Users/pavlosamoshko/Documents",
-];
+// Fresh installs start with no local file access configured. Users must choose
+// trusted roots or an optional index path before the app reads local metadata.
+export const defaultTrustedFileRoots: string[] = [];
 
-export const defaultPersonalFileIndexPath =
-  "/Users/pavlosamoshko/Organizing /PERSONAL_FILE_DIRECTORY.md";
+export const defaultPersonalFileIndexPath = "";
 
 export const defaultContextSources: ContextSourceConfig[] = [
   {
@@ -16,9 +13,9 @@ export const defaultContextSources: ContextSourceConfig[] = [
     description: "Read trusted folders and local reference files for durable context.",
     accessMode: "read",
     bridge: "tauri-fs",
-    status: "ready",
+    status: "needs-path",
     writePolicy: "full-write",
-    detail: "Approved roots are Downloads, Desktop, and Documents, with the personal directory file as a priority context map.",
+    detail: "Choose trusted folders and an optional index file. Nothing is scanned by default.",
   },
   {
     id: "apple-calendar",

@@ -111,12 +111,18 @@ export interface SurfaceConfig {
   approvalActions?: ApprovalAction[];
 }
 
+export type LocalIntelligencePreset = "precision" | "responsive";
+
 export interface IntegrationSettings {
   appleScriptEnabled: boolean;
   accessibilityEnabled: boolean;
   localBackendUrl: string;
-  /** Installed Ollama model tag; null lets the app auto-pick from installed tags. */
-  localModelId?: string | null;
+  /** Automatic local-model policy. Explicit role selections override it. */
+  localIntelligencePreset: LocalIntelligencePreset;
+  /** Small installed Ollama model tag for typed intent refinement; null auto-picks. */
+  routingModelId: string | null;
+  /** Installed Ollama model tag for reviewable surface text; null auto-picks. */
+  generationModelId: string | null;
   modelIntentRoutingEnabled: boolean;
   voiceMode: "push-to-talk" | "continuous";
   trustedFileRoots: string[];

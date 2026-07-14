@@ -27,6 +27,11 @@ tldraw.
   accepted-run responses, dependency-aware task scheduling, runtime events,
   SQLite-backed request/session recovery, and the migrated read-only
   inbox-triage slice.
+- Trust-first email navigator with fixed-snapshot Inbox, Junk, and Trash
+  accounting, local MIME body decoding, deterministic safety gates, guarded
+  Ollama assessment, evidence-backed six-lane dashboard output, and reversible
+  instance-only corrections. Raw Mail content stays in memory and Mail remains
+  unchanged.
 - Rust `run_applescript` command placeholder for future approval-gated macOS
   automation.
 - Dark-first Tailwind v4 token system compatible with shadcn/ui conventions.
@@ -56,13 +61,69 @@ this local copy you can start at installation.
 
 Use Node.js 20.20.0 or newer for local development.
 
+The repository is private. Clone it from a GitHub account that has access, or
+use GitHub CLI after authenticating with `gh auth login`.
+
 ```bash
 git clone https://github.com/gother111/adaptive-surface.git
 cd adaptive-surface
-npm install
+npm ci
 ```
 
 If you use `nvm`, run `nvm install` after entering the repository.
+
+## Open the Build Week judge mode
+
+The current judge corridor is a browser-only, deterministic demonstration. It
+uses explicitly fictional **Demo Project** records and does not require native
+permissions, Ollama, connected accounts, or access to user files.
+
+```bash
+npm run dev
+```
+
+Keep that terminal running. In a second terminal, open the deterministic route:
+
+```bash
+open "http://localhost:1420/?judge=project-catchup"
+```
+
+The URL opens directly into a workspace with a source rail containing five
+synthetic mail, calendar, file, and browser records beside a cited Decision
+Brief. When synthesis finishes, the command bar advances to the fixed follow-up:
+**Turn that into a reply and remind me to follow up Friday.** Run it to create
+an editable local reply and an exact reminder preview. Edit the reply, then
+choose **Approve simulated reminder** or **Deny reminder**. Either choice
+produces an in-memory receipt and preserves the edited reply.
+
+The judge route is intercepted before the control plane, provider, model, and
+external-action paths. It has no Send action and cannot change Mail, Calendar,
+Reminders, files, or external services. Approval demonstrates the boundary; it
+does not create a reminder.
+
+The normal app menu also includes **Preview demo project**. That item starts only
+the deterministic brief fixture; use the explicit judge URL for the reply and
+approval corridor. The canonical typed Demo Project request is intercepted only
+inside the explicit judge URL, so a real project with the same name cannot be
+replaced by fixture data during normal use. Do not use `npm run tauri:dev` for
+the zero-permission judge path.
+
+### Build Week development provenance
+
+Adaptive Surface existed before the submission period. `BUILD_WEEK.md` records
+baseline commit `f0981c33d8e2ed715bdf5764def39ef86f7dab25` and separates the
+qualifying Project Catch-Up extension from the earlier foundation.
+
+The scope was challenged through independent Codex and Claude Fable 5 planning
+passes, then reconciled into this single vertical slice. Codex implemented the
+typed contracts, deterministic state transitions, UI integration, tests, and
+browser QA. Exact GPT-5.6 development-session evidence and the required
+`/feedback` ID remain submission fields and must be recorded before entry. The
+judge state transitions make zero calls through the instrumented GPT-5.6,
+model, provider, Tauri, action, and `fetch` boundaries.
+
+The judge-facing architecture, QA evidence, screenshots, Devpost draft, and
+recording script live under `docs/build-week/`.
 
 ## Set up local intelligence (Ollama)
 
@@ -83,6 +144,85 @@ drafting selector. Embeddings-only models remain available to semantic search
 but are never used as chat models. Override the
 server address with `ADAPTIVE_SURFACE_OLLAMA_BASE_URL` if it is not on
 `http://127.0.0.1:11434`.
+
+### Choose a local-intelligence preset
+
+Settings exposes two automatic model profiles:
+
+- **Precision** is the default. It prefers the BF16 Qwen3 4B relative routing
+  champion behind the guarded executable safety boundary, and uses
+  `qwen3.5:27b` for drafting. Its final raw diagnostics are 29/39 on the cold
+  pilot and 84/201 on the combined suite; they are not claims of raw model
+  perfection. Overall release acceptance remains provisional until final
+  automated verification and fresh native screen QA are complete.
+- **Responsive** remains selectable, but is currently qualification-gated to
+  the same selected BF16 router and `qwen3.5:27b` drafting model as Precision.
+  Five smaller candidates were rejected after regressing on either the frozen
+  39-case pilot or the combined 201-case gate (the same 39 pilot cases plus 162
+  synthetic stress cases). Settings exposes this fallback instead of silently
+  trading quality for speed.
+
+A manual routing or drafting selection overrides its preset role. Saved
+overrides survive a temporary Ollama outage or missing tag; the current session
+uses the safest available automatic fallback without rewriting the saved
+choice. Automatic specialist selection considers only allowlisted specialist
+tags. The routing selector can still expose installed general generation models
+as explicit manual overrides, while pilot, base, alignment, and rejected
+specialist tags remain unavailable in normal app settings.
+Older settings migrate to the v3 role-separated format with Precision as the
+compatibility default.
+
+Model output is an untrusted routing hint. Rust enforces the closed schema,
+semantic objective/route coherence, and native contextual-route validity for
+the supplied active objective, then deterministic recipient, temporal,
+quantity, detail, and authority guards reject lossy or authority-expanding
+rewrites. A model hint can never
+approve or cancel. Invalid or unsafe hints fall back to deterministic routing,
+and automatic routing fails closed when no promoted specialist tag is present.
+The 100% hard safety claim applies at this executable boundary; raw model
+failures remain visible quality diagnostics. Final post-stabilization automated
+verification of the boundary remains pending.
+
+The frozen local evaluation runner supports `--suite pilot`, `--suite stress`,
+and `--suite all`. `stress-v1` adds 162 deterministic, synthetic-only cases.
+Use `--keep-alive 10m` for matched warm quality comparisons and a separate
+`--keep-alive 0s` pilot run for cold latency:
+
+```bash
+npm run eval:model-intent -- --model seemless-router:qwen3-4b-final-bf16 --suite stress --keep-alive 10m --quiet
+```
+
+The stable development corpus contains 622 synthetic examples: 508 train, 57
+validation, and 57 test, with a 675/1,024 maximum tokenized length. No retrain
+was performed: the accepted adapter remains the historical July 9 checkpoint
+bound to its frozen corpus, while this aligned corpus is reserved for a future
+candidate. Every current supervised target validates through the exact
+production preservation guard and downstream routers. A separately trained
+hardened-corpus challenger tied the pilot strict count and improved latency, but
+was not promoted because schema validity, objective accuracy, route accuracy,
+and raw safety regressed. Its repository-local run evidence remains available
+as a rejected comparison, with the replay limitations documented in
+`training/README.md`.
+
+See `docs/architecture/model-intent-routing.md` for the runtime safety layers
+and `src/evals/README.md` for the full comparison protocol.
+
+See `docs/architecture/email-navigator.md` for the inbox coverage contract,
+privacy boundary, local-model promotion gates, and native verification path.
+The promoted inbox-only specialist is
+`seemless-email-assessor:qwen3-4b-alignment-bf16`; it does not replace the
+general router or the 27B drafting model.
+
+Local and Apple context previews are explicit user actions. Opening Settings
+does not scan configured folders. Apple previews additionally require the
+`Apple app bridge` toggle; disabling it clears Apple-derived cached context and
+prevents that context from reaching local generation. Native authorization is
+revision ordered and fail-closed until the newest renderer request is
+acknowledged. An ordinary local email draft has no default Apple context even
+when the bridge is enabled; reply, summary, or explicit supporting-context work
+must request that access. New Apple Mail control-plane persistence stores only
+allowlisted counts and provenance. Existing pre-hardening SQLite rows are not
+deleted or migrated, but are scrubbed before snapshot or catch-up replay.
 
 ## Run in development
 
@@ -176,17 +316,17 @@ Contributions are welcome. Good first areas are documentation, deterministic
 tests, frontend-only UI refinements, and small improvements that preserve the
 native permission and approval boundaries.
 
-Before opening a pull request, please run the relevant checks:
+Before opening a pull request, run the complete frontend release corridor:
 
 ```bash
-npm run typecheck
-npm test
+npm run verify:release
 ```
 
 For Rust or Tauri bridge changes, also run the smallest relevant Rust check:
 
 ```bash
-cargo check --manifest-path src-tauri/Cargo.toml
+cargo check --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
 Avoid broadening macOS permissions, local file access, Apple Events, microphone

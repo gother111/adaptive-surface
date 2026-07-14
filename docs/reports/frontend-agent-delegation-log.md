@@ -16,8 +16,8 @@ Reason: Cursor agent was unavailable due missing authentication, and Antigravity
 
 ## Root Guard Evidence
 
-- Expected repository root: `/Users/pavlosamoshko/Documents/New project`
-- Expected working directory: `/Users/pavlosamoshko/Documents/New project`
+- Expected repository root: `<repo-root>`
+- Expected working directory: `<repo-root>`
 - Active branch: `main`
 - Frontend package: `adaptive-surface`
 - Tauri config: `src-tauri/tauri.conf.json`

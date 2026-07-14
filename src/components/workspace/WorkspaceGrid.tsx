@@ -1,8 +1,11 @@
 import { History, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
-import { m, useReducedMotion } from "motion/react";
+import * as m from "motion/react-m";
+import { useReducedMotion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Presence } from "@/components/motion/Presence";
 import { createMotionTransition, getMotionPresetVariants } from "@/components/motion/presets";
+import { cn } from "@/lib/utils";
+import { isProjectCatchUpJudgeMode } from "@/project-catchup/judge-workspace";
 import {
   createInitialPresentationState,
   shouldFreezeStructuralAdaptation,
@@ -10,6 +13,13 @@ import {
 } from "@/surface-system/reconciliation";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 import type { SurfaceInstance, WorkspaceSession } from "@/workspace/types";
+
+const moduleRelayoutTransition = createMotionTransition("module-relayout");
+const railOpenTransition = createMotionTransition("rail-open");
+const railCloseTransition = createMotionTransition("rail-close");
+const contentUpdateTransition = createMotionTransition("content-update");
+const moduleRelayoutVariants = getMotionPresetVariants("module-relayout");
+const contentUpdateVariants = getMotionPresetVariants("content-update");
 
 interface WorkspaceGridProps {
   session: WorkspaceSession;
@@ -29,7 +39,14 @@ interface WorkspaceRailStateInput {
   inspectorOpen: boolean;
 }
 
+interface JudgeResponsiveRailInput {
+  bottomDockCount: number;
+  rightRailCount: number;
+  wideWorkspace: boolean;
+}
+
 export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
+  const judgeMode = isProjectCatchUpJudgeMode();
   const commandOpen = useSurfaceStore((state) => state.commandOpen);
   const listening = useSurfaceStore((state) => state.listening);
   const listeningRequested = useSurfaceStore((state) => state.listeningRequested);
@@ -43,8 +60,16 @@ export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
   const leftRail = sideSurfaces.filter((surface) => normalizeZone(surface.zone) === "leftRail").sort(sortByUpdated);
   const rightRail = sideSurfaces.filter((surface) => normalizeZone(surface.zone) === "rightRail").sort(sortByUpdated);
   const bottomDock = sideSurfaces.filter((surface) => normalizeZone(surface.zone) === "bottomDock").sort(sortByUpdated);
-  const [contextOpen, setContextOpen] = useStoredBoolean("adaptive-surface.context-rail-open", true);
-  const [inspectorOpen, setInspectorOpen] = useStoredBoolean("adaptive-surface.inspector-rail-open", Boolean(rightRail.length));
+  const [contextOpen, setContextOpen] = useStoredBoolean(
+    "adaptive-surface.context-rail-open.v2",
+    judgeMode,
+    !judgeMode,
+  );
+  const [inspectorOpen, setInspectorOpen] = useStoredBoolean(
+    "adaptive-surface.inspector-rail-open.v2",
+    judgeMode && Boolean(rightRail.length),
+    !judgeMode,
+  );
   const [draggingSurfaceId, setDraggingSurfaceId] = useState<string | null>(null);
   const reducedMotion = useReducedMotion() === true;
   const layoutAnimationsEnabled =
@@ -56,14 +81,42 @@ export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
       listeningRequested,
       partialTranscript,
     });
-  const railState = getWorkspaceRailState({ contextOpen, inspectorOpen });
+  const effectiveContextOpen = contextOpen && (judgeMode || leftRail.length > 0);
+  const effectiveInspectorOpen = inspectorOpen && (judgeMode || rightRail.length > 0);
+  const railState = getWorkspaceRailState({
+    contextOpen: effectiveContextOpen,
+    inspectorOpen: effectiveInspectorOpen,
+  });
   const modeLabel = modeToOccupation(session.mode, Boolean(mainSurface), Boolean(bottomDock.length));
 
   useEffect(() => {
-    if (rightRail.length) {
-      setInspectorOpen(true);
+    if (!judgeMode) {
+      return;
     }
-  }, [rightRail.length, setInspectorOpen]);
+
+    const wideWorkspaceQuery = globalThis.window?.matchMedia?.("(min-width: 1100px)");
+    if (!wideWorkspaceQuery) {
+      return;
+    }
+
+    const synchronizeJudgeRails = () => {
+      const nextRailState = getJudgeResponsiveRailState({
+        bottomDockCount: bottomDock.length,
+        rightRailCount: rightRail.length,
+        wideWorkspace: wideWorkspaceQuery.matches,
+      });
+      if (!nextRailState) {
+        return;
+      }
+
+      setContextOpen(nextRailState.contextOpen);
+      setInspectorOpen(nextRailState.inspectorOpen);
+    };
+
+    synchronizeJudgeRails();
+    wideWorkspaceQuery.addEventListener("change", synchronizeJudgeRails);
+    return () => wideWorkspaceQuery.removeEventListener("change", synchronizeJudgeRails);
+  }, [bottomDock.length, judgeMode, rightRail.length, setContextOpen, setInspectorOpen]);
 
   useEffect(() => {
     if (!draggingSurfaceId) {
@@ -83,13 +136,22 @@ export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
   }, [draggingSurfaceId]);
 
   return (
-    <section className="grid h-screen min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden px-4 pb-40 pt-16 sm:px-5 lg:px-6">
+    <section
+      data-judge-workspace={judgeMode ? "true" : "false"}
+      className={cn(
+        "grid h-screen min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] px-4 pt-16 sm:px-5 lg:px-6",
+        judgeMode ? "overflow-y-auto pb-24" : "overflow-hidden pb-40",
+      )}
+    >
       <ContinuityBar
         goal={session.currentGoal}
         modeLabel={modeLabel}
         historyCount={session.transcriptHistory.length}
-        contextOpen={contextOpen}
-        inspectorOpen={inspectorOpen}
+        judgeMode={judgeMode}
+        contextAvailable={leftRail.length > 0}
+        inspectorAvailable={rightRail.length > 0}
+        contextOpen={effectiveContextOpen}
+        inspectorOpen={effectiveInspectorOpen}
         onToggleContext={() => setContextOpen(!contextOpen)}
         onToggleInspector={() => setInspectorOpen(!inspectorOpen)}
       />
@@ -97,29 +159,44 @@ export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
         className="adaptive-workspace-grid mx-auto h-full w-full max-w-[1680px]"
         data-context={railState.context}
         data-inspector={railState.inspector}
+        data-judge-mode={judgeMode ? "true" : "false"}
       >
         <Rail
+          open={effectiveContextOpen}
           title="Context"
           description="Sources, constraints, and pinned work"
           emptyLabel="No supporting context is pinned yet."
+          showDescription={judgeMode}
+          showEmptyState={judgeMode}
           zone="context"
           surfaces={leftRail}
           layoutAnimationsEnabled={layoutAnimationsEnabled}
           onSurfacePointerDown={setDraggingSurfaceId}
           renderSurface={renderSurface}
         />
-        <main data-zone="stage" className="no-drag min-h-0">
+        <m.main
+          data-zone="stage"
+          data-motion-path="flip"
+          aria-label="Primary workspace surface"
+          className="no-drag min-h-0"
+          layout={layoutAnimationsEnabled}
+          transition={{ layout: moduleRelayoutTransition }}
+        >
           <StageViewport
             surface={mainSurface}
+            compactBottomInset={judgeMode}
             layoutAnimationsEnabled={layoutAnimationsEnabled}
             onSurfacePointerDown={setDraggingSurfaceId}
             renderSurface={renderSurface}
           />
-        </main>
+        </m.main>
         <Rail
+          open={effectiveInspectorOpen}
           title="Inspector"
           description="Why, assumptions, and next action"
           emptyLabel="Inspector stays quiet until details or approval matter."
+          showDescription={judgeMode}
+          showEmptyState={judgeMode}
           zone="inspector"
           surfaces={rightRail}
           layoutAnimationsEnabled={layoutAnimationsEnabled}
@@ -129,12 +206,21 @@ export function WorkspaceGrid({ session, renderSurface }: WorkspaceGridProps) {
         {bottomDock.length ? (
           <div
             data-zone="interaction"
-            className="no-drag grid max-h-52 scroll-pb-36 gap-3 overflow-auto pb-36 xl:col-span-full xl:grid-cols-2"
+            aria-label="Pending interactions"
+            tabIndex={0}
+            className={cn(
+              "no-drag grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto rounded-md focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 xl:col-span-full",
+              judgeMode
+                ? "max-h-[min(35vh,22rem)] scroll-pb-3 overflow-x-hidden pb-3 min-[1100px]:max-h-[min(42vh,22rem)]"
+                : "max-h-52 scroll-pb-36 overflow-x-auto pb-36",
+              bottomDock.length > 1 && "xl:grid-cols-[repeat(2,minmax(0,1fr))]",
+            )}
           >
             <Presence popLayout>
               {bottomDock.map((surface) => (
                 <WorkspaceSurfaceMotionCard
                   key={surface.id}
+                  className="min-w-0"
                   surfaceId={surface.id}
                   layoutAnimationsEnabled={layoutAnimationsEnabled}
                   onSurfacePointerDown={setDraggingSurfaceId}
@@ -154,6 +240,9 @@ function ContinuityBar({
   goal,
   modeLabel,
   historyCount,
+  judgeMode,
+  contextAvailable,
+  inspectorAvailable,
   contextOpen,
   inspectorOpen,
   onToggleContext,
@@ -162,45 +251,57 @@ function ContinuityBar({
   goal: string | null;
   modeLabel: string;
   historyCount: number;
+  judgeMode: boolean;
+  contextAvailable: boolean;
+  inspectorAvailable: boolean;
   contextOpen: boolean;
   inspectorOpen: boolean;
   onToggleContext: () => void;
   onToggleInspector: () => void;
 }) {
   return (
-    <header className="no-drag mx-auto mb-3 flex w-full max-w-[1680px] items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-1/70 px-3 py-2 shadow-[var(--shadow-surface)] backdrop-blur-md">
+    <header
+      aria-label={`${goal ?? "Ready for a surface"}. ${modeLabel}. ${historyCount} checkpoints.`}
+      className="no-drag mx-auto mb-3 flex w-full max-w-[1680px] items-center justify-between gap-3 rounded-md border border-border-subtle bg-surface-1/70 px-3 py-2 shadow-[var(--shadow-surface)] backdrop-blur-md"
+    >
       <div className="min-w-0">
         <div className="truncate text-sm font-medium">{goal ?? "Ready for a surface"}</div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs surface-muted-text">
-          <span>{modeLabel}</span>
-          <span aria-hidden="true">/</span>
-          <span>Local-first scope</span>
-          <span aria-hidden="true">/</span>
-          <span className="inline-flex items-center gap-1">
-            <History className="size-3" />
-            {historyCount} checkpoints
-          </span>
-        </div>
+        {judgeMode ? (
+          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs surface-muted-text">
+            <span>{modeLabel}</span>
+            <span aria-hidden="true">/</span>
+            <span>Local-first scope</span>
+            <span aria-hidden="true">/</span>
+            <span className="inline-flex items-center gap-1">
+              <History className="size-3" />
+              {historyCount} checkpoints
+            </span>
+          </div>
+        ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <button
+        {judgeMode || contextAvailable ? <button
           type="button"
           className="surface-segmented-item"
+          aria-controls="workspace-context-rail"
+          aria-expanded={contextOpen}
           aria-label={contextOpen ? "Collapse context rail" : "Open context rail"}
           aria-pressed={contextOpen}
           onClick={onToggleContext}
         >
           {contextOpen ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
-        </button>
-        <button
+        </button> : null}
+        {judgeMode || inspectorAvailable ? <button
           type="button"
           className="surface-segmented-item"
+          aria-controls="workspace-inspector-rail"
+          aria-expanded={inspectorOpen}
           aria-label={inspectorOpen ? "Collapse inspector rail" : "Open inspector rail"}
           aria-pressed={inspectorOpen}
           onClick={onToggleInspector}
         >
           {inspectorOpen ? <PanelRightClose className="size-4" /> : <PanelRightOpen className="size-4" />}
-        </button>
+        </button> : null}
       </div>
     </header>
   );
@@ -208,11 +309,13 @@ function ContinuityBar({
 
 function StageViewport({
   surface,
+  compactBottomInset,
   layoutAnimationsEnabled,
   onSurfacePointerDown,
   renderSurface,
 }: {
   surface: SurfaceInstance | undefined;
+  compactBottomInset: boolean;
   layoutAnimationsEnabled: boolean;
   onSurfacePointerDown: (surfaceId: string) => void;
   renderSurface: (surface: SurfaceInstance) => ReactNode;
@@ -231,7 +334,15 @@ function StageViewport({
   }
 
   return (
-    <div className="h-full min-h-0 scroll-pb-36 overflow-y-auto pb-36 pr-1 motion-structural">
+    <div
+      role="region"
+      aria-label="Scrollable primary surface content"
+      tabIndex={0}
+      className={cn(
+        "h-full min-h-0 overflow-y-auto rounded-md pr-1 motion-structural focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        compactBottomInset ? "scroll-pb-3 pb-3" : "scroll-pb-36 pb-36",
+      )}
+    >
       <Presence mode="popLayout">
         <WorkspaceSurfaceMotionCard
           key={surface.id}
@@ -248,30 +359,54 @@ function StageViewport({
 }
 
 function Rail({
+  open,
   surfaces,
   renderSurface,
   title,
   description,
   emptyLabel,
+  showDescription,
+  showEmptyState,
   zone,
   layoutAnimationsEnabled,
   onSurfacePointerDown,
 }: {
+  open: boolean;
   surfaces: SurfaceInstance[];
   renderSurface: (surface: SurfaceInstance) => ReactNode;
   title: string;
   description: string;
   emptyLabel: string;
+  showDescription: boolean;
+  showEmptyState: boolean;
   zone: "context" | "inspector";
   layoutAnimationsEnabled: boolean;
   onSurfacePointerDown: (surfaceId: string) => void;
 }) {
+  if (!surfaces.length && !showEmptyState) {
+    return null;
+  }
+
+  const headingId = `workspace-${zone}-heading`;
+
   return (
-    <aside data-zone={zone} className="no-drag min-h-0 scroll-pb-36 flex-col overflow-auto">
+    <m.aside
+      id={`workspace-${zone}-rail`}
+      data-zone={zone}
+      data-motion-path="flip"
+      aria-labelledby={headingId}
+      aria-hidden={!open}
+      inert={!open}
+      tabIndex={open ? 0 : -1}
+      className="no-drag min-h-0 scroll-pb-3 flex-col overflow-auto rounded-md focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      layout={layoutAnimationsEnabled}
+      layoutScroll
+      transition={{ layout: zone === "context" ? railOpenTransition : railCloseTransition }}
+    >
       <div className="workspace-rail-inner">
         <div className="surface-panel p-3">
-          <h2 className="text-sm font-medium">{title}</h2>
-          <p className="mt-1 text-xs leading-5 surface-muted-text">{description}</p>
+          <h2 id={headingId} className="text-sm font-medium">{title}</h2>
+          {showDescription ? <p className="mt-1 text-xs leading-5 surface-muted-text">{description}</p> : null}
         </div>
         <Presence popLayout>
           {surfaces.length ? (
@@ -285,14 +420,14 @@ function Rail({
                 {renderSurface(surface)}
               </WorkspaceSurfaceMotionCard>
             ))
-          ) : (
+          ) : showEmptyState ? (
             <WorkspaceEmptyRailCard key="empty" layoutAnimationsEnabled={layoutAnimationsEnabled}>
               {emptyLabel}
             </WorkspaceEmptyRailCard>
-          )}
+          ) : null}
         </Presence>
       </div>
-    </aside>
+    </m.aside>
   );
 }
 
@@ -315,13 +450,13 @@ function WorkspaceSurfaceMotionCard({
       layoutId={`surface:${surfaceId}`}
       data-layout-motion={layoutAnimationsEnabled ? "enabled" : "deferred"}
       layout={layoutAnimationsEnabled}
-      variants={getMotionPresetVariants("module-relayout")}
+      variants={moduleRelayoutVariants}
       initial="initial"
       animate="animate"
       exit="exit"
       transition={{
-        ...createMotionTransition("module-relayout"),
-        layout: createMotionTransition("module-relayout"),
+        ...moduleRelayoutTransition,
+        layout: moduleRelayoutTransition,
       }}
       onPointerDownCapture={() => onSurfacePointerDown(surfaceId)}
     >
@@ -342,11 +477,11 @@ function WorkspaceEmptyRailCard({
       className="surface-subpanel p-3 text-xs leading-5 surface-muted-text"
       data-layout-motion={layoutAnimationsEnabled ? "enabled" : "deferred"}
       layout={layoutAnimationsEnabled}
-      variants={getMotionPresetVariants("content-update")}
+      variants={contentUpdateVariants}
       initial="initial"
       animate="animate"
       exit="exit"
-      transition={createMotionTransition("content-update")}
+      transition={contentUpdateTransition}
     >
       {children}
     </m.div>
@@ -384,6 +519,18 @@ export function getWorkspaceRailState(input: WorkspaceRailStateInput) {
   } as const;
 }
 
+export function getJudgeResponsiveRailState(
+  input: JudgeResponsiveRailInput,
+): WorkspaceRailStateInput | null {
+  if (input.bottomDockCount > 0 && !input.wideWorkspace) {
+    return { contextOpen: false, inspectorOpen: false };
+  }
+  if (input.rightRailCount > 0 && input.wideWorkspace) {
+    return { contextOpen: true, inspectorOpen: true };
+  }
+  return null;
+}
+
 function normalizeZone(zone: SurfaceInstance["zone"]) {
   if (zone === "left" || zone === "top_left" || zone === "bottom_left") return "leftRail";
   if (zone === "right") return "rightRail";
@@ -404,8 +551,12 @@ function modeToOccupation(mode: WorkspaceSession["mode"], hasStage: boolean, has
   return "Focus";
 }
 
-function useStoredBoolean(key: string, initialValue: boolean) {
+function useStoredBoolean(key: string, initialValue: boolean, persist = true) {
   const [value, setValue] = useState(() => {
+    if (!persist) {
+      return initialValue;
+    }
+
     try {
       const stored = globalThis.window?.localStorage.getItem(key);
       if (stored === "true") return true;
@@ -418,12 +569,16 @@ function useStoredBoolean(key: string, initialValue: boolean) {
   });
 
   useEffect(() => {
+    if (!persist) {
+      return;
+    }
+
     try {
       globalThis.window?.localStorage.setItem(key, String(value));
     } catch {
       // Local storage can be unavailable in restricted WebView contexts.
     }
-  }, [key, value]);
+  }, [key, persist, value]);
 
   return [value, setValue] as const;
 }

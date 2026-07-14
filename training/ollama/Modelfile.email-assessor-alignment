@@ -1,0 +1,4 @@
+FROM /Users/pavlosamoshko/Documents/New project/artifacts/training/fused/qwen3-4b-seemless-email-assessor-alignment-bf16
+PARAMETER temperature 0
+PARAMETER num_ctx 16384
+PARAMETER num_predict 512

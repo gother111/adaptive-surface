@@ -33,11 +33,11 @@ export interface ContextPack {
   matcher: (source: ContextSource) => boolean;
 }
 
-export const METADATA_ONLY_PROMISE = "filenames, dates, and types — not file contents";
+export const METADATA_ONLY_PROMISE = "filenames, dates, and types, not file contents";
 export const ONBOARDING_PACK_GRANT_SOURCE = "onboarding-pack";
 
 const storageNote = "Indexed locally on this Mac; nothing leaves this device";
-const revokeNote = "Revoke any source later from Settings > Context sources.";
+const revokeNote = "Revoke any source later from Settings > Context & privacy > Connected sources.";
 
 export const contextPacks: ContextPack[] = [
   {

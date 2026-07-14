@@ -1,4 +1,7 @@
 use super::contracts::*;
+use super::data_guard::{
+    scrub_artifact_for_persistence, scrub_event_for_persistence, scrub_snapshot_for_persistence,
+};
 use super::publisher::{RuntimeEventPublisher, SharedEventPublisher};
 use super::repository::{ControlPlaneRepository, RequestStatusUpdate};
 use std::collections::BTreeMap;
@@ -25,9 +28,17 @@ impl RuntimeJournal {
         mut repository: Box<dyn ControlPlaneRepository>,
         publisher: SharedEventPublisher,
     ) -> Result<Self, ControlPlaneError> {
-        let events = repository.load_events()?;
+        let events = repository
+            .load_events()?
+            .into_iter()
+            .map(|event| scrub_event_for_persistence(&event))
+            .collect::<Vec<_>>();
         let max_sequence = repository.max_event_sequence()?;
-        let snapshots = repository.load_snapshots()?;
+        let snapshots = repository
+            .load_snapshots()?
+            .into_iter()
+            .map(|snapshot| scrub_snapshot_for_persistence(&snapshot))
+            .collect::<Vec<_>>();
         let next_sequence = max_sequence.saturating_add(1);
         let max_event_id_suffix = events
             .iter()
@@ -111,7 +122,10 @@ impl RuntimeJournal {
         let mut store = self.lock_store()?;
         let events = store
             .repository
-            .load_events_after(&input.session_id, input.after_sequence, limit)?;
+            .load_events_after(&input.session_id, input.after_sequence, limit)?
+            .into_iter()
+            .map(|event| scrub_event_for_persistence(&event))
+            .collect();
         let next_sequence = store
             .sessions
             .get(&input.session_id)
@@ -244,11 +258,15 @@ impl RuntimeStore {
             snapshot.task_graphs.retain(|existing| existing.graph_id != graph.graph_id);
             snapshot.task_graphs.push(graph);
         }
-        snapshot.artifacts.extend(new_artifacts);
+        snapshot.artifacts.extend(
+            new_artifacts
+                .iter()
+                .map(scrub_artifact_for_persistence),
+        );
         if !stale_revision {
             snapshot.pending_approvals = pending_approvals;
         }
-        snapshot.recent_events.extend(events.iter().cloned());
+        snapshot.recent_events.extend(events.iter().map(scrub_event_for_persistence));
         if snapshot.recent_events.len() > 80 {
             let keep_from = snapshot.recent_events.len().saturating_sub(80);
             snapshot.recent_events = snapshot.recent_events.split_off(keep_from);
@@ -291,11 +309,15 @@ impl RuntimeStore {
             snapshot.task_graphs.retain(|existing| existing.graph_id != graph.graph_id);
             snapshot.task_graphs.push(graph);
         }
-        snapshot.artifacts.extend(new_artifacts);
+        snapshot.artifacts.extend(
+            new_artifacts
+                .iter()
+                .map(scrub_artifact_for_persistence),
+        );
         if !stale_revision {
             snapshot.pending_approvals = pending_approvals;
         }
-        snapshot.recent_events.extend(events.iter().cloned());
+        snapshot.recent_events.extend(events.iter().map(scrub_event_for_persistence));
         if snapshot.recent_events.len() > 80 {
             let keep_from = snapshot.recent_events.len().saturating_sub(80);
             snapshot.recent_events = snapshot.recent_events.split_off(keep_from);

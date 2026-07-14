@@ -24,10 +24,10 @@ const TWO_HOURS_AGO = NOW - 2 * 60 * 60 * 1000;
 describe("source health assembly", () => {
   it("builds section 12 style lines for a fully configured fixture", async () => {
     const sources = [
-      source("finder:/Users/pasha/Desktop", "Desktop"),
-      source("finder:/Users/pasha/Documents", "Documents"),
-      source("finder:/Users/pasha/Projects", "Projects"),
-      source("finder:/Users/pasha/Downloads", "Downloads"),
+      source("finder:/fixture-home/Desktop", "Desktop"),
+      source("finder:/fixture-home/Documents", "Documents"),
+      source("finder:/fixture-home/Projects", "Projects"),
+      source("finder:/fixture-home/Downloads", "Downloads"),
       source("app:com.apple.iCal", "Calendar", {
         adapter: "app",
         kind: "app",
@@ -96,7 +96,7 @@ describe("source health assembly", () => {
 
   it("degrades one failed status section without blanking the panel", async () => {
     const api = mockApi({
-      listSources: async () => [source("finder:/Users/pasha/Desktop", "Desktop")],
+      listSources: async () => [source("finder:/fixture-home/Desktop", "Desktop")],
       getReadinessMap: async () => readinessMap(12, 34),
       getPhotosStatus: async () => {
         throw new Error("PhotoKit unavailable");
@@ -118,10 +118,10 @@ describe("source health assembly", () => {
 
   it("surfaces active indexing rows and watching folder counts", async () => {
     const api = mockApi({
-      listSources: async () => [source("finder:/Users/pasha/Desktop", "Desktop")],
+      listSources: async () => [source("finder:/fixture-home/Desktop", "Desktop")],
       getIndexStatus: async () => ({
         runId: "index-run",
-        sourceId: "finder:/Users/pasha/Desktop",
+        sourceId: "finder:/fixture-home/Desktop",
         status: "running",
         startedAt: NOW - 1000,
         completedAt: null,
@@ -156,7 +156,7 @@ describe("source health assembly", () => {
 
   it("surfaces an active watch apply row", async () => {
     const api = mockApi({
-      listSources: async () => [source("finder:/Users/pasha/Desktop", "Desktop")],
+      listSources: async () => [source("finder:/fixture-home/Desktop", "Desktop")],
       getWatchStatus: async (sourceId) => watchStatus(sourceId, "watching", true),
     });
 
@@ -346,12 +346,12 @@ describe("minimal home summary line", () => {
     const { summarizeSourceHealthLine } = await import("@/components/context/SourceHealthPanel");
     expect(
       summarizeSourceHealthLine([
-        { label: "Files", summary: "pavlosamoshko", status: "ok" },
+        { label: "Files", summary: "tester", status: "ok" },
         { label: "Browser", summary: "Disabled", status: "off" },
         { label: "Calendar", summary: "Disabled", status: "off" },
         { label: "Photos", summary: "Disabled", status: "off" },
       ]),
-    ).toBe("Files: pavlosamoshko · 3 more available");
+    ).toBe("Files: tester · 3 more available");
   });
 
   it("invites setup when nothing is active", async () => {

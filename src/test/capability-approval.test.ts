@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { canRunCapability, requiresApproval } from "@/capabilities/approval-policy";
 
 const context = {
-  trustedFileRoots: ["/Users/pavlosamoshko/Documents"],
+  trustedFileRoots: ["/fixture-home/Documents"],
   permissionGranted: true,
   explicitApproval: false,
 };
@@ -19,8 +19,8 @@ describe("capability approval policy", () => {
   });
 
   it("respects trusted roots for file reads", () => {
-    expect(canRunCapability("files.read", context, { path: "/Users/pavlosamoshko/Documents/a.pdf" })).toBe(true);
-    expect(canRunCapability("files.read", context, { path: "/Users/pavlosamoshko/Secrets/a.pdf" })).toBe(false);
+    expect(canRunCapability("files.read", context, { path: "/fixture-home/Documents/a.pdf" })).toBe(true);
+    expect(canRunCapability("files.read", context, { path: "/fixture-home/Secrets/a.pdf" })).toBe(false);
   });
 
   it("allows safe reads after permission exists", () => {

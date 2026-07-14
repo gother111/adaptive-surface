@@ -10,46 +10,64 @@ Adaptive Surface now uses semantic CSS tokens as the source of visual truth. Com
 
 ## Palette Direction
 
-Light theme uses a soft neutral canvas, near-white working surfaces, restrained borders, and mineral indigo accent. Dark theme uses graphite surfaces rather than pure black. Success, warning, error, and info are semantic colors and should be paired with text or icons.
+Adaptive Surface uses an original Cosmic Glass visual system informed by the public design language of the [COSMOQ Framer template](https://cosmoq.framer.website/). Dark theme uses a black `#000000` canvas, deep `#06070a` and `#0c0f16` working surfaces, electric blue `#0175ff`, amber `#ffac0a`, champagne `#ffcd7d`, white primary text, `#d1d4e3` secondary text, and `#9ba9c4` tertiary text. Light theme keeps the same cool and warm atmosphere on an accessible frost-white canvas.
+
+COSMOQ is a paid template, not an open-source dependency. Its logo, copy, video, images, font files, generated Framer classes, and runtime code must not be copied, hotlinked, or bundled. Adaptive Surface reproduces only the public visual principles with its own components, system typography, and CSS-authored ambient fields.
 
 ## Rules
 
 - Do not add component-specific dark or light colors.
-- Do not reintroduce neon green/cyan, glowing borders, or colored shadows as brand styling.
-- Use borders and spacing before shadows.
+- Keep decorative cosmic color inside semantic tokens in `src/styles.css`.
+- Static blue and amber ambient gradients and restrained edge lighting are allowed as brand styling. They must never replace semantic error, warning, success, privacy, or approval signals.
+- Use three material tiers: refractive glass for stable chrome, translucent/specular fill without blur for top-level content, and tonal rows without blur for nested content.
+- Do not animate `backdrop-filter`, blur, full-screen gradients, or shadow stacks. Keep the existing 110 to 320ms motion system and reduced-motion behavior.
+- Use borders and spacing before shadows. Shadows add optical separation, not hierarchy by themselves.
+- Maintain an opaque fallback for browsers without `backdrop-filter` and honor reduced transparency when available.
 - Use macOS/system typography; do not add novelty fonts without a product reason.
+- Preserve visible focus, keyboard access, 44px primary targets, body-text contrast, zoom/reflow, and all approval/privacy evidence.
 
 ## M3 Token Foundation
 
-M3 generated roles in `src/styles/m3-tokens.css` are now the color source of truth. Regenerate them with `npm run m3:tokens`. The seed token is `--m3-seed-mineral-indigo: #555ba3`, derived from the previous light-theme mineral indigo accent `--accent: oklch(0.5 0.115 278)`.
+M3 generated roles in `src/styles/m3-tokens.css` supply the base palette. Regenerate them with `npm run m3:tokens`. The seed token is `--m3-seed-mineral-indigo: #0175ff`. Semantic Cosmic Glass aliases in `src/styles.css` then define the app canvas, material fills, borders, typography colors, ambient light, and optical shadows.
 
-The June pass rules still apply: no glow treatment, no colored shadow branding, borders before shadows, and macOS/system typography. The type scale uses M3 role sizes, line heights, weights, and non-negative tracking on the existing system font stack.
+The type scale stays on the macOS/system font stack. Display and headline roles use restrained negative tracking to match the compact, editorial feel of the visual reference. Body and control typography remains optimized for a working desktop interface rather than a marketing page.
+
+## Material Tiers
+
+| Tier | Surfaces | Treatment |
+|---|---|---|
+| Refractive chrome | Command bar, floating toolbar, tooltip, stable glass panel | 10 to 12px static backdrop blur, translucent fill, specular hairline, elevated shadow |
+| Content glass | Primary panels, cards, side sheets | Deep or frosted translucent fill, subtle inset highlight, no nested blur |
+| Tonal interior | Rows, inputs, chips, evidence, settings details | Tonal fill and border only, no blur |
+
+The ambient shell is strongest on the empty home screen, fades behind active work, and becomes quiet behind Settings. It is static and pointer-inert. Approval, destructive, privacy, error, and active-capture states remain semantically colored and must not rely on decorative blue or amber lighting.
 
 | Semantic token | Light mapping | Dark mapping | Notes |
 |---|---|---|---|
-| `--canvas`, `--background` | `--m3-surface` | `--m3-surface-dim` | App background. |
-| `--canvas-subtle`, `--muted` | `--m3-surface-container-lowest` | `--m3-surface` | Subtle background band. |
-| `--surface-1`, `--card` | `--m3-surface-container-low` | `--m3-surface-container-low` | Standard panels. |
-| `--surface-2` | `--m3-surface-container` | `--m3-surface-container` | Subpanels and rows. |
-| `--surface-elevated`, `--popover` | `--m3-surface-container-high` | `--m3-surface-container-high` | Elevated surfaces. Highest overlays use `--m3-elevation-4`. |
-| `--surface-selected`, `--selection` | `--m3-primary-container` | `--m3-primary-container` | Selected state fill. |
-| `--text-primary`, `--foreground`, `--card-foreground`, `--popover-foreground` | `--m3-on-surface` | `--m3-on-surface` | Primary text. |
-| `--text-secondary`, `--text-tertiary`, `--muted-foreground` | `--m3-on-surface-variant` | `--m3-on-surface-variant` | Secondary and tertiary text. |
+| `--canvas`, `--background` | `#f5f7fb` | `#000000` | App background. |
+| `--canvas-subtle`, `--muted` | `#edf1f7` | `#06070a` | Opaque fallback and quiet canvas. |
+| `--surface-1`, `--card` | Frost white at 74% | `#06070a` at 88% | Standard panels. |
+| `--surface-2` | Frost white at 82% | `#0c0f16` at 84% | Subpanels and rows. |
+| `--surface-elevated`, `--popover` | Frost white at 88% | `#0c0f16` at 78% | Elevated surfaces. |
+| `--surface-selected`, `--selection` | Blue at 12% | Blue at 18% | Selected-state fill. |
+| `--text-primary`, `--foreground`, `--card-foreground`, `--popover-foreground` | `#11151e` | `#ffffff` | Primary text. |
+| `--text-secondary`, `--muted-foreground` | `#4e5b70` | `#d1d4e3` | Secondary text. |
+| `--text-tertiary` | `#657288` | `#9ba9c4` | Tertiary metadata. |
 | `--text-inverse` | `--m3-inverse-on-surface` | `--m3-inverse-on-surface` | Inverse surfaces. |
 | `--accent`, `--primary` | `--m3-primary` | `--m3-primary` | Brand/accent action color. |
 | `--primary-foreground`, `--accent-foreground` | `--m3-on-primary` | `--m3-on-primary` | Text on primary. |
 | `--secondary` | `--m3-secondary-container` | `--m3-secondary-container` | Secondary controls. |
 | `--secondary-foreground` | `--m3-on-secondary-container` | `--m3-on-secondary-container` | Text on secondary container. |
-| `--border-subtle`, `--border`, `--input` | `--m3-outline-variant` | `--m3-outline-variant` | Subtle borders. |
-| `--border-strong` | `--m3-outline` | `--m3-outline` | Strong borders. |
-| `--focus-ring`, `--ring` | `--m3-primary` | `--m3-primary` | Focus affordance. |
+| `--border-subtle`, `--border`, `--input` | Slate at 16% | Blue slate at 16% | Subtle borders. |
+| `--border-strong` | Slate at 34% | `#2f3950` | Strong borders. |
+| `--focus-ring`, `--ring` | `#0175ff` | `#70a8ff` | Focus affordance. |
 | `--error`, `--destructive` | `--m3-error` | `--m3-error` | Error/destructive status. |
 | `--success` | `--m3-tertiary` | `--m3-tertiary` | M3 has no dedicated success role in this WP. |
 | `--warning` | `--m3-secondary` | `--m3-secondary` | M3 has no dedicated warning role in this WP. |
 | `--info` | `--m3-primary` | `--m3-primary` | Informational accent. |
 | `--scrim` | `--m3-scrim` at 32% | `--m3-scrim` at 48% | Modal/backdrop scrim. |
 
-Tonal elevation is implemented as solid surface-container aliases, not shadow stacks:
+M3 elevation aliases remain available for legacy components, but new product surfaces should use the semantic material classes above:
 
 | Alias | Mapping |
 |---|---|

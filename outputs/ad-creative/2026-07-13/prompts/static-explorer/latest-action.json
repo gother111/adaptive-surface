@@ -1,0 +1,14 @@
+{
+  "id": "review-renderer-materialized",
+  "action": "write_moodboard_widget_payload",
+  "label": "Materialized Creative Production image review",
+  "createdAt": "2026-07-13T15:35:10.502667Z",
+  "timestamp": "2026-07-13T15:35:10.502667Z",
+  "title": "Digital Product Core Ad Review",
+  "summary": "Review, select, and hand off generated Creative Production images.",
+  "itemCount": 12,
+  "runDirectory": "./outputs/ad-creative/2026-07-13/prompts/static-explorer",
+  "streamPath": "./outputs/ad-creative/2026-07-13/prompts/static-explorer/data/stream.json",
+  "runStatePath": "./outputs/ad-creative/2026-07-13/prompts/static-explorer/run-state.json",
+  "latestActionPath": "./outputs/ad-creative/2026-07-13/prompts/static-explorer/latest-action.json"
+}

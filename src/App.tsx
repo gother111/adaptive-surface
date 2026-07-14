@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { Toaster } from "sonner";
 import { AppShell } from "@/components/app/AppShell";
 import { CommandPalette } from "@/components/command/CommandPalette";
@@ -15,41 +15,66 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { GazeProviderRoot } from "@/gaze/react/GazeContext";
 import { useDebugShortcut } from "@/hooks/useDebugShortcut";
 import { useGlobalShortcut } from "@/hooks/useGlobalShortcut";
+import { setAppleAppBridgeEnabled } from "@/lib/context-api";
 import { isTauriRuntime } from "@/lib/tauri";
+import { isProjectCatchUpJudgeMode } from "@/project-catchup/judge-workspace";
 import { PerceptionProviderRoot } from "@/perception/react/PerceptionContext";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 import { ThemePreferenceProvider, useThemePreference } from "@/surface-system/theme";
 import { VoiceController } from "@/voice/VoiceController";
 
 export function App() {
-  useGlobalShortcut();
-  useDebugShortcut();
+  const judgeMode = isProjectCatchUpJudgeMode();
+  useGlobalShortcut(!judgeMode);
+  useDebugShortcut(!judgeMode);
+  useAppleAppBridgeGateSync();
 
   return (
     <ThemePreferenceProvider>
       <MotionProvider>
-        <AppContent />
+        <AppContent judgeMode={judgeMode} />
       </MotionProvider>
     </ThemePreferenceProvider>
   );
 }
 
-function AppContent() {
+function useAppleAppBridgeGateSync() {
+  const appleAppBridgeEnabled = useSurfaceStore((state) => state.settings.appleScriptEnabled);
+
+  useLayoutEffect(() => {
+    if (!isTauriRuntime()) {
+      return;
+    }
+
+    // The native read gate starts off on every process launch. The context API
+    // fails closed synchronously here, before paint, then waits for the native
+    // revision acknowledgement. This changes no macOS permission and performs
+    // no Apple data read.
+    void setAppleAppBridgeEnabled(appleAppBridgeEnabled).catch(() => undefined);
+  }, [appleAppBridgeEnabled]);
+}
+
+function AppContent({ judgeMode }: { judgeMode: boolean }) {
   const { resolvedTheme } = useThemePreference();
-  useContextOnboardingFirstLaunch();
+  useContextOnboardingFirstLaunch(judgeMode);
+  useProjectCatchUpJudgeDemo(judgeMode);
 
   return (
     <TooltipProvider>
       <div className="h-screen overflow-hidden bg-background text-foreground">
-        <PerceptionProviderRoot>
-          <GazeProviderRoot>
-            <VoiceController />
-            <AppShell />
-            <CommandPalette />
-            <DebugHUD />
-            <FloatingMicButton />
-          </GazeProviderRoot>
-        </PerceptionProviderRoot>
+        {judgeMode ? (
+          <AppShell judgeMode />
+        ) : (
+          <PerceptionProviderRoot>
+            <GazeProviderRoot>
+              <VoiceController />
+              <AppShell />
+              <CommandPalette />
+              <DebugHUD />
+              <FloatingMicButton />
+            </GazeProviderRoot>
+          </PerceptionProviderRoot>
+        )}
         <Toaster
           theme={resolvedTheme}
           position="top-right"
@@ -61,11 +86,21 @@ function AppContent() {
   );
 }
 
-function useContextOnboardingFirstLaunch() {
+function useProjectCatchUpJudgeDemo(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
+    useSurfaceStore.getState().startProjectCatchUpDemo();
+  }, [enabled]);
+}
+
+function useContextOnboardingFirstLaunch(disabled = false) {
   const setActiveSurface = useSurfaceStore((state) => state.setActiveSurface);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    if (disabled || !isTauriRuntime()) {
       return;
     }
 
@@ -96,5 +131,5 @@ function useContextOnboardingFirstLaunch() {
     return () => {
       cancelled = true;
     };
-  }, [setActiveSurface]);
+  }, [disabled, setActiveSurface]);
 }

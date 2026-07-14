@@ -74,6 +74,13 @@ flowchart LR
 
 ## Migrated Slice
 
+> Compatibility note: the durable Rust task graph below remains the historical
+> metadata-only inbox artifact path. Natural read-only inbox-navigation commands
+> in the current desktop app use the newer gated `scan_mail_page` path and typed
+> `email_dashboard` surface documented in
+> [`email-navigator.md`](./email-navigator.md). That live path may decode full
+> local bodies in memory, but never persists raw Mail content or mutates Mail.
+
 The first migrated vertical slice is read-only inbox triage:
 
 1. `submit_final_utterance` accepts a finalized inbox-triage utterance and
@@ -154,6 +161,19 @@ The repository ignores corrupt or unknown-future event payloads during replay.
 This keeps recovery conservative without treating stale or unknown data as live
 truth. Duplicate client requests resolve to the original run identity after
 service reconstruction.
+
+Apple Mail-derived artifacts have a narrower durable representation. Live
+metadata can render in memory while the revision-acknowledged Apple bridge is
+enabled, but new journal, snapshot, and SQLite writes are scrubbed before the
+durable commit. Persistence retains only allowlisted counts and provenance and
+marks `rawAppleContentPersisted=false`; raw message IDs, subjects, senders,
+previews, bodies, source references, and unexpected metadata are removed.
+
+This is a prospective write boundary, not a destructive database migration.
+Existing pre-hardening SQLite rows are not deleted or rewritten. Repository
+startup, snapshot loading, and sequence catch-up scrub their in-memory/runtime
+representation before returning it to the frontend, so old raw fields are not
+replayed even though historical bytes may remain in the existing database.
 
 ## Event Delivery And Catch-Up
 

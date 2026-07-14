@@ -35,7 +35,7 @@ const contextMocks = vi.hoisted(() => ({
     receivedAt: "2026-05-24T10:00:00Z",
     isRead: false,
     preview: "Please approve the May invoice before Friday.",
-    body: "Hi Pavlo. Please approve the May invoice before Friday so finance can process payment. Let me know if anything looks wrong.",
+    body: "Hi Jordan. Please approve the May invoice before Friday so finance can process payment. Let me know if anything looks wrong.",
   })),
   loadCalendarEvents: vi.fn(async () => [
     {
@@ -74,7 +74,7 @@ const contextMocks = vi.hoisted(() => ({
     {
       id: "file-1",
       name: "adaptive-surface-notes.md",
-      path: "/Users/pavlosamoshko/Documents/adaptive-surface-notes.md",
+      path: "/fixture-home/Documents/adaptive-surface-notes.md",
       extension: "md",
       readableType: "markdown",
       size: 640,
@@ -85,7 +85,7 @@ const contextMocks = vi.hoisted(() => ({
     file: {
       id: "file-1",
       name: "adaptive-surface-notes.md",
-      path: "/Users/pavlosamoshko/Documents/adaptive-surface-notes.md",
+      path: "/fixture-home/Documents/adaptive-surface-notes.md",
       extension: "md",
       readableType: "markdown",
       size: 640,
@@ -190,7 +190,7 @@ async function runScenario(scenario: QualityScenario) {
     commandCount += 1;
     const foundation = routeFoundationCommand(utterance);
     if (foundation) {
-      const result = await runFoundationCommand(foundation, session, memory);
+      const result = await runFoundationCommand(foundation, session, memory, { appleAppBridgeEnabled: true });
       memory = result.memory;
       session = applyWorkspacePatches(session, result.patches);
       continue;

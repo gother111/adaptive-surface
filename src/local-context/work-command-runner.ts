@@ -11,16 +11,18 @@ import {
   readLocalFile,
   readMailMessage,
   readNote,
+  scanMailPage,
   searchContacts,
   searchLocalFiles,
 } from "@/lib/context-api";
 import { analyzeEmailMessage } from "@/local-context/email-analysis";
 import { mergeCapabilityDiagnostics } from "@/local-context/capability-registry";
+import { runMailTopicSearch, type MailTopicSearchOutcome } from "@/local-context/mail-topic-search";
 import { contextRetrieve } from "@/context-fabric/fabric-api";
 import type { RetrieveContextIntent } from "@/context-fabric/retrieve-intent";
 import type { FoundationCommand, FoundationCommandMemory, PendingApproval } from "@/local-context/work-command-types";
 import { assignWorkspaceLayout, shouldCommandBecomePrimary } from "@/workspace/layout/workspace-layout-engine";
-import type { AppleCalendarEvent, AppleMailMessage, AppleNotePreview, AppleReminder, FileSearchQuery } from "@/types/context";
+import type { AppleCalendarEvent, AppleMailMessage, AppleNotePreview, AppleReminder, FileSearchQuery, MailboxRole, MailScanCursorV1, MailScanMessageV1, MailScanPageV1 } from "@/types/context";
 import type { CompiledRetrieval, RankedResult } from "@/context-fabric/types";
 import type { FoundationSurfaceProps, SurfaceInstance, WorkspacePatch, WorkspaceSession } from "@/workspace/types";
 
@@ -29,10 +31,54 @@ export interface FoundationCommandRunResult {
   memory: FoundationCommandMemory;
 }
 
+export interface FoundationCommandExecutionPolicy {
+  /**
+   * Explicit user opt-in for reading data from native Apple apps. Omission is
+   * intentionally fail-closed so a new caller cannot accidentally bypass the
+   * privacy boundary.
+   */
+  appleAppBridgeEnabled: boolean;
+  /** The user-selected local generation model used for bounded semantic review. */
+  generationModelId?: string | null;
+}
+
+const APPLE_APP_READ_COMMANDS = new Set<FoundationCommand["kind"]>([
+  "show_daily_briefing",
+  "show_payment_items",
+  "prepare_next_meeting",
+  "show_recent_emails",
+  "search_mail",
+  "create_email_triage_artifact",
+  "open_latest_email",
+  "summarize_latest_email",
+  "create_email_summary_artifact",
+  "show_today_calendar",
+  "show_reminders",
+  "show_recent_notes",
+  "open_latest_note",
+  "find_contacts",
+]);
+
+const MAIL_SEARCH_ROLES: MailboxRole[] = ["inbox", "junk", "trash", "archive", "sent", "other"];
+const MAILBOX_ROLE_LABELS: Record<MailboxRole, string> = {
+  inbox: "Inbox",
+  junk: "Junk",
+  trash: "Trash",
+  archive: "Archive",
+  sent: "Sent",
+  other: "Other",
+};
+const MAX_MAIL_SEARCH_PAGES = 10;
+
+export function isAppleAppReadCommand(command: FoundationCommand) {
+  return APPLE_APP_READ_COMMANDS.has(command.kind);
+}
+
 export async function runFoundationCommand(
   command: FoundationCommand,
   session: WorkspaceSession,
   memory: FoundationCommandMemory,
+  executionPolicy: FoundationCommandExecutionPolicy = { appleAppBridgeEnabled: false },
 ): Promise<FoundationCommandRunResult> {
   if (command.requiresApproval) {
     const pendingApproval = pendingFromCommand(command);
@@ -64,6 +110,10 @@ export async function runFoundationCommand(
         },
       }, command.utterance, command.layoutPreference),
     };
+  }
+
+  if (isAppleAppReadCommand(command) && !executionPolicy.appleAppBridgeEnabled) {
+    return result(session, command, memory, appleAppBridgeOptInProps(command));
   }
 
   try {
@@ -191,6 +241,143 @@ export async function runFoundationCommand(
           adapter: command.adapter,
           summary: messages.length ? `${messages.length} real Apple Mail messages loaded.` : "Apple Mail returned no messages.",
           items: messages.map((message) => ({ ...message })),
+        });
+      }
+      case "search_mail": {
+        const query = typeof command.payload.query === "string" ? command.payload.query.trim() : "";
+        const topic = command.payload.topic === "job_search" ? "job_search" : null;
+        if (!query && !topic) {
+          throw new Error("invalid_search_keyword: A Mail subject/sender query is required.");
+        }
+        const sinceReceivedAtSeconds = resolveMailSearchStart(command.payload.sinceReceivedAtSeconds, topic);
+        const beforeReceivedAtSeconds = resolveMailSearchEnd(
+          command.payload.beforeReceivedAtSeconds,
+          topic,
+          sinceReceivedAtSeconds,
+        );
+        const windowLabel = resolveMailTopicWindowLabel(command.payload.windowLabel, topic);
+        const requestedRoles = resolveMailSearchRoles(command.payload.mailboxRoles);
+        if (topic && requestedRoles.includes("sent")) {
+          throw new Error("invalid_mail_topic_scope: Received-window topic searches must exclude Sent mail.");
+        }
+
+        const messages = new Map<string, MailScanMessageV1>();
+        let cursor: MailScanCursorV1 | null = null;
+        let pagesScanned = 0;
+        let discoveredMatches = 0;
+        let searchComplete = false;
+        let scanContract: MailSearchScanContract | null = null;
+
+        while (pagesScanned < MAX_MAIL_SEARCH_PAGES) {
+          const page: MailScanPageV1 = await withTimeout(scanMailPage({
+            mailboxRoles: requestedRoles,
+            pageSize: 100,
+            cursor,
+            includeBodies: false,
+            ...(sinceReceivedAtSeconds === null ? {} : { sinceReceivedAtSeconds }),
+            ...(beforeReceivedAtSeconds === null ? {} : { beforeReceivedAtSeconds }),
+            subjectSenderKeyword: topic ? null : query,
+          }), command.adapter);
+          pagesScanned += 1;
+          scanContract = validateMailSearchPageContract(
+            page,
+            topic ? null : query,
+            requestedRoles,
+            scanContract,
+            sinceReceivedAtSeconds,
+            beforeReceivedAtSeconds,
+          );
+          discoveredMatches = scanContract.discoveredInScope;
+          if (page.rawMailContentPersisted || page.writesToMailbox) {
+            throw new Error("mail_search_privacy_invariant_failed: The read-only Mail scan contract was violated.");
+          }
+
+          for (const message of page.messages) {
+            messages.set(message.id, message);
+          }
+
+          if (page.complete) {
+            searchComplete = true;
+            break;
+          }
+          if (!page.nextCursor) break;
+          cursor = page.nextCursor;
+        }
+
+        if (topic) {
+          const topicOutcome = await runMailTopicSearch({
+            topic,
+            messages: [...messages.values()],
+            model: executionPolicy.generationModelId,
+          });
+          const completeCoverage = searchComplete && messages.size === discoveredMatches;
+          return result(session, command, memory, mailTopicSearchProps({
+            command,
+            outcome: topicOutcome,
+            requestedRoles,
+            sinceReceivedAtSeconds: sinceReceivedAtSeconds as number,
+            beforeReceivedAtSeconds: beforeReceivedAtSeconds as number,
+            windowLabel: windowLabel as "today" | "yesterday",
+            pagesScanned,
+            discoveredInWindow: discoveredMatches,
+            searchComplete: completeCoverage,
+            scanContract,
+          }));
+        }
+
+        const items = [...messages.values()].map((message) => ({
+          id: message.id,
+          subject: message.subject,
+          sender: message.sender,
+          mailbox: message.mailboxLabel,
+          mailboxRole: message.mailboxRole,
+          receivedAt: message.receivedAt,
+          isRead: message.isRead,
+        }));
+        const noun = discoveredMatches === 1 ? "message" : "messages";
+        const metadataScope = `subject and sender metadata ${describeMailboxRoleScope(requestedRoles)}`;
+        const summary = searchComplete
+          ? `${discoveredMatches} ${noun} matched "${query}" using ${metadataScope}. Message bodies were not searched.`
+          : `Found ${discoveredMatches} ${noun} matching "${query}" using ${metadataScope}, but loaded only ${items.length} before the processing limit. Message bodies were not searched.`;
+        const reasonCode = !searchComplete
+          ? "search_processing_limit_reached"
+          : discoveredMatches === 0
+            ? "mail_search_zero_matches"
+            : "mail_search_complete";
+
+        return result(session, command, memory, {
+          title: discoveredMatches === 0 ? `No mail matched "${query}"` : `Mail search: ${query}`,
+          status: discoveredMatches === 0 && searchComplete ? "empty" : "available",
+          command: command.utterance,
+          adapter: command.adapter,
+          summary,
+          items,
+          detail: {
+            query,
+            matchCount: discoveredMatches,
+            returnedCount: items.length,
+            searchedFields: ["subject", "sender"],
+            searchedRoles: requestedRoles,
+            pagesScanned,
+            searchComplete,
+            scanId: scanContract?.scanId ?? null,
+            upperReceivedAtSeconds: scanContract?.upperReceivedAtSeconds ?? null,
+            bodiesSearched: false,
+            rawMailContentPersisted: false,
+            writesToMailbox: false,
+            reasonCode,
+          },
+          provenance: {
+            owner: "control_plane",
+            kind: "inbox_triage",
+            source: "apple_mail",
+            sourceCapabilityId: "mail.search",
+          },
+          suggestedNextAction: discoveredMatches === 0
+            ? "Try another name or keyword. This search checks Mail subject and sender metadata, not message bodies."
+            : searchComplete
+              ? "Review the matching messages in this surface."
+              : "Refine the keyword to reduce the result set, then search again.",
         });
       }
       case "create_email_triage_artifact": {
@@ -442,7 +629,7 @@ export async function runFoundationCommand(
           didOpenExternalApp: false,
           summary: "This sounded like a local-context request, so it stayed in the foundation path instead of opening a legacy surface.",
           detail: { ...command.payload },
-          suggestedNextAction: "Try: show recent emails, show my calendar, show reminders, show notes, find contact Yurii, or show files from Desktop.",
+          suggestedNextAction: "Try: find email about Samas, show recent emails, show my calendar, show reminders, show notes, find contact Yurii, or show files from Desktop.",
         });
       }
       default:
@@ -931,6 +1118,352 @@ function receiptReversibility(kind: PendingApproval["kind"]): string {
   }
 }
 
+interface MailSearchScanContract {
+  scanId: string;
+  upperReceivedAtSeconds: number;
+  discoveredInScope: number;
+}
+
+function resolveMailSearchRoles(value: unknown): MailboxRole[] {
+  // Older direct callers predate the typed mailbox scope. Keep their behavior
+  // broad, while treating any explicitly supplied malformed scope as unsafe.
+  if (value === undefined) return [...MAIL_SEARCH_ROLES];
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error("invalid_mail_search_roles: At least one supported Mail mailbox role is required.");
+  }
+
+  const roles: MailboxRole[] = [];
+  for (const role of value) {
+    if (typeof role !== "string" || !MAIL_SEARCH_ROLES.includes(role as MailboxRole)) {
+      throw new Error(`invalid_mail_search_roles: Unsupported Mail mailbox role ${String(role)}.`);
+    }
+    if (roles.includes(role as MailboxRole)) {
+      throw new Error(`invalid_mail_search_roles: Duplicate Mail mailbox role ${role}.`);
+    }
+    roles.push(role as MailboxRole);
+  }
+  return roles;
+}
+
+function resolveMailSearchStart(value: unknown, topic: "job_search" | null): number | null {
+  if (value === undefined || value === null) {
+    if (topic) {
+      throw new Error("invalid_mail_topic_window: A received-at start time is required for a topic search.");
+    }
+    return null;
+  }
+  if (!Number.isSafeInteger(value) || Number(value) <= 0) {
+    throw new Error("invalid_mail_search_window: The received-at start time must be a positive integer.");
+  }
+  return Number(value);
+}
+
+function resolveMailSearchEnd(
+  value: unknown,
+  topic: "job_search" | null,
+  sinceReceivedAtSeconds: number | null,
+): number | null {
+  if (value === undefined || value === null) {
+    if (topic) {
+      throw new Error("invalid_mail_topic_window: A received-at end time is required for a topic search.");
+    }
+    return null;
+  }
+  if (!Number.isSafeInteger(value) || Number(value) <= 0) {
+    throw new Error("invalid_mail_search_window: The received-at end time must be a positive integer.");
+  }
+  const end = Number(value);
+  if (sinceReceivedAtSeconds !== null && end <= sinceReceivedAtSeconds) {
+    throw new Error("invalid_mail_search_window: The received-at end time must be after the start time.");
+  }
+  return end;
+}
+
+function resolveMailTopicWindowLabel(
+  value: unknown,
+  topic: "job_search" | null,
+): "today" | "yesterday" | null {
+  if (!topic) return null;
+  if (value !== "today" && value !== "yesterday") {
+    throw new Error("invalid_mail_topic_window: A supported topic-window label is required.");
+  }
+  return value;
+}
+
+function validateMailSearchPageContract(
+  page: MailScanPageV1,
+  query: string | null,
+  requestedRoles: MailboxRole[],
+  previous: MailSearchScanContract | null,
+  sinceReceivedAtSeconds: number | null = null,
+  beforeReceivedAtSeconds: number | null = null,
+): MailSearchScanContract {
+  if (page.appliedSubjectSenderKeyword !== query) {
+    throw new Error(query
+      ? "mail_search_contract_mismatch: The native provider did not confirm the requested subject/sender query."
+      : "mail_search_contract_mismatch: The native provider did not confirm the unfiltered Mail scope.");
+  }
+  if (page.appliedSinceReceivedAtSeconds !== sinceReceivedAtSeconds) {
+    throw new Error("mail_search_contract_mismatch: The native provider did not confirm the requested received-at start boundary.");
+  }
+  if (page.appliedBeforeReceivedAtSeconds !== beforeReceivedAtSeconds) {
+    throw new Error("mail_search_contract_mismatch: The native provider did not confirm the requested received-at end boundary.");
+  }
+  if (
+    sinceReceivedAtSeconds !== null
+    && page.messages.some((message) => message.receivedAtSeconds < sinceReceivedAtSeconds)
+  ) {
+    throw new Error("mail_search_scope_mismatch: The native provider returned a message outside the requested received-at window.");
+  }
+  if (
+    beforeReceivedAtSeconds !== null
+    && page.messages.some((message) => message.receivedAtSeconds >= beforeReceivedAtSeconds)
+  ) {
+    throw new Error("mail_search_scope_mismatch: The native provider returned a message outside the requested received-at window.");
+  }
+  if (!sameMailboxRoleSet(page.requestedRoles, requestedRoles)) {
+    throw new Error("mail_search_scope_mismatch: The native provider did not confirm the requested mailbox roles.");
+  }
+  const requestedRoleSet = new Set(requestedRoles);
+  if (page.messages.some((message) => !requestedRoleSet.has(message.mailboxRole))) {
+    throw new Error("mail_search_scope_mismatch: The native provider returned a message outside the requested mailbox roles.");
+  }
+  if (page.coverage.mailboxes.some((mailbox) => !requestedRoleSet.has(mailbox.mailboxRole))) {
+    throw new Error("mail_search_scope_mismatch: The native provider reported coverage outside the requested mailbox roles.");
+  }
+  if (typeof page.scanId !== "string" || !page.scanId.trim()) {
+    throw new Error("mail_search_contract_mismatch: The native provider returned an invalid scan identity.");
+  }
+  if (!Number.isSafeInteger(page.upperReceivedAtSeconds)) {
+    throw new Error("mail_search_contract_mismatch: The native provider returned an invalid search snapshot boundary.");
+  }
+  if (!Number.isSafeInteger(page.coverage?.discoveredInScope) || page.coverage.discoveredInScope < 0) {
+    throw new Error("mail_search_contract_mismatch: The native provider returned invalid search coverage.");
+  }
+
+  const current: MailSearchScanContract = {
+    scanId: page.scanId,
+    upperReceivedAtSeconds: page.upperReceivedAtSeconds,
+    discoveredInScope: page.coverage.discoveredInScope,
+  };
+  if (!previous) return current;
+  if (current.scanId !== previous.scanId) {
+    throw new Error("mail_search_pagination_drift: The Mail scan identity changed between pages.");
+  }
+  if (current.upperReceivedAtSeconds !== previous.upperReceivedAtSeconds) {
+    throw new Error("mail_search_pagination_drift: The Mail snapshot boundary changed between pages.");
+  }
+  if (current.discoveredInScope !== previous.discoveredInScope) {
+    throw new Error("mail_search_pagination_drift: The Mail result coverage changed between pages.");
+  }
+  return current;
+}
+
+interface MailTopicSearchPropsOptions {
+  command: FoundationCommand;
+  outcome: MailTopicSearchOutcome;
+  requestedRoles: MailboxRole[];
+  sinceReceivedAtSeconds: number;
+  beforeReceivedAtSeconds: number;
+  windowLabel: "today" | "yesterday";
+  pagesScanned: number;
+  discoveredInWindow: number;
+  searchComplete: boolean;
+  scanContract: MailSearchScanContract | null;
+}
+
+function mailTopicSearchProps(options: MailTopicSearchPropsOptions): FoundationSurfaceProps {
+  const {
+    command,
+    outcome,
+    requestedRoles,
+    sinceReceivedAtSeconds,
+    beforeReceivedAtSeconds,
+    windowLabel,
+    pagesScanned,
+    discoveredInWindow,
+    searchComplete,
+    scanContract,
+  } = options;
+  const matchCount = outcome.matches.length;
+  const needsReviewCount = outcome.needsReview.length;
+  const exactZero = searchComplete
+    && matchCount === 0
+    && needsReviewCount === 0
+    && (outcome.modelStatus === "used" || outcome.modelStatus === "not_needed");
+  const title = exactZero
+    ? `No job-application emails found ${windowLabel}`
+    : matchCount === 1
+      ? `1 job-application email received ${windowLabel}`
+      : matchCount > 1
+        ? `${matchCount} job-application emails received ${windowLabel}`
+        : needsReviewCount > 0
+          ? `${needsReviewCount} received ${needsReviewCount === 1 ? "email needs" : "emails need"} review`
+          : `The ${windowLabel} job-search email check is incomplete`;
+  const summary = mailTopicSummary({
+    exactZero,
+    matchCount,
+    needsReviewCount,
+    discoveredInWindow,
+    searchComplete,
+    modelStatus: outcome.modelStatus,
+    windowLabel,
+  });
+  const reasonCode = !searchComplete
+    ? "mail_topic_scan_incomplete"
+    : outcome.modelStatus === "unavailable"
+      ? "mail_topic_model_unavailable"
+      : outcome.modelStatus === "partial"
+        ? "mail_topic_model_partial"
+        : needsReviewCount > 0
+          ? "mail_topic_needs_review"
+          : exactZero
+            ? "mail_topic_zero_matches"
+            : "mail_topic_matches_found";
+  const items: Array<Record<string, unknown>> = [
+    ...outcome.matches.map((item) => ({
+      id: item.message.id,
+      subject: item.message.subject,
+      sender: item.message.sender,
+      mailbox: item.message.mailboxLabel,
+      mailboxRole: item.message.mailboxRole,
+      receivedAt: item.message.receivedAt,
+      isRead: item.message.isRead,
+      activityType: mailTopicCategoryLabel(item.category),
+      category: item.category,
+      preview: item.reason,
+      confidenceBand: item.confidenceBand,
+      reviewStatus: "matched",
+      classificationSource: item.source,
+      warnings: item.warnings,
+    })),
+    ...outcome.needsReview.map((item) => ({
+      id: item.message.id,
+      subject: item.message.subject,
+      sender: item.message.sender,
+      mailbox: item.message.mailboxLabel,
+      mailboxRole: item.message.mailboxRole,
+      receivedAt: item.message.receivedAt,
+      isRead: item.message.isRead,
+      activityType: "Needs review",
+      category: "unknown",
+      preview: item.reason,
+      confidenceBand: "low",
+      reviewStatus: "needs_review",
+      warnings: item.warnings,
+    })),
+  ];
+
+  return {
+    title,
+    status: exactZero ? "empty" : "available",
+    command: command.utterance,
+    adapter: command.adapter,
+    provider: "Apple Mail + local Ollama",
+    summary,
+    items,
+    detail: {
+      topic: "job_search",
+      window: windowLabel,
+      windowStart: new Date(sinceReceivedAtSeconds * 1_000).toISOString(),
+      windowEndExclusive: new Date(beforeReceivedAtSeconds * 1_000).toISOString(),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      searchedRoles: requestedRoles,
+      sentExcluded: true,
+      pagesScanned,
+      discoveredInWindow,
+      matchCount,
+      returnedCount: items.length,
+      deterministicMatches: outcome.prelabeledCount,
+      classifiedByLocalModel: outcome.classifiedByModelCount,
+      unrelatedCount: outcome.notRelatedCount,
+      needsReviewCount,
+      bodiesRequested: outcome.bodiesRequestedCount,
+      bodiesAvailable: outcome.bodiesAvailableCount,
+      bodiesUnavailable: outcome.bodiesUnavailableCount,
+      modelStatus: outcome.modelStatus,
+      modelId: outcome.modelId,
+      modelBatches: outcome.batches,
+      modelRetries: outcome.retries,
+      modelLatencyMs: outcome.latencyMs,
+      warnings: outcome.warnings,
+      searchComplete,
+      scanId: scanContract?.scanId ?? null,
+      upperReceivedAtSeconds: scanContract?.upperReceivedAtSeconds ?? null,
+      bodiesSearched: outcome.bodiesRequestedCount > 0,
+      rawMailContentPersisted: false,
+      writesToMailbox: false,
+      reasonCode,
+    },
+    provenance: {
+      owner: "control_plane",
+      kind: "inbox_triage",
+      source: "apple_mail",
+      sourceCapabilityId: "mail.search",
+    },
+    suggestedNextAction: exactZero
+      ? `No job-application activity was confirmed in received Mail ${windowLabel}.`
+      : needsReviewCount > 0 || !searchComplete
+        ? "Review the unresolved messages shown here; the app has not hidden them or claimed a false zero."
+        : "Review the matching job-search messages shown here.",
+  };
+}
+
+function mailTopicSummary(input: {
+  exactZero: boolean;
+  matchCount: number;
+  needsReviewCount: number;
+  discoveredInWindow: number;
+  searchComplete: boolean;
+  modelStatus: MailTopicSearchOutcome["modelStatus"];
+  windowLabel: "today" | "yesterday";
+}) {
+  const receivedNoun = input.discoveredInWindow === 1 ? "email" : "emails";
+  const matchNoun = input.matchCount === 1 ? "match" : "matches";
+  if (input.exactZero) {
+    return `Checked all ${input.discoveredInWindow} ${receivedNoun} received ${input.windowLabel} across the selected Mail folders. No job-application activity was found. Sent mail was excluded.`;
+  }
+  if (!input.searchComplete) {
+    return `Found ${input.matchCount} confirmed ${matchNoun} among the loaded emails, but the received-${input.windowLabel} scan was not complete. This is not a zero-match result.`;
+  }
+  if (input.matchCount > 0) {
+    return `Found ${input.matchCount} confirmed job-search ${matchNoun} among ${input.discoveredInWindow} ${receivedNoun} received ${input.windowLabel}.${input.needsReviewCount ? ` ${input.needsReviewCount} more ${input.needsReviewCount === 1 ? "message needs" : "messages need"} review.` : ""} Sent mail was excluded.`;
+  }
+  const modelReason = input.modelStatus === "unavailable"
+    ? "the local classifier was unavailable"
+    : input.modelStatus === "partial"
+      ? "the local classifier completed only part of the review"
+      : "the evidence was ambiguous";
+  return `No confirmed job-search match yet. ${input.needsReviewCount} of ${input.discoveredInWindow} received ${receivedNoun} still ${input.needsReviewCount === 1 ? "needs" : "need"} review because ${modelReason}. Sent mail was excluded.`;
+}
+
+function mailTopicCategoryLabel(category: MailTopicSearchOutcome["matches"][number]["category"]) {
+  switch (category) {
+    case "interview_invite": return "Interview invitation";
+    case "scheduling": return "Interview scheduling";
+    case "recruiter_outreach": return "Recruiter outreach";
+    case "application_receipt": return "Application receipt";
+    case "assessment": return "Assessment or take-home";
+    case "rejection": return "Rejection";
+    case "offer": return "Offer";
+    case "follow_up": return "Application follow-up";
+    default: return "Other job-search activity";
+  }
+}
+
+function sameMailboxRoleSet(actual: readonly MailboxRole[], expected: readonly MailboxRole[]) {
+  if (!Array.isArray(actual) || actual.length !== expected.length) return false;
+  const actualSet = new Set(actual);
+  return actualSet.size === expected.length && expected.every((role) => actualSet.has(role));
+}
+
+function describeMailboxRoleScope(roles: readonly MailboxRole[]) {
+  const labels = roles.map((role) => MAILBOX_ROLE_LABELS[role]);
+  if (labels.length === 1) return `in ${labels[0]}`;
+  if (labels.length === 2) return `across ${labels[0]} and ${labels[1]}`;
+  return `across ${labels.slice(0, -1).join(", ")}, and ${labels.at(-1)}`;
+}
+
 function result(
   session: WorkspaceSession,
   command: FoundationCommand,
@@ -943,6 +1476,26 @@ function result(
       didOpenExternalApp: false,
       ...props,
     }, command.utterance, command.layoutPreference),
+  };
+}
+
+function appleAppBridgeOptInProps(command: FoundationCommand): FoundationSurfaceProps {
+  return {
+    title: "Apple app access is off",
+    status: "needs-configuration",
+    command: command.utterance,
+    adapter: command.adapter,
+    didOpenExternalApp: false,
+    summary: "No Mail, Calendar, Notes, Reminders, or Contacts data was read because the Apple app bridge is off.",
+    detail: {
+      privacyGate: "apple_app_bridge_opt_in",
+      bridgeEnabled: false,
+      readAttempted: false,
+      adapterCalled: false,
+      externalWrite: false,
+      writesToDisk: false,
+    },
+    suggestedNextAction: "Open Settings and explicitly enable the Apple app bridge, then run this command again.",
   };
 }
 
@@ -982,6 +1535,7 @@ function errorProps(command: Pick<FoundationCommand, "utterance" | "adapter">, e
     error: message,
     summary: guidance.summary,
     suggestedNextAction: guidance.suggestedNextAction,
+    permissionHint: errorKind === "permission" ? guidance.suggestedNextAction : undefined,
   };
 }
 

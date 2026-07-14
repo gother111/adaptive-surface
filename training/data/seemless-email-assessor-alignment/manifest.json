@@ -1,0 +1,18 @@
+{
+  "schema": "seemless.email_assessment_alignment_dataset.v1",
+  "generatedAt": "2026-07-11T10:52:07.117Z",
+  "syntheticOnly": true,
+  "containsRawMailData": false,
+  "batchSize": 4,
+  "counts": {
+    "train": 1000,
+    "valid": 150,
+    "test": 300
+  },
+  "sha256": {
+    "train": "9b8ce81772f40d06f518dca6b9cf9f897f01e7f631532434cebea2f2814d8b64",
+    "valid": "0a4e30ac6b92c347e220c4af085ca8f3f4ba3944a83759a0837c8afff66e05e8",
+    "test": "3cb1606ea1ca2dc18ae35615f8dacdc01ebeb4e422fdf4df601f53112ea08c34"
+  },
+  "sourceManifest": "training/data/seemless-email-assessor/manifest.json"
+}

@@ -6,7 +6,7 @@
 - Head: `1affbeba47b5cb82c957f861c633138903aa2593`.
 - Head subject: `feat: make rust control plane live authority`.
 - Working tree before this plan: clean.
-- Extracted prompt: `/Users/pavlosamoshko/Downloads/adaptive_surface_codex_master_prompt_phase2.md`.
+- Extracted prompt: `<local-downloads>/adaptive_surface_codex_master_prompt_phase2.md`.
 
 ## Verified Current Flow
 

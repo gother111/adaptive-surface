@@ -1,0 +1,6 @@
+{
+  "title": "Digital Product Core Ad Review",
+  "summary": "Review, select, and hand off generated Creative Production images.",
+  "runDirectory": "./outputs/ad-creative/2026-07-13/prompts/static-explorer",
+  "streamPath": "data/stream.json"
+}

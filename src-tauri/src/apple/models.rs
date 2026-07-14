@@ -23,6 +23,156 @@ pub struct MailQuery {
     pub unread_first: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum MailboxRole {
+    Inbox,
+    Junk,
+    Trash,
+    Archive,
+    Sent,
+    Other,
+}
+
+impl MailboxRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Inbox => "inbox",
+            Self::Junk => "junk",
+            Self::Trash => "trash",
+            Self::Archive => "archive",
+            Self::Sent => "sent",
+            Self::Other => "other",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailScanCursorV1 {
+    pub upper_received_at_seconds: i64,
+    pub upper_row_id: Option<i64>,
+    pub scope_fingerprint: Option<String>,
+    pub last_received_at_seconds: Option<i64>,
+    pub last_row_id: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailScanRequestV1 {
+    pub mailbox_roles: Option<Vec<MailboxRole>>,
+    pub page_size: Option<usize>,
+    pub cursor: Option<MailScanCursorV1>,
+    pub include_bodies: Option<bool>,
+    pub since_received_at_seconds: Option<i64>,
+    pub before_received_at_seconds: Option<i64>,
+    pub subject_sender_keyword: Option<String>,
+}
+
+impl Default for MailScanRequestV1 {
+    fn default() -> Self {
+        Self {
+            mailbox_roles: Some(vec![MailboxRole::Inbox, MailboxRole::Junk, MailboxRole::Trash]),
+            page_size: Some(50),
+            cursor: None,
+            include_bodies: Some(false),
+            since_received_at_seconds: None,
+            before_received_at_seconds: None,
+            subject_sender_keyword: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MailBodyStatus {
+    Available,
+    NotRequested,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailScanMessageV1 {
+    pub id: String,
+    pub thread_id: String,
+    pub account_id: String,
+    pub mailbox_id: String,
+    pub mailbox_label: String,
+    pub mailbox_role: MailboxRole,
+    pub subject: String,
+    pub sender: String,
+    pub preview: Option<String>,
+    pub received_at: Option<String>,
+    pub received_at_seconds: i64,
+    pub is_read: bool,
+    pub body: Option<String>,
+    pub body_status: MailBodyStatus,
+    pub body_error_code: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailboxScanCoverageV1 {
+    pub mailbox_id: String,
+    pub account_id: String,
+    pub mailbox_label: String,
+    pub mailbox_role: MailboxRole,
+    pub discovered_in_scope: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailScanCoverageV1 {
+    pub discovered_in_scope: usize,
+    pub returned_this_page: usize,
+    pub bodies_available_this_page: usize,
+    pub bodies_unavailable_this_page: usize,
+    pub mailboxes: Vec<MailboxScanCoverageV1>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailScanPageV1 {
+    pub schema: String,
+    pub scan_id: String,
+    pub requested_roles: Vec<MailboxRole>,
+    pub upper_received_at_seconds: i64,
+    pub next_cursor: Option<MailScanCursorV1>,
+    pub complete: bool,
+    pub messages: Vec<MailScanMessageV1>,
+    pub coverage: MailScanCoverageV1,
+    pub raw_mail_content_persisted: bool,
+    pub writes_to_mailbox: bool,
+    pub applied_subject_sender_keyword: Option<String>,
+    pub applied_since_received_at_seconds: Option<i64>,
+    pub applied_before_received_at_seconds: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailBodyFetchRequestV1 {
+    pub message_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailBodyFetchItemV1 {
+    pub id: String,
+    pub body: Option<String>,
+    pub body_status: MailBodyStatus,
+    pub body_error_code: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailBodyFetchResponseV1 {
+    pub schema: &'static str,
+    pub items: Vec<MailBodyFetchItemV1>,
+    pub raw_mail_content_persisted: bool,
+    pub writes_to_mailbox: bool,
+}
+
 impl Default for MailQuery {
     fn default() -> Self {
         Self {

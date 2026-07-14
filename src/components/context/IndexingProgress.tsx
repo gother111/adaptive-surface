@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { m } from "motion/react";
+import * as m from "motion/react-m";
 import { Activity, RefreshCw } from "lucide-react";
 import { Presence } from "@/components/motion/Presence";
 import { getMotionPresetVariants } from "@/components/motion/presets";

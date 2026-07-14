@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { m } from "motion/react";
+import { useMemo, useRef, useState } from "react";
+import * as m from "motion/react-m";
 import {
   CalendarDays,
   File,
@@ -20,10 +20,9 @@ import { StaggerItem } from "@/components/motion/StaggerItem";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SourceHealthPanel } from "@/components/context/SourceHealthPanel";
-import type { SourceHealthSettingsTargetId } from "@/components/context/source-health";
 import { cn } from "@/lib/utils";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
-import { EvidenceDrawer } from "@/surfaces/search/EvidenceDrawer";
+import { EvidenceDrawer, SEARCH_EVIDENCE_DRAWER_ID } from "@/surfaces/search/EvidenceDrawer";
 import {
   createSearchWorkspaceViewModel,
   type SearchEventGroupViewModel,
@@ -49,8 +48,27 @@ export function SearchWorkspace({ props }: SearchWorkspaceProps) {
   );
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null);
   const selectedResult = viewModel.results.find((result) => result.id === selectedResultId) ?? null;
+  const selectedResultTriggerRef = useRef<HTMLButtonElement | null>(null);
   const contentUpdateVariants = getMotionPresetVariants("content-update");
   const contentWillChange = useJustInTimeWillChange("opacity");
+
+  function selectResult(resultId: string, trigger: HTMLButtonElement) {
+    selectedResultTriggerRef.current = trigger;
+    setSelectedResultId(resultId);
+  }
+
+  function closeEvidence() {
+    const trigger = selectedResultTriggerRef.current;
+    setSelectedResultId(null);
+
+    if (typeof window !== "undefined") {
+      window.setTimeout(() => {
+        if (trigger?.isConnected) {
+          trigger.focus();
+        }
+      }, 0);
+    }
+  }
 
   if (viewModel.status === "not_implemented") {
     return <UnavailableSearchState viewModel={viewModel} />;
@@ -67,7 +85,10 @@ export function SearchWorkspace({ props }: SearchWorkspaceProps) {
         {viewModel.results.length ? (
           <m.div
             key="results"
-            className="grid min-h-0 flex-1 gap-4 overflow-hidden p-4 xl:grid-cols-[minmax(0,1fr)_380px]"
+            className={cn(
+              "grid min-h-0 flex-1 gap-4 overflow-auto p-4 xl:overflow-hidden",
+              selectedResult ? "xl:grid-cols-[minmax(0,1fr)_380px]" : "grid-cols-1",
+            )}
             variants={contentUpdateVariants}
             initial="initial"
             animate="animate"
@@ -76,13 +97,13 @@ export function SearchWorkspace({ props }: SearchWorkspaceProps) {
             onAnimationStart={contentWillChange.onAnimationStart}
             onAnimationComplete={contentWillChange.onAnimationComplete}
           >
-            <div className="min-h-0 overflow-auto pr-1">
+            <div className="min-h-0 overflow-visible pr-1 xl:overflow-auto">
               <div className="space-y-4">
                 {viewModel.eventGroups.length ? (
                   <EventGroupsSection
                     groups={viewModel.eventGroups}
                     selectedResultId={selectedResultId}
-                    onSelectResult={setSelectedResultId}
+                    onSelectResult={selectResult}
                   />
                 ) : null}
                 <Presence mode="wait">
@@ -100,7 +121,7 @@ export function SearchWorkspace({ props }: SearchWorkspaceProps) {
                       <CatchupSection
                         groups={viewModel.catchupGroups}
                         selectedResultId={selectedResultId}
-                        onSelectResult={setSelectedResultId}
+                        onSelectResult={selectResult}
                       />
                     </m.div>
                   ) : (
@@ -118,20 +139,26 @@ export function SearchWorkspace({ props }: SearchWorkspaceProps) {
                         <AssetGridSection
                           results={viewModel.mediaResults}
                           selectedResultId={selectedResultId}
-                          onSelectResult={setSelectedResultId}
+                          onSelectResult={selectResult}
                         />
                       ) : null}
                       <ResultGroupsSection
                         groups={viewModel.groups}
                         selectedResultId={selectedResultId}
-                        onSelectResult={setSelectedResultId}
+                        onSelectResult={selectResult}
                       />
                     </m.div>
                   )}
                 </Presence>
               </div>
             </div>
-            <EvidenceDrawer result={selectedResult} planSteps={viewModel.planSteps} />
+            {selectedResult ? (
+              <EvidenceDrawer
+                result={selectedResult}
+                planSteps={viewModel.planSteps}
+                onClose={closeEvidence}
+              />
+            ) : null}
           </m.div>
         ) : (
           <m.div
@@ -160,7 +187,7 @@ function EventGroupsSection({
 }: {
   groups: SearchEventGroupViewModel[];
   selectedResultId: string | null;
-  onSelectResult: (resultId: string) => void;
+  onSelectResult: (resultId: string, trigger: HTMLButtonElement) => void;
 }) {
   return (
     <StaggerGroup className="space-y-3" aria-label={groups[0]?.label ?? "Found likely event"}>
@@ -184,7 +211,7 @@ function EventGroupCard({
 }: {
   group: SearchEventGroupViewModel;
   selectedResultId: string | null;
-  onSelectResult: (resultId: string) => void;
+  onSelectResult: (resultId: string, trigger: HTMLButtonElement) => void;
   staggerIndex?: number;
 }) {
   return (
@@ -225,7 +252,7 @@ function EventGroupCard({
                     key={result.id}
                     result={result}
                     selected={selectedResultId === result.id}
-                    onSelect={() => onSelectResult(result.id)}
+                    onSelect={(trigger) => onSelectResult(result.id, trigger)}
                   />
                 ))}
               </div>
@@ -309,7 +336,7 @@ function AssetGridSection({
 }: {
   results: SearchResultViewModel[];
   selectedResultId: string | null;
-  onSelectResult: (resultId: string) => void;
+  onSelectResult: (resultId: string, trigger: HTMLButtonElement) => void;
 }) {
   return (
     <section className="m3-filled-card p-4" aria-label="Media assets">
@@ -325,12 +352,14 @@ function AssetGridSection({
           <StaggerItem key={result.id} layout>
             <button
               type="button"
-              onClick={() => onSelectResult(result.id)}
+              onClick={(event) => onSelectResult(result.id, event.currentTarget)}
               className={cn(
                 "m3-list-row motion-control min-h-[132px] w-full border border-border-subtle p-3 text-left focus-visible:ring-[3px] focus-visible:ring-ring/50",
                 selectedResultId === result.id ? "border-primary/50 bg-primary/10" : undefined,
               )}
               aria-pressed={selectedResultId === result.id}
+              aria-expanded={selectedResultId === result.id}
+              aria-controls={selectedResultId === result.id ? SEARCH_EVIDENCE_DRAWER_ID : undefined}
             >
               <div className="flex aspect-[4/3] items-center justify-center rounded-md border border-border-subtle bg-primary/10 text-primary">
                 <FileImage className="size-7" />
@@ -359,7 +388,7 @@ function ResultGroupsSection({
 }: {
   groups: SearchWorkspaceViewModel["groups"];
   selectedResultId: string | null;
-  onSelectResult: (resultId: string) => void;
+  onSelectResult: (resultId: string, trigger: HTMLButtonElement) => void;
 }) {
   return (
     <StaggerGroup className="space-y-3">
@@ -378,7 +407,7 @@ function ResultGroupsSection({
                 key={result.id}
                 result={result}
                 selected={selectedResultId === result.id}
-                onSelect={() => onSelectResult(result.id)}
+                onSelect={(trigger) => onSelectResult(result.id, trigger)}
               />
             ))}
           </div>
@@ -395,7 +424,7 @@ function CatchupSection({
 }: {
   groups: SearchWorkspaceViewModel["catchupGroups"];
   selectedResultId: string | null;
-  onSelectResult: (resultId: string) => void;
+  onSelectResult: (resultId: string, trigger: HTMLButtonElement) => void;
 }) {
   return (
     <StaggerGroup className="space-y-3" aria-label="Catch-up changes">
@@ -411,7 +440,7 @@ function CatchupSection({
                 key={result.id}
                 result={result}
                 selected={selectedResultId === result.id}
-                onSelect={() => onSelectResult(result.id)}
+                onSelect={(trigger) => onSelectResult(result.id, trigger)}
               />
             ))}
           </div>
@@ -428,17 +457,19 @@ function CatchupRow({
 }: {
   result: SearchResultViewModel;
   selected: boolean;
-  onSelect: () => void;
+  onSelect: (trigger: HTMLButtonElement) => void;
 }) {
   return (
     <button
       type="button"
-      onClick={onSelect}
+      onClick={(event) => onSelect(event.currentTarget)}
       className={cn(
         "m3-list-row motion-control flex w-full items-center gap-3 border border-border-subtle p-3 text-left focus-visible:ring-[3px] focus-visible:ring-ring/50",
         selected ? "border-primary/40 bg-primary/10" : undefined,
       )}
       aria-pressed={selected}
+      aria-expanded={selected}
+      aria-controls={selected ? SEARCH_EVIDENCE_DRAWER_ID : undefined}
     >
       <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-surface-2 text-primary">
         <ResultGroupIcon groupId={result.groupId} extension={result.extension} className="size-4" />
@@ -463,17 +494,19 @@ function ResultRow({
 }: {
   result: SearchResultViewModel;
   selected: boolean;
-  onSelect: () => void;
+  onSelect: (trigger: HTMLButtonElement) => void;
 }) {
   return (
     <button
       type="button"
-      onClick={onSelect}
+      onClick={(event) => onSelect(event.currentTarget)}
       className={cn(
         "m3-list-row motion-control flex w-full items-start gap-3 border border-border-subtle p-3 text-left focus-visible:ring-[3px] focus-visible:ring-ring/50",
         selected ? "border-primary/40 bg-primary/10" : undefined,
       )}
       aria-pressed={selected}
+      aria-expanded={selected}
+      aria-controls={selected ? SEARCH_EVIDENCE_DRAWER_ID : undefined}
     >
       <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-md border border-border-subtle bg-surface-2 text-primary">
         <ResultGroupIcon groupId={result.groupId} extension={result.extension} className="size-4" />
@@ -499,13 +532,6 @@ function ResultRow({
 function SearchEmptyState({ viewModel }: { viewModel: SearchWorkspaceViewModel }) {
   const setActiveSurface = useSurfaceStore((state) => state.setActiveSurface);
 
-  function openSettingsTarget(targetId: SourceHealthSettingsTargetId) {
-    if (typeof window !== "undefined") {
-      window.location.hash = targetId;
-    }
-    setActiveSurface("settings");
-  }
-
   return (
     <div className="min-h-0 flex-1 overflow-auto p-5">
       <div className="m3-filled-card border-dashed p-5">
@@ -517,26 +543,34 @@ function SearchEmptyState({ viewModel }: { viewModel: SearchWorkspaceViewModel }
           </div>
         </div>
 
-        <div className="mt-5">
-          <SourceHealthPanel variant="compact" onJumpToSettingsTarget={openSettingsTarget} />
-        </div>
+        <Button
+          type="button"
+          className="mt-4"
+          variant="secondary"
+          size="sm"
+          onClick={() => setActiveSurface(viewModel.emptyState.contextMapSurfaceId)}
+        >
+          <MapIcon />
+          Open Context Map
+        </Button>
 
-        <div className="mt-5 surface-row p-3">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Plan steps tried</p>
-          <ul className="mt-3 space-y-2 text-sm leading-6 text-muted-foreground">
-            {viewModel.emptyState.planMessages.map((message) => (
-              <li key={message}>{message}</li>
-            ))}
-          </ul>
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <p className="max-w-2xl text-sm leading-6 text-muted-foreground">{viewModel.emptyState.sourceHint}</p>
-          <Button type="button" variant="secondary" size="sm" onClick={() => setActiveSurface(viewModel.emptyState.contextMapSurfaceId)}>
-            <MapIcon />
-            Open Context Map
-          </Button>
-        </div>
+        <details className="mt-4 border-t border-border-subtle pt-3">
+          <summary className="motion-control flex min-h-11 cursor-pointer items-center rounded-sm text-xs font-semibold text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50">
+            Search details
+          </summary>
+          <div className="mt-3 space-y-3">
+            <p className="text-sm leading-6 text-muted-foreground">{viewModel.emptyState.sourceHint}</p>
+            <SourceHealthPanel variant="compact" />
+            <div className="surface-row p-3">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Retrieval plan</p>
+              <ul className="mt-3 space-y-2 text-sm leading-6 text-muted-foreground">
+                {viewModel.emptyState.planMessages.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   );

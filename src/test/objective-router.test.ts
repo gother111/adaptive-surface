@@ -48,6 +48,15 @@ describe("objective router", () => {
     expect(activeObjective?.kind).toBe("draft_email");
   });
 
+  it("lets explicit reply and quick-note wrappers dominate their embedded payload words", () => {
+    expect(routeSequence([
+      "Write back on the latest message with this: the new layout is approved.",
+    ]).activeObjective?.kind).toBe("reply_to_email");
+    expect(routeSequence([
+      "Keep a written record that the draft is ready for comments.",
+    ]).activeObjective?.kind).toBe("quick_note");
+  });
+
   it("continues the same email objective", () => {
     const { objectives, activeObjective, decisions } = routeSequence([
       "Write an email to Jacob.",

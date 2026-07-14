@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["classifications"],
+  "properties": {
+    "classifications": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "relevance", "category", "reason", "evidenceRefs", "confidenceBand", "uncertaintyReasons"],
+        "properties": {
+          "threadId": { "type": "string" },
+          "relevance": { "type": "string", "enum": ["relevant", "not_relevant", "unsure"] },
+          "category": {
+            "type": "string",
+            "enum": ["interview_invite", "scheduling", "recruiter_outreach", "application_receipt", "assessment", "rejection", "offer", "follow_up", "other_job_related", "none", "unknown"]
+          },
+          "reason": { "type": "string" },
+          "evidenceRefs": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 8 },
+          "confidenceBand": { "type": "string", "enum": ["high", "medium", "low"] },
+          "uncertaintyReasons": { "type": "array", "items": { "type": "string" }, "maxItems": 6 }
+        }
+      }
+    }
+  }
+}

@@ -114,7 +114,7 @@ Per-surface, judged against "pretty, fluid, mesmerizing" + the original
   by borders.
 
 **Product gaps caught by the tour (fix inside D-WPs):**
-- G1: granting a source does NOT trigger indexing — "Files: pavlosamoshko"
+- G1: granting a source does NOT trigger indexing — "Files: local-user"
   granted, 0 objects indexed, search shows nothing. Grant → auto-index
   (metadata level) + progress visibility. (WP-D2)
 - G2: typed command "open settings" does not route anywhere. (WP-D2)

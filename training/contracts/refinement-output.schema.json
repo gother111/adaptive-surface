@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adaptive-surface.local/schemas/model-intent-refinement-v1.json",
+  "title": "Adaptive Surface model intent refinement",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "routedUtterance",
+    "objectiveKind",
+    "route",
+    "confidence",
+    "reason",
+    "warnings"
+  ],
+  "properties": {
+    "routedUtterance": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 700
+    },
+    "objectiveKind": {
+      "type": "string",
+      "enum": [
+        "draft_email",
+        "reply_to_email",
+        "summarize_email_or_thread",
+        "show_calendar",
+        "schedule_meeting",
+        "prepare_meeting",
+        "search_notes",
+        "create_reminder",
+        "show_reminders",
+        "search_files",
+        "summarize_file",
+        "analyze_file_or_table",
+        "create_chart",
+        "catch_up",
+        "create_decision_brief",
+        "create_status_report",
+        "compare_options",
+        "quick_note",
+        "unknown"
+      ]
+    },
+    "route": {
+      "type": "string",
+      "enum": [
+        "continue_current_objective",
+        "refine_current_objective",
+        "add_supporting_context",
+        "create_new_objective",
+        "switch_to_previous_objective",
+        "complete_objective",
+        "request_approval",
+        "unknown"
+      ]
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 240
+    },
+    "warnings": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "string",
+        "maxLength": 180
+      }
+    }
+  }
+}

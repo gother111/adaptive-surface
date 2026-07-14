@@ -1,5 +1,8 @@
 use super::applescript::{quote_applescript, run_osascript};
-use super::models::{AppleCommandResult, AppleMailMessage, AppleMailMessageDetail, MailComposeRequest, MailQuery};
+use super::models::{
+    AppleCommandResult, AppleMailMessage, AppleMailMessageDetail, MailBodyFetchRequestV1,
+    MailBodyFetchResponseV1, MailComposeRequest, MailQuery, MailScanPageV1, MailScanRequestV1,
+};
 use crate::providers::mail_provider;
 
 pub fn load_mail_messages(query: MailQuery) -> Result<Vec<AppleMailMessage>, String> {
@@ -8,6 +11,16 @@ pub fn load_mail_messages(query: MailQuery) -> Result<Vec<AppleMailMessage>, Str
 
 pub fn read_mail_message(id: String) -> Result<AppleMailMessageDetail, String> {
     mail_provider::read(id).map_err(|error| error.message())
+}
+
+pub fn scan_mail_page(request: MailScanRequestV1) -> Result<MailScanPageV1, String> {
+    mail_provider::scan_page(request).map_err(|error| error.message())
+}
+
+pub fn fetch_mail_bodies(
+    request: MailBodyFetchRequestV1,
+) -> Result<MailBodyFetchResponseV1, String> {
+    mail_provider::fetch_bodies(request).map_err(|error| error.message())
 }
 
 /// Opens a pre-filled draft in Apple Mail and hands control to the user.

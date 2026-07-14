@@ -1,4 +1,5 @@
 import { Tldraw } from "tldraw";
+import "tldraw/tldraw.css";
 import { SurfaceHeader } from "@/surfaces/shared/SurfaceHeader";
 import type { SurfaceConfig } from "@/types/surface";
 

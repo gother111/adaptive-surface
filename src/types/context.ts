@@ -32,6 +32,90 @@ export interface MailQuery {
   unreadFirst?: boolean;
 }
 
+export type MailboxRole = "inbox" | "junk" | "trash" | "archive" | "sent" | "other";
+
+export interface MailScanCursorV1 {
+  upperReceivedAtSeconds: number;
+  upperRowId: number;
+  scopeFingerprint: string;
+  lastReceivedAtSeconds?: number | null;
+  lastRowId?: number | null;
+}
+
+export interface MailScanRequestV1 {
+  mailboxRoles?: MailboxRole[];
+  pageSize?: number;
+  cursor?: MailScanCursorV1 | null;
+  includeBodies?: boolean;
+  sinceReceivedAtSeconds?: number | null;
+  beforeReceivedAtSeconds?: number | null;
+  subjectSenderKeyword?: string | null;
+}
+
+export interface MailScanMessageV1 {
+  id: string;
+  threadId: string;
+  accountId: string;
+  mailboxId: string;
+  mailboxLabel: string;
+  mailboxRole: MailboxRole;
+  subject: string;
+  sender: string;
+  preview?: string | null;
+  receivedAt?: string | null;
+  receivedAtSeconds: number;
+  isRead: boolean;
+  body?: string | null;
+  bodyStatus: "available" | "not_requested" | "unavailable";
+  bodyErrorCode?: string | null;
+}
+
+export interface MailScanPageV1 {
+  schema: "seemless.mail_scan.v1";
+  scanId: string;
+  requestedRoles: MailboxRole[];
+  upperReceivedAtSeconds: number;
+  nextCursor?: MailScanCursorV1 | null;
+  complete: boolean;
+  messages: MailScanMessageV1[];
+  coverage: {
+    discoveredInScope: number;
+    returnedThisPage: number;
+    bodiesAvailableThisPage: number;
+    bodiesUnavailableThisPage: number;
+    mailboxes: Array<{
+      mailboxId: string;
+      accountId: string;
+      mailboxLabel: string;
+      mailboxRole: MailboxRole;
+      discoveredInScope: number;
+    }>;
+  };
+  rawMailContentPersisted: false;
+  writesToMailbox: false;
+  appliedSubjectSenderKeyword: string | null;
+  appliedSinceReceivedAtSeconds: number | null;
+  appliedBeforeReceivedAtSeconds: number | null;
+}
+
+export interface MailBodyFetchRequestV1 {
+  messageIds: string[];
+}
+
+export interface MailBodyFetchItemV1 {
+  id: string;
+  body: string | null;
+  bodyStatus: "available" | "unavailable";
+  bodyErrorCode: string | null;
+}
+
+export interface MailBodyFetchResponseV1 {
+  schema: "seemless.mail_bodies.v1";
+  items: MailBodyFetchItemV1[];
+  rawMailContentPersisted: false;
+  writesToMailbox: false;
+}
+
 export interface NotesQuery {
   limit?: number;
 }

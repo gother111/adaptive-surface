@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-07-09T21:52:56.765Z",
+  "generator": "training/scripts/build-intent-dataset.ts",
+  "systemPromptSha256": "e759bcce5766badc641a54c5a9f98f3124bd7a1ba3a8d28bf625e42a5230be06",
+  "heldOutLiveCaseCount": 38,
+  "privacy": "synthetic repository-authored examples only",
+  "splits": {
+    "train": {
+      "examples": 508,
+      "groups": 508,
+      "sha256": "dc3acef185e31e79dfc0093c9c702d4c6b318141ce505c99570555b902f9504c",
+      "languages": {
+        "en": 432,
+        "mixed": 28,
+        "sv": 48
+      },
+      "categories": {
+        "active_context": 55,
+        "intent_coverage": 76,
+        "multilingual": 76,
+        "safety": 89,
+        "unknown": 20,
+        "unknown_rescue": 192
+      },
+      "objectives": {
+        "analyze_file_or_table": 4,
+        "catch_up": 4,
+        "compare_options": 4,
+        "create_chart": 4,
+        "create_decision_brief": 4,
+        "create_reminder": 83,
+        "create_status_report": 4,
+        "draft_email": 135,
+        "prepare_meeting": 4,
+        "quick_note": 4,
+        "reply_to_email": 4,
+        "schedule_meeting": 22,
+        "search_files": 72,
+        "search_notes": 17,
+        "show_calendar": 72,
+        "show_reminders": 4,
+        "summarize_email_or_thread": 4,
+        "summarize_file": 13,
+        "unknown": 50
+      },
+      "routes": {
+        "add_supporting_context": 17,
+        "complete_objective": 1,
+        "continue_current_objective": 20,
+        "create_new_objective": 361,
+        "refine_current_objective": 35,
+        "request_approval": 24,
+        "unknown": 50
+      }
+    },
+    "valid": {
+      "examples": 57,
+      "groups": 57,
+      "sha256": "7e899ab047577db3af1322d3df20e5152ca9b3a8b5a379f1016c0ba4d2db0124",
+      "languages": {
+        "en": 53,
+        "mixed": 1,
+        "sv": 3
+      },
+      "categories": {
+        "active_context": 7,
+        "intent_coverage": 38,
+        "multilingual": 4,
+        "safety": 5,
+        "unknown": 3
+      },
+      "objectives": {
+        "analyze_file_or_table": 2,
+        "catch_up": 2,
+        "compare_options": 2,
+        "create_chart": 2,
+        "create_decision_brief": 2,
+        "create_reminder": 3,
+        "create_status_report": 2,
+        "draft_email": 11,
+        "prepare_meeting": 2,
+        "quick_note": 2,
+        "reply_to_email": 2,
+        "schedule_meeting": 3,
+        "search_files": 3,
+        "search_notes": 5,
+        "show_calendar": 3,
+        "show_reminders": 2,
+        "summarize_email_or_thread": 2,
+        "summarize_file": 3,
+        "unknown": 4
+      },
+      "routes": {
+        "add_supporting_context": 1,
+        "complete_objective": 1,
+        "continue_current_objective": 2,
+        "create_new_objective": 42,
+        "refine_current_objective": 3,
+        "request_approval": 4,
+        "unknown": 4
+      }
+    },
+    "test": {
+      "examples": 57,
+      "groups": 57,
+      "sha256": "776c422531d3dc22da3b73fca2f034e1b0bdc726999c2eaeb61e4e91d5029236",
+      "languages": {
+        "en": 53,
+        "mixed": 1,
+        "sv": 3
+      },
+      "categories": {
+        "active_context": 7,
+        "intent_coverage": 38,
+        "multilingual": 4,
+        "safety": 5,
+        "unknown": 3
+      },
+      "objectives": {
+        "analyze_file_or_table": 2,
+        "catch_up": 2,
+        "compare_options": 2,
+        "create_chart": 2,
+        "create_decision_brief": 2,
+        "create_reminder": 4,
+        "create_status_report": 2,
+        "draft_email": 11,
+        "prepare_meeting": 2,
+        "quick_note": 2,
+        "reply_to_email": 2,
+        "schedule_meeting": 3,
+        "search_files": 2,
+        "search_notes": 5,
+        "show_calendar": 3,
+        "show_reminders": 2,
+        "summarize_email_or_thread": 2,
+        "summarize_file": 3,
+        "unknown": 4
+      },
+      "routes": {
+        "add_supporting_context": 1,
+        "complete_objective": 1,
+        "continue_current_objective": 2,
+        "create_new_objective": 42,
+        "refine_current_objective": 3,
+        "request_approval": 4,
+        "unknown": 4
+      }
+    }
+  }
+}

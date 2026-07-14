@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { m } from "motion/react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import * as m from "motion/react-m";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   CheckCircle2,
@@ -20,6 +20,7 @@ import {
   applyPack,
   contextPacks,
   getSourceConnectorRecipe,
+  METADATA_ONLY_PROMISE,
   type ContextPack,
   type ContextPackId,
 } from "@/context-fabric/context-packs";
@@ -46,10 +47,17 @@ interface OnboardingContextMapProps {
 }
 
 type LoadState = "idle" | "loading" | "success" | "error";
+type OnboardingStep = 1 | 2 | 3;
 type SourceGroupId = "browsers" | "work-folders" | "cloud" | "apps";
 
 const TRUST_PROMISE =
-  "Adaptive Surface works best when it can understand your files, calendar, browser context, and work apps. You choose what it can see. Most indexing happens locally. You can revoke any source later.";
+  "Nothing is connected automatically. You choose each source, most indexing stays on this Mac, and you can remove access later.";
+
+const onboardingSteps: Array<{ id: OnboardingStep; label: string }> = [
+  { id: 1, label: "Privacy" },
+  { id: 2, label: "Find sources" },
+  { id: 3, label: "Choose access" },
+];
 
 const sourceGroups: Array<{ id: SourceGroupId; label: string }> = [
   { id: "browsers", label: "Browsers" },
@@ -60,11 +68,14 @@ const sourceGroups: Array<{ id: SourceGroupId; label: string }> = [
 
 export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
   const setActiveSurface = useSurfaceStore((state) => state.setActiveSurface);
+  const [activeStep, setActiveStep] = useState<OnboardingStep>(1);
   const [readiness, setReadiness] = useState<ReadinessMap | null>(null);
   const [scanState, setScanState] = useState<LoadState>("idle");
   const [folderState, setFolderState] = useState<LoadState>("idle");
   const [error, setError] = useState<string | null>(null);
   const [grantingPackId, setGrantingPackId] = useState<ContextPackId | null>(null);
+  const stepHeadingId = useId();
+  const didMountRef = useRef(false);
   const desktopRuntime = isTauriRuntime();
 
   const groupedSources = useMemo(
@@ -77,6 +88,18 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
   );
   const contentUpdateVariants = getMotionPresetVariants("content-update");
   const contentWillChange = useJustInTimeWillChange("opacity");
+
+  const stepHeadingRef = useCallback((heading: HTMLHeadingElement | null) => {
+    if (!heading || !didMountRef.current) {
+      return;
+    }
+
+    window.requestAnimationFrame(() => heading.focus());
+  }, []);
+
+  useEffect(() => {
+    didMountRef.current = true;
+  }, []);
 
   async function scanSources() {
     if (!desktopRuntime) {
@@ -102,6 +125,10 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
   }
 
   async function enablePack(pack: ContextPack) {
+    if (!desktopRuntime) {
+      return;
+    }
+
     const matchedSources = (readiness?.sources ?? [])
       .filter((item) => item.effectiveLevel < PermissionLevel.Metadata)
       .map((item) => item.source);
@@ -174,30 +201,78 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
     setActiveSurface(destination);
   }
 
+  const activeStepLabel = onboardingSteps[activeStep - 1].label;
+
   return (
     <div className="mx-auto flex h-[calc(100vh-13rem)] max-w-6xl flex-col gap-6 overflow-y-auto px-8 pb-8 pt-8">
       <div className="flex items-start justify-between gap-4">
         <SurfaceHeader title={config.title} subtitle={config.subtitle} status={config.streamStatus} />
-        <Button type="button" variant="ghost" size="icon" aria-label="Dismiss context onboarding" onClick={() => dismiss("blank")}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-11"
+          aria-label="Dismiss context onboarding"
+          onClick={() => dismiss("blank")}
+        >
           <X />
         </Button>
       </div>
 
-      <section className="m3-filled-card p-5">
-        <div className="flex items-start gap-3">
-          <ShieldCheck className="mt-0.5 size-5 text-primary" />
-          <div>
-            <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">Step 1</p>
-            <h4 className="mt-1 text-sm font-semibold">Trust model</h4>
-            <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">{TRUST_PROMISE}</p>
+      <OnboardingStepProgress activeStep={activeStep} />
+      <p className="sr-only" aria-live="polite" aria-atomic="true">
+        Step {activeStep} of {onboardingSteps.length}: {activeStepLabel}
+      </p>
+
+      <Presence>
+        {error ? (
+          <m.p
+            key="context-onboarding-error"
+            role="alert"
+            className="rounded-md border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive"
+            variants={contentUpdateVariants}
+            initial="initial"
+            animate="animate"
+            exit="exit"
+          >
+            {error}
+          </m.p>
+        ) : null}
+      </Presence>
+
+      {activeStep === 1 ? (
+        <section aria-labelledby={stepHeadingId} className="m3-filled-card p-5">
+          <div className="flex items-start gap-3">
+            <ShieldCheck aria-hidden="true" className="mt-0.5 size-5 text-primary" />
+            <div>
+              <p className="text-xs font-medium text-primary">Step 1 of 3</p>
+              <h3
+                id={stepHeadingId}
+                ref={stepHeadingRef}
+                tabIndex={-1}
+                className="mt-1 text-base font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                You stay in control
+              </h3>
+              <p className="mt-3 max-w-3xl text-sm leading-6 text-muted-foreground">{TRUST_PROMISE}</p>
+            </div>
           </div>
-        </div>
-      </section>
+
+          <details className="surface-row mt-5 p-4 text-sm text-muted-foreground">
+            <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">What the next steps do</summary>
+            <ul className="mt-3 space-y-2 leading-6">
+              <li>Finding sources records what is available. It does not read file contents or grant access.</li>
+              <li>Choosing access grants metadata only: {METADATA_ONLY_PROMISE}.</li>
+            </ul>
+          </details>
+        </section>
+      ) : null}
 
       <Presence mode="wait">
-        {!desktopRuntime ? (
+        {!desktopRuntime ? activeStep > 1 ? (
           <m.section
-            key="browser-dev"
+            key={`browser-dev-${activeStep}`}
+            aria-labelledby={stepHeadingId}
             className="m3-filled-card p-5"
             variants={contentUpdateVariants}
             initial="initial"
@@ -208,17 +283,29 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
             onAnimationComplete={contentWillChange.onAnimationComplete}
           >
             <div className="flex items-start gap-3">
-              <MapIcon className="mt-0.5 size-5 text-primary" />
+              {activeStep === 2 ? (
+                <MapIcon aria-hidden="true" className="mt-0.5 size-5 text-primary" />
+              ) : (
+                <CheckCircle2 aria-hidden="true" className="mt-0.5 size-5 text-primary" />
+              )}
               <div>
-                <h4 className="text-sm font-semibold">Context Readiness Map</h4>
+                <p className="text-xs font-medium text-primary">Step {activeStep} of 3</p>
+                <h3
+                  id={stepHeadingId}
+                  ref={stepHeadingRef}
+                  tabIndex={-1}
+                  className="mt-1 text-base font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  {activeStep === 2 ? "Find sources in the desktop app" : "Choose access in the desktop app"}
+                </h3>
                 <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                  The Context Fabric source controls are available inside the Tauri desktop runtime.
-                  Browser dev mode does not scan your Mac, register folders, or call native grant commands.
+                  Browser preview never scans your Mac, registers folders, or calls native permission commands.
+                  You can review the flow here, then connect sources in Adaptive Surface on your Mac.
                 </p>
               </div>
             </div>
           </m.section>
-        ) : (
+        ) : null : (
           <m.div
             key="desktop-runtime"
             className="flex flex-col gap-6"
@@ -230,44 +317,61 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
             onAnimationStart={contentWillChange.onAnimationStart}
             onAnimationComplete={contentWillChange.onAnimationComplete}
           >
-          <section className="m3-filled-card p-5">
+          {activeStep === 2 ? (
+          <section
+            aria-labelledby={stepHeadingId}
+            aria-busy={scanState === "loading" || folderState === "loading"}
+            className="m3-filled-card p-5"
+          >
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex items-start gap-3">
-                <MapIcon className="mt-0.5 size-5 text-primary" />
+                <MapIcon aria-hidden="true" className="mt-0.5 size-5 text-primary" />
                 <div>
-                  <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">Step 2</p>
-                  <h4 className="mt-1 text-sm font-semibold">Scan my Mac</h4>
+                  <p className="text-xs font-medium text-primary">Step 2 of 3</p>
+                  <h3
+                    id={stepHeadingId}
+                    ref={stepHeadingRef}
+                    tabIndex={-1}
+                    className="mt-1 text-base font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  >
+                    Find available sources
+                  </h3>
                   <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
-                    Detection records available sources at Level 0. It does not read file contents.
+                    Scanning only records which sources are available. It does not read file contents or grant access.
                   </p>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <Button type="button" onClick={() => void scanSources()} disabled={scanState === "loading"}>
-                  <RefreshCw className={scanState === "loading" ? "animate-spin" : undefined} />
-                  Scan my Mac
-                </Button>
-                <Button type="button" variant="secondary" onClick={() => void addFolderSource()} disabled={folderState === "loading"}>
-                  {folderState === "loading" ? <Loader2 className="animate-spin" /> : <FolderPlus />}
-                  Add a folder...
-                </Button>
-              </div>
             </div>
 
-            <Presence>
-              {error ? (
-                <m.p
-                  key="context-onboarding-error"
-                  className="mt-4 text-sm text-destructive"
-                  variants={contentUpdateVariants}
-                  initial="initial"
-                  animate="animate"
-                  exit="exit"
+            <div className="surface-row mt-5 p-4 text-sm leading-6 text-muted-foreground">
+              Adding a folder starts local metadata indexing: {METADATA_ONLY_PROMISE}. You can remove the source later in Settings.
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+                <Button
+                  type="button"
+                  className="min-h-11"
+                  onClick={() => void scanSources()}
+                  disabled={scanState === "loading"}
                 >
-                  {error}
-                </m.p>
-              ) : null}
-            </Presence>
+                  <RefreshCw aria-hidden="true" className={scanState === "loading" ? "animate-spin" : undefined} />
+                  Scan this Mac
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="min-h-11"
+                  onClick={() => void addFolderSource()}
+                  disabled={folderState === "loading"}
+                >
+                  {folderState === "loading" ? (
+                    <Loader2 aria-hidden="true" className="animate-spin" />
+                  ) : (
+                    <FolderPlus aria-hidden="true" />
+                  )}
+                  Add a folder
+                </Button>
+            </div>
 
             <Presence mode="wait">
               {readiness ? (
@@ -285,11 +389,14 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
                       {readiness.grantedSourceCount} granted
                     </Badge>
                   </div>
-                  <StaggerGroup className="grid gap-4 xl:grid-cols-2">
-                    {sourceGroups.map((group) => (
-                      <DetectedSourceGroup key={group.id} title={group.label} items={groupedSources[group.id]} />
-                    ))}
-                  </StaggerGroup>
+                  <details className="surface-row p-4">
+                    <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-foreground">Review detected sources</summary>
+                    <StaggerGroup className="mt-4 grid gap-4 xl:grid-cols-2">
+                      {sourceGroups.map((group) => (
+                        <DetectedSourceGroup key={group.id} title={group.label} items={groupedSources[group.id]} />
+                      ))}
+                    </StaggerGroup>
+                  </details>
                 </m.div>
               ) : (
                 <m.div
@@ -299,27 +406,31 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
                   animate="animate"
                   exit="exit"
                 >
-                  <EmptyPanel body="Run source detection to build the readiness map." />
+                  <EmptyPanel body="No scan yet. You can continue and return later." />
                 </m.div>
               )}
             </Presence>
           </section>
+          ) : null}
 
-          <section className="m3-filled-card p-5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <CheckCircle2 className="mt-0.5 size-5 text-primary" />
-                <div>
-                  <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">Step 3</p>
-                  <h4 className="mt-1 text-sm font-semibold">Context packs</h4>
-                  <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
-                    Enabling a pack grants Level 1 metadata to matching detected sources.
-                  </p>
-                </div>
+          {activeStep === 3 ? (
+          <section aria-labelledby={stepHeadingId} aria-busy={grantingPackId !== null} className="m3-filled-card p-5">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 aria-hidden="true" className="mt-0.5 size-5 text-primary" />
+              <div>
+                <p className="text-xs font-medium text-primary">Step 3 of 3</p>
+                <h3
+                  id={stepHeadingId}
+                  ref={stepHeadingRef}
+                  tabIndex={-1}
+                  className="mt-1 text-base font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  Choose what to connect
+                </h3>
+                <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground">
+                  Enable only the groups you want. Each card explains access, local storage, and removal before you choose.
+                </p>
               </div>
-              <Button type="button" variant="outline" onClick={() => dismiss("settings")}>
-                Finish
-              </Button>
             </div>
 
             <StaggerGroup className="mt-5 grid gap-4 xl:grid-cols-2">
@@ -336,11 +447,88 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
               ))}
             </StaggerGroup>
           </section>
+          ) : null}
           </m.div>
         )}
       </Presence>
+
+      <OnboardingStepActions
+        activeStep={activeStep}
+        desktopRuntime={desktopRuntime}
+        onBack={() => setActiveStep(previousOnboardingStep)}
+        onContinue={() => setActiveStep(nextOnboardingStep)}
+        onFinish={() => dismiss("settings")}
+      />
     </div>
   );
+}
+
+function OnboardingStepProgress({ activeStep }: { activeStep: OnboardingStep }) {
+  return (
+    <nav aria-label="Context setup progress">
+      <ol className="grid grid-cols-3 gap-2">
+        {onboardingSteps.map((step) => {
+          const isActive = step.id === activeStep;
+
+          return (
+            <li key={step.id}>
+              <span
+                aria-current={isActive ? "step" : undefined}
+                aria-label={`Step ${step.id} of ${onboardingSteps.length}: ${step.label}`}
+                className={isActive
+                  ? "flex min-h-11 items-center justify-center gap-2 rounded-full border border-primary/40 bg-primary/10 px-3 text-xs font-medium text-foreground"
+                  : "flex min-h-11 items-center justify-center gap-2 rounded-full border border-border-subtle px-3 text-xs text-muted-foreground"}
+              >
+                <span aria-hidden="true">{step.id}</span>
+                <span className="hidden sm:inline">{step.label}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
+}
+
+function OnboardingStepActions({
+  activeStep,
+  desktopRuntime,
+  onBack,
+  onContinue,
+  onFinish,
+}: {
+  activeStep: OnboardingStep;
+  desktopRuntime: boolean;
+  onBack: () => void;
+  onContinue: () => void;
+  onFinish: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-3">
+      {activeStep > 1 ? (
+        <Button type="button" variant="ghost" className="min-h-11" onClick={onBack}>
+          Back
+        </Button>
+      ) : null}
+      {activeStep < 3 ? (
+        <Button type="button" className="min-h-11" onClick={onContinue}>
+          {activeStep === 1 ? "Continue" : "Choose access"}
+        </Button>
+      ) : (
+        <Button type="button" variant="outline" className="min-h-11" onClick={onFinish}>
+          {desktopRuntime ? "Finish" : "Finish for now"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function nextOnboardingStep(step: OnboardingStep): OnboardingStep {
+  return step === 1 ? 2 : 3;
+}
+
+function previousOnboardingStep(step: OnboardingStep): OnboardingStep {
+  return step === 3 ? 2 : 1;
 }
 
 function createPackStats(pack: ContextPack, sources: SourceReadiness[]) {

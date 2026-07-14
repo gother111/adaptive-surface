@@ -70,6 +70,11 @@ export function routeUtteranceToObjectiveFrame(
 }
 
 export function classifyObjectiveKind(text: string): ObjectiveKind {
+  if (/\b(quick note|note this|write this down|written record|capture this thought|save this thought)\b/.test(text)) return "quick_note";
+  if (
+    !/\b(?:draft|write|compose)\s+(?:a\s+)?reply\b/.test(text) &&
+    /\b(write back|reply|respond).*\b(email|mail|message)\b/.test(text)
+  ) return "reply_to_email";
   if (/\b(write|draft|compose|start).*\b(email|mail|message)\b/.test(text)) return "draft_email";
   if (/\b(draft|write|compose).*\breply\b/.test(text)) return "draft_email";
   if (/\b(go back to|return to|keep).*\b(reply|email draft|draft)\b/.test(text)) return "draft_email";
@@ -90,7 +95,6 @@ export function classifyObjectiveKind(text: string): ObjectiveKind {
   if (/\b(decision brief|brief).*\b(decision|options?)\b/.test(text)) return "create_decision_brief";
   if (/\b(status report|update report)\b/.test(text)) return "create_status_report";
   if (/\b(compare|versus|vs\.?)\b/.test(text)) return "compare_options";
-  if (/\b(quick note|note this|write this down)\b/.test(text)) return "quick_note";
   return "unknown";
 }
 

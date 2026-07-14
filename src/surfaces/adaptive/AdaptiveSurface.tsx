@@ -1,7 +1,6 @@
 import {
   ArrowRight,
   CheckCircle2,
-  CircleDashed,
   Columns3,
   FileText,
   ListChecks,
@@ -11,7 +10,6 @@ import {
 } from "lucide-react";
 import { StaggerGroup } from "@/components/motion/StaggerGroup";
 import { StaggerItem } from "@/components/motion/StaggerItem";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
@@ -36,23 +34,16 @@ export function AdaptiveSurface({ config }: AdaptiveSurfaceProps) {
 
   return (
     <ScrollArea className="h-[calc(100vh-13rem)]">
-      <div className="mx-auto flex max-w-6xl flex-col gap-7 px-8 pb-8 pt-8">
-        <div className="m3-legacy-hero p-5">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-4">
-              <div className="surface-subpanel flex size-12 items-center justify-center text-primary">
-                <Icon className="size-6" />
-              </div>
-              <SurfaceHeader
-                title={config.title}
-                subtitle={config.subtitle}
-                status={config.streamStatus}
-              />
-            </div>
-            <Badge variant="secondary" className="shrink-0">
-              {config.confidence ? `${Math.round(config.confidence * 100)}% intent` : "live"}
-            </Badge>
+      <div className="mx-auto flex max-w-6xl flex-col gap-5 px-8 pb-8 pt-8">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="surface-subpanel flex size-9 shrink-0 items-center justify-center text-primary">
+            <Icon className="size-4" />
           </div>
+          <SurfaceHeader
+            title={config.title}
+            subtitle={config.subtitle}
+            status={config.streamStatus}
+          />
         </div>
 
         {config.kind === "comparison" ? (
@@ -61,27 +52,17 @@ export function AdaptiveSurface({ config }: AdaptiveSurfaceProps) {
           <SectionGrid sections={sections} />
         )}
 
-        <div className="grid gap-4 lg:grid-cols-[1fr_280px]">
-          <div className="m3-filled-card p-5">
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <Sparkles className="size-4 text-primary" />
-              Live transcript
-            </div>
-            <p className="mt-4 min-h-16 text-lg leading-8 text-foreground">
-              {config.liveTranscript || "Start speaking and this text will stream in here."}
-            </p>
-          </div>
-          <div className="m3-filled-card p-5">
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <CircleDashed className="size-4 animate-spin text-primary" />
-              Agent-ready next
-            </div>
-            <p className="mt-4 text-sm leading-6 text-muted-foreground">
-              The next update will stay in review until it is tied to a typed action and the
-              current surface can show what changed.
-            </p>
-          </div>
-        </div>
+        {config.liveTranscript || config.confidence !== undefined ? (
+          <details className="surface-row p-4 text-sm text-muted-foreground">
+            <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">Activity details</summary>
+            {config.liveTranscript ? (
+              <p className="mt-3 whitespace-pre-wrap leading-6">{config.liveTranscript}</p>
+            ) : null}
+            {config.confidence !== undefined ? (
+              <p className="mt-2 text-xs">Intent confidence: {Math.round(config.confidence * 100)}%</p>
+            ) : null}
+          </details>
+        ) : null}
       </div>
     </ScrollArea>
   );

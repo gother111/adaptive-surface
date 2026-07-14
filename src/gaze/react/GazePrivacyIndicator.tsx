@@ -1,4 +1,4 @@
-import { Camera, Eye, EyeOff, MousePointer2, TriangleAlert } from "lucide-react";
+import { Camera, Eye, MousePointer2, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { useGaze } from "@/gaze/react/useGaze";
 import { usePerception } from "@/perception/react/usePerception";
@@ -6,7 +6,22 @@ import { usePerception } from "@/perception/react/usePerception";
 export function GazePrivacyIndicator() {
   const { providerId, status } = useGaze();
   const { camera } = usePerception();
-  const Icon = providerId === "off" && camera.status === "idle" ? EyeOff : providerId === "mouse-simulated" ? MousePointer2 : camera.status === "error" || camera.status === "permission-denied" ? TriangleAlert : camera.status === "active" ? Camera : Eye;
+  const visible =
+    camera.status === "starting" ||
+    camera.status === "active" ||
+    camera.status === "permission-denied" ||
+    camera.status === "error" ||
+    status === "calibrating" ||
+    status === "unsupported" ||
+    status === "error" ||
+    status === "poor-tracking" ||
+    (providerId === "mouse-simulated" && status === "active");
+
+  if (!visible) {
+    return null;
+  }
+
+  const Icon = providerId === "mouse-simulated" ? MousePointer2 : camera.status === "error" || camera.status === "permission-denied" ? TriangleAlert : camera.status === "active" ? Camera : Eye;
 
   return (
     <div className="no-drag fixed right-4 top-16 z-40">

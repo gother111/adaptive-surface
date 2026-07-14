@@ -1,6 +1,10 @@
 use super::contracts::{
-    DataEgressDisposition, DestinationClass, Metadata, Sensitivity,
+    ArtifactEnvelope, ControlPlaneSessionSnapshot, DataEgressDisposition, DestinationClass,
+    Metadata, RuntimeEventEnvelope, RuntimeEventPayload, Sensitivity,
 };
+
+const APPLE_MAIL_METADATA_SOURCE: &str = "Apple Mail metadata";
+const SCRUBBED_PERSISTENCE_KIND: &str = "scrubbed_counts_and_provenance";
 
 pub fn evaluate_egress(
     sensitivity: &Sensitivity,
@@ -53,6 +57,98 @@ pub fn redact_sensitive_diagnostic(input: &str) -> String {
         .map(redact_assignment_line)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Produces the durable representation of an Apple Mail-derived artifact.
+///
+/// The live renderer event may contain metadata while the bridge is enabled,
+/// but the journal and SQLite repository retain only counts and provenance.
+pub fn scrub_artifact_for_persistence(artifact: &ArtifactEnvelope) -> ArtifactEnvelope {
+    if !is_apple_mail_artifact(artifact) {
+        return artifact.clone();
+    }
+
+    let mut scrubbed = artifact.clone();
+    let mail_count = artifact
+        .metadata
+        .get("mailCount")
+        .cloned()
+        .unwrap_or_else(|| artifact.items.len().to_string());
+    let unread_count = artifact
+        .metadata
+        .get("unreadCount")
+        .cloned()
+        .unwrap_or_else(|| "unknown".to_string());
+    scrubbed.title = "Inbox triage record".to_string();
+    scrubbed.summary = format!(
+        "Persisted a privacy-preserving inbox triage record for {mail_count} Mail rows."
+    );
+    scrubbed.body = Some(format!(
+        "# {}\n\nA privacy-preserving Apple Mail triage record was persisted locally.\n\n- Rows checked: {mail_count}\n- Unread rows: {unread_count}\n- Persisted representation: counts and source provenance only\n- Raw subject, sender, preview, and body text persisted: false\n\nRe-run inbox triage while Apple app access is enabled to rebuild the live view.",
+        scrubbed.title
+    ));
+    scrubbed.items.clear();
+    scrubbed.source_references.clear();
+
+    let mut metadata = Metadata::new();
+    for key in [
+        "source",
+        "mailCount",
+        "unreadCount",
+        "externalWrite",
+        "writesToMailbox",
+        "fullBodiesRead",
+        "mode",
+        "runId",
+        "graphId",
+        "planRevision",
+        "triagedMessageCount",
+        "triagedUnreadCount",
+    ] {
+        if let Some(value) = artifact.metadata.get(key) {
+            metadata.insert(key.to_string(), value.clone());
+        }
+    }
+    metadata.insert("writesToDisk".to_string(), "true".to_string());
+    metadata.insert(
+        "persistedRepresentation".to_string(),
+        SCRUBBED_PERSISTENCE_KIND.to_string(),
+    );
+    metadata.insert("rawAppleContentPersisted".to_string(), "false".to_string());
+    scrubbed.metadata = metadata;
+    scrubbed
+}
+
+pub fn scrub_event_for_persistence(event: &RuntimeEventEnvelope) -> RuntimeEventEnvelope {
+    let mut scrubbed = event.clone();
+    if let RuntimeEventPayload::ArtifactAdded { artifact } = &mut scrubbed.payload {
+        *artifact = scrub_artifact_for_persistence(artifact);
+    }
+    scrubbed
+}
+
+pub fn scrub_snapshot_for_persistence(
+    snapshot: &ControlPlaneSessionSnapshot,
+) -> ControlPlaneSessionSnapshot {
+    let mut scrubbed = snapshot.clone();
+    scrubbed.artifacts = scrubbed
+        .artifacts
+        .iter()
+        .map(scrub_artifact_for_persistence)
+        .collect();
+    scrubbed.recent_events = scrubbed
+        .recent_events
+        .iter()
+        .map(scrub_event_for_persistence)
+        .collect();
+    scrubbed
+}
+
+fn is_apple_mail_artifact(artifact: &ArtifactEnvelope) -> bool {
+    artifact
+        .metadata
+        .get("source")
+        .is_some_and(|source| source == APPLE_MAIL_METADATA_SOURCE)
 }
 
 fn redact_token(token: &str) -> String {

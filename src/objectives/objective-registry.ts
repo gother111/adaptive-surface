@@ -10,7 +10,10 @@ interface ObjectiveDefinition {
 }
 
 const definitions: Record<ObjectiveKind, ObjectiveDefinition> = {
-  draft_email: definition("draft_email", "Draft email", "email_draft", ["mail"], ["mail.draft"]),
+  // A new draft is local preparation and does not require reading the inbox.
+  // Mail becomes context only for replies/summaries or when the user asks for
+  // it explicitly as supporting context.
+  draft_email: definition("draft_email", "Draft email", "email_draft", [], ["mail.draft"]),
   reply_to_email: definition("reply_to_email", "Reply to email", "email_draft", ["mail"], ["mail.draft"]),
   summarize_email_or_thread: definition("summarize_email_or_thread", "Summarize email", "mail", ["mail"], ["mail.read"]),
   show_calendar: definition("show_calendar", "Show calendar", "calendar", ["calendar"], ["calendar.read"]),
@@ -25,10 +28,13 @@ const definitions: Record<ObjectiveKind, ObjectiveDefinition> = {
   analyze_file_or_table: definition("analyze_file_or_table", "Analyze file or table", "table", ["files"], ["files.read"]),
   create_chart: definition("create_chart", "Create chart", "chart", ["files"], ["files.read", "surface.create"]),
   catch_up: definition("catch_up", "Catch up", "mail", ["mail", "calendar", "notes", "reminders", "files"], ["mail.read", "calendar.read", "notes.read", "reminders.read", "files.search"]),
-  create_decision_brief: definition("create_decision_brief", "Decision brief", "document", ["notes", "files"], ["notes.read", "files.read"]),
-  create_status_report: definition("create_status_report", "Status report", "document", ["mail", "calendar", "notes", "files"], ["mail.read", "calendar.read", "notes.read", "files.read"]),
-  compare_options: definition("compare_options", "Compare options", "document", ["notes", "files"], ["files.read"]),
-  quick_note: definition("quick_note", "Quick note", "notes", ["manual"], ["notes.read"]),
+  // These are local composition surfaces. They may use explicit supporting
+  // context later, but creating them must not silently read Mail, Calendar,
+  // Notes, or files.
+  create_decision_brief: definition("create_decision_brief", "Decision brief", "document", [], ["surface.create"]),
+  create_status_report: definition("create_status_report", "Status report", "document", [], ["surface.create"]),
+  compare_options: definition("compare_options", "Compare options", "document", [], ["surface.create"]),
+  quick_note: definition("quick_note", "Quick note", "notes", [], ["surface.create"]),
   unknown: definition("unknown", "Unknown objective", undefined, [], []),
 };
 

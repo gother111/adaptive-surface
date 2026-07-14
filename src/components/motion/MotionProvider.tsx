@@ -1,7 +1,7 @@
 import type { PropsWithChildren } from "react";
 import { LazyMotion, MotionConfig } from "motion/react";
 
-const loadDomMax = () => import("motion/react").then((module) => module.domMax);
+const loadDomMax = () => import("@/components/motion/dom-max-features").then((module) => module.default);
 
 export function MotionProvider({ children }: PropsWithChildren) {
   return (

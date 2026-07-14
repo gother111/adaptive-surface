@@ -1,11 +1,11 @@
-import { m } from "motion/react";
+import * as m from "motion/react-m";
 import { Loader2 } from "lucide-react";
 import { Presence } from "@/components/motion/Presence";
 import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
 import { StaggerItem } from "@/components/motion/StaggerItem";
 import { Badge } from "@/components/ui/badge";
-import { Switch } from "@/components/ui/switch";
-import { METADATA_ONLY_PROMISE, type ContextPack } from "@/context-fabric/context-packs";
+import { Button } from "@/components/ui/button";
+import type { ContextPack } from "@/context-fabric/context-packs";
 
 interface PermissionCardProps {
   pack: ContextPack;
@@ -30,28 +30,15 @@ export function PermissionCard({
   const enabled = !disabled && matchedSourceCount > 0 && eligibleSourceCount === 0;
   const canEnable = !disabled && eligibleSourceCount > 0 && !busy;
   const status = statusForPack(pack, matchedSourceCount, enabled);
+  const actionLabel = actionLabelForPack(pack, matchedSourceCount, enabled, busy);
   const controlFeedbackVariants = getMotionPresetVariants("control-feedback");
   const statusWillChange = useJustInTimeWillChange("opacity");
 
   return (
     <StaggerItem staggerIndex={staggerIndex} layout className="m3-filled-card m3-permission-card flex flex-col justify-between p-5">
       <div>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <p className="text-sm font-semibold text-foreground">{pack.name}</p>
-            <p className="mt-1 text-sm leading-5 text-muted-foreground">{pack.value}</p>
-          </div>
-          <Switch
-            aria-label={`Enable ${pack.name}`}
-            checked={enabled || busy}
-            disabled={!canEnable}
-            onCheckedChange={(checked) => {
-              if (checked) {
-                onEnable();
-              }
-            }}
-          />
-        </div>
+        <p className="text-sm font-semibold text-foreground">{pack.name}</p>
+        <p className="mt-1 text-sm leading-5 text-muted-foreground">{pack.value}</p>
 
         <Presence mode="wait">
           <m.div
@@ -70,37 +57,84 @@ export function PermissionCard({
           </m.div>
         </Presence>
 
-        <p className="mt-4 text-sm leading-6 text-muted-foreground">{pack.whatIsIndexed}</p>
-        <p className="mt-3 text-sm leading-6 text-muted-foreground">
-          Only {METADATA_ONLY_PROMISE}.
-        </p>
-      </div>
-
-      <div className="mt-5 space-y-3 text-sm text-muted-foreground">
-        <div className="flex flex-wrap gap-2">
+        <div className="mt-4 flex flex-wrap gap-2">
           <Badge variant="outline">{matchedSourceCount} detected</Badge>
           <Badge variant="outline">{grantedSourceCount} granted</Badge>
         </div>
-        <p>{pack.storageNote}</p>
-        <p>{pack.revokeNote}</p>
+
+        <details className="surface-row mt-4 p-4 text-sm text-muted-foreground">
+          <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">Access, storage, and removal</summary>
+          <div className="mt-3 space-y-3 leading-6">
+            <p>
+              <span className="font-medium text-foreground">Access:</span> {pack.whatIsIndexed}
+            </p>
+            <p>
+              <span className="font-medium text-foreground">Storage:</span> {pack.storageNote}
+            </p>
+            <p>
+              <span className="font-medium text-foreground">Remove access:</span> {pack.revokeNote}
+            </p>
+          </div>
+        </details>
+      </div>
+
+      <div className="mt-5 space-y-3 text-sm text-muted-foreground">
         <Presence>
           {busy ? (
             <m.div
               key="recording-metadata-grant"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
               className="flex items-center gap-2 text-foreground"
               variants={controlFeedbackVariants}
               initial="initial"
               animate="animate"
               exit="exit"
             >
-              <Loader2 className="size-4 animate-spin" />
-              Recording metadata grant
+              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+              Connecting
             </m.div>
           ) : null}
         </Presence>
+        <Button
+          type="button"
+          className="min-h-11 w-full sm:w-auto"
+          aria-label={canEnable ? actionLabel : `${actionLabel}: ${pack.name}`}
+          disabled={!canEnable}
+          onClick={onEnable}
+        >
+          {busy ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
+          {actionLabel}
+        </Button>
       </div>
     </StaggerItem>
   );
+}
+
+function actionLabelForPack(
+  pack: ContextPack,
+  matchedSourceCount: number,
+  enabled: boolean,
+  busy: boolean,
+) {
+  if (busy) {
+    return "Enabling...";
+  }
+
+  if (enabled) {
+    return pack.availability === "intent-only" ? "Intent recorded" : "Enabled";
+  }
+
+  if (pack.availability === "disabled") {
+    return "Unavailable";
+  }
+
+  if (matchedSourceCount === 0) {
+    return "Find sources first";
+  }
+
+  return `Enable ${pack.name}`;
 }
 
 function statusForPack(pack: ContextPack, matchedSourceCount: number, enabled: boolean) {

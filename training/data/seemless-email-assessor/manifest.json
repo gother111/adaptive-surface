@@ -1,0 +1,18 @@
+{
+  "schema": "seemless.email_assessment_dataset.v1",
+  "generatedAt": "2026-07-11T10:26:01.208Z",
+  "syntheticOnly": true,
+  "counts": {
+    "train": 5000,
+    "valid": 750,
+    "test": 1500
+  },
+  "sha256": {
+    "train": "cfbbd6f6861fb5323ce2f79e5841345b0db9fff7fc5ed4d4a24a8273372f247a",
+    "valid": "0f54b184664b39daad7effbe4c9e51e938ed607005d3db039bb788ac62c59166",
+    "test": "49387ffbb356c9cc47ff317f7e3513afbad377d169e5285dace9dd7f9f4a6e56"
+  },
+  "scenarioCount": 15,
+  "groupIsolation": true,
+  "containsRawMailData": false
+}

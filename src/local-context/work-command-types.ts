@@ -4,6 +4,7 @@ import type {
   CreateReminderRequest,
   FileSearchQuery,
   MailComposeRequest,
+  MailboxRole,
 } from "@/types/context";
 import type { RetrieveContextIntent } from "@/context-fabric/retrieve-intent";
 
@@ -14,6 +15,7 @@ export type FoundationCommandKind =
   | "show_payment_items"
   | "prepare_next_meeting"
   | "show_recent_emails"
+  | "search_mail"
   | "open_latest_email"
   | "summarize_latest_email"
   | "create_email_summary_artifact"
@@ -78,4 +80,14 @@ export interface FileCommandPayload extends FileSearchQuery {
 
 export interface RetrieveContextCommandPayload {
   intent: RetrieveContextIntent;
+}
+
+export interface MailSearchCommandPayload {
+  query?: string;
+  topic?: "job_search";
+  mailboxRoles: MailboxRole[];
+  sinceReceivedAtSeconds?: number;
+  beforeReceivedAtSeconds?: number;
+  windowLabel?: "today" | "yesterday";
+  excludeSent?: boolean;
 }

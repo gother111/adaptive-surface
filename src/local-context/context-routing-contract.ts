@@ -44,6 +44,13 @@ export function shouldRunFoundationBeforeWorkspace(
     return true;
   }
 
+  // A keyword-bearing Mail search must keep its typed query and provider
+  // execution even when the user asks for it as support to active work. The
+  // caller can still render the result as a supporting surface.
+  if (command.kind === "search_mail") {
+    return true;
+  }
+
   if (isSupportingContextRequest(text)) {
     return false;
   }
@@ -82,7 +89,7 @@ export function requestedSupportSurfaceKinds(utterance: string): Array<"calendar
   const kinds: Array<"calendar" | "mail" | "notes" | "reminders" | "files"> = [];
 
   if (/\b(calendar|schedule|events?|meetings?|availability|free slot)\b/.test(text)) kinds.push("calendar");
-  if (/\b(mail|email|emails|inbox|message|messages|thread)\b/.test(text) && !/\b(email|reply)?\s*draft\b/.test(text)) kinds.push("mail");
+  if (/\b(mail|mails|email|emails|inbox|message|messages|thread)\b/.test(text) && !/\b(email|reply)?\s*draft\b/.test(text)) kinds.push("mail");
   if (/\b(notes?|apple notes)\b/.test(text)) kinds.push("notes");
   if (/\b(reminders?|todos?)\b/.test(text)) kinds.push("reminders");
   if (/\b(files?|documents?|downloads|desktop|folder|pdfs?|markdown)\b/.test(text)) kinds.push("files");

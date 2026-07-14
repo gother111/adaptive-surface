@@ -1,5 +1,6 @@
 import { Bot, X } from "lucide-react";
-import { m, useReducedMotion } from "motion/react";
+import * as m from "motion/react-m";
+import { useReducedMotion } from "motion/react";
 import { DeviceControlPanel } from "@/components/device-control/DeviceControlPanel";
 import { Presence } from "@/components/motion/Presence";
 import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
@@ -30,7 +31,7 @@ export function DevDrawer({ open, activeSurfaceId, onOpenChange }: DevDrawerProp
       {open ? (
         <m.div
           key="dev-drawer-scrim"
-          className="fixed inset-0 z-50 bg-scrim backdrop-blur-sm"
+          className="fixed inset-0 z-50 bg-scrim"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}

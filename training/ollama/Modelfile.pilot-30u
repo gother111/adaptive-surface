@@ -1,0 +1,2 @@
+FROM /Users/pavlosamoshko/Documents/New project/artifacts/training/fused/qwen3-4b-pilot-30u
+PARAMETER num_ctx 4096

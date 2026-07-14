@@ -37,10 +37,14 @@ export function pulseSummonAttribute(root = typeof document === "undefined" ? nu
   }, SUMMON_ANIMATION_MS);
 }
 
-export function useGlobalShortcut() {
+export function useGlobalShortcut(enabled = true) {
   const toggleListeningRequested = useSurfaceStore((state) => state.toggleListeningRequested);
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
     function handleLocalShortcut(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.code === "Space") {
         event.preventDefault();
@@ -122,5 +126,5 @@ export function useGlobalShortcut() {
       });
       void cleanup.then((unregister) => unregister?.());
     };
-  }, [toggleListeningRequested]);
+  }, [enabled, toggleListeningRequested]);
 }

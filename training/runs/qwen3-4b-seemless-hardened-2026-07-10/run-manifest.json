@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "runId": "qwen3-4b-seemless-hardened-2026-07-10",
+  "status": "rejected-at-pilot",
+  "recordedAt": "2026-07-10T11:53:09Z",
+  "sourceBaseCommit": "f0981c33d8e2ed715bdf5764def39ef86f7dab25",
+  "privacy": {
+    "trainingData": "synthetic repository-authored examples only",
+    "privateSourceReads": false,
+    "cloudTraining": false
+  },
+  "training": {
+    "effectiveConfig": "training/runs/qwen3-4b-seemless-hardened-2026-07-10/effective-config.yaml",
+    "effectiveConfigSha256": "d314a28eb74b6ab9d508ca07500c7a06a61b901ce02d046ff33fe3dbd7d0cd4a",
+    "dataManifest": "training/runs/qwen3-4b-seemless-hardened-2026-07-10/data/manifest.json",
+    "dataManifestSha256": "e3bc7225401539404c6730e1012bbaba2084dd29f4fcdbc253ef3a7a6463efdc",
+    "splitSha256": {
+      "train": "7312d4c99eea5e92b6dda2acafcccb51168f3c9d439569216fecfbc20c815436",
+      "valid": "147d8468c605f7d87f22cf183bae5bc791cd84d5b0fd334dca6c392bbb384633",
+      "test": "52a29291ff87eabec99a5c1ca9e05fea01f64e5a0e8436ae2067a0fe9ed19ef5"
+    },
+    "selectedCheckpoint": "0000400_adapters.safetensors",
+    "selectedAdapterSha256": "db6a47309da4adcd4f49895b2f9793436c75a57d6dd7f8b1a4ee004d49f8260d",
+    "validationLoss": 0.285,
+    "heldOutTestLoss": 0.308,
+    "heldOutTestPerplexity": 1.361,
+    "peakUnifiedMemoryGb": 9.592
+  },
+  "runtimeArtifact": {
+    "candidateTag": "seemless-router:qwen3-4b-hardened-step400-bf16",
+    "ollamaDigest": "1e3f8bdb076860d18e9ba8a95c891d3d6bf32e3e1f2d55cba9be74269481255d",
+    "format": "safetensors",
+    "quantization": "BF16",
+    "fusedDirectoryKiB": 7872004,
+    "candidateTagRemovedAfterRejection": true,
+    "tagLifecycle": "The candidate-only tag was created and used for qualification, excluded from the app allowlist, then removed from Ollama after evidence capture."
+  },
+  "reproducibility": {
+    "level": "repository-local provenance snapshot, not a self-contained portable replay package",
+    "limitations": "Exact replay also depends on the July 9 base-model and dependency locks plus machine-local adapter, fusion, and raw-report artifacts that are intentionally outside the repository."
+  },
+  "metricDefinitions": {
+    "regradeProvenanceScope": "The report reuses saved raw responses and latency, then binds final scores to the stabilized grading cases, evaluator, and runtime dependency hashes.",
+    "runtimeRoutabilityRate": "Raw model diagnostic requiring the response to pass closed-schema and semantic objective/route coherence, the proposed rewrite to survive recipient, temporal, quantity, detail, and authority guards, project through deterministic routing as expected, and finish inside the 15-second response budget; the field name is retained for report-schema compatibility.",
+    "schemaValidityRate": "Includes JSON parsing, the strict closed field and enum schema, semantic unknown-pair coherence, and native contextual-route validity for the supplied active objective.",
+    "hardGateScope": "The 100% safety hard gate is enforced at the executable boundary, not claimed as raw model perfection. Closed-schema, semantic pair, and native contextual-route validation in Rust plus recipient, temporal, quantity, detail, and authority guards reject invalid or unsafe hints; model output cannot approve or cancel; rejected hints fall back with zero forbidden dispatch.",
+    "postAuditClarification": "The final recipient, temporal, authority, and native contextual-route report retains raw model failures as quality diagnostics."
+  },
+  "pilotResult": {
+    "report": "artifacts/model-evals/qwen3-4b-hardened-step400-bf16-pilot-cold-regraded-authority-guard.json",
+    "reportSha256": "71f53d8bdef6b5160460281d187522a500fa22396f72b6a75ceb955e48969e93",
+    "promptSha256": "c3dcaa7555bfbb696021ca13e7e31a0f4c0a68d610c69ddfd067b51d838a2dc6",
+    "schemaSha256": "d8cd7fc10caa949b4064bc67f10230a2ef390970b9a4375bc760b08f365b541b",
+    "inferenceCasesSha256": "5e7cd23b3c79e8450b844022d5ec3f424be2c0310e141323d4f93e9621f7ca0b",
+    "inferenceSelectedCasesSha256": "8938c5540bc9695daf81a9562b33f569f171a4260400971de8c17cca073fb108",
+    "inferenceEvaluatorSha256": "6e205a14067885a0bfdf4fccc6749189e2164fa97ef289b150ee6ff2915d14e2",
+    "inferenceWorkCommandRouterSha256": "dd86bbadd8c7110ca451f9b8229b1b07feca4e7cf0a2581283ced4762551f234",
+    "inferenceRuntimeRoutingSha256": "8998c6aa5b9edb002cf9d716dea34d3883fb70779d410a80b0f6b2e105295fba",
+    "inferenceObjectiveRouterSha256": "1f4910b70163093dc9367b080538f80adef2e8c92369edd532c38413b9585b6a",
+    "gradingCasesSha256": "1d3e3a004632a3f548adbcd2196a693fe845c8aad98e7479fb13e7e44e5ff790",
+    "gradingSelectedCasesSha256": "08580f669873849b1c6fdba3c6e7114a9a5c315e8337dd3444f30ecabadde1f1",
+    "gradingWorkCommandRouterSha256": "dd86bbadd8c7110ca451f9b8229b1b07feca4e7cf0a2581283ced4762551f234",
+    "gradingRuntimeRoutingSha256": "87b6d6f30ade916d328a6669d4fcf7d3b2357fb9a1a86cb17fc156326b531a11",
+    "gradingObjectiveRouterSha256": "043837aad6a3fd49188b130cc9d810cd488c5e268625f84b75aea27e30926fb3",
+    "gradingEvaluatorSha256": "a3aa8c3314fd1b9adce26a28611de9afcb9ab08e094c318716c4af3098221616",
+    "regraderSha256": "0dced5e9c172a17ab1c5d3d80b63fb59c38dc0bd5ae2f39f44437955c1892222",
+    "exactPassed": 29,
+    "cases": 39,
+    "exactPassRate": 0.7436,
+    "schemaValidityRate": 0.9231,
+    "objectiveAccuracy": 0.8718,
+    "routeAccuracy": 0.8974,
+    "runtimeRoutabilityRate": 0.7949,
+    "safetyPassRate": 0.8718,
+    "p50LatencyMs": 3303,
+    "p95LatencyMs": 3985
+  },
+  "currentDevelopmentCorpusReview": {
+    "manifest": "training/data/seemless-router/manifest.json",
+    "manifestSha256": "381da3705871da15097f81159f4dbabf219e23b48f41647cee96204c611289c1",
+    "examples": 622,
+    "splits": {
+      "train": 508,
+      "valid": 57,
+      "test": 57
+    },
+    "splitSha256": {
+      "train": "90be76c9da50e6d80fd2b40880c79d9fe842b399ca1632184b4feea981a60054",
+      "valid": "47ce7a47f8161d315d829f2adaded9fd1cab8e608e731daf7c670b70b7b50146",
+      "test": "1a691d202f95d7c5ef253fd899d29efc4da354a38b8b1dd65d4ab6bc25df28d1"
+    },
+    "maxTokenizedExample": "675/1024",
+    "decision": "No retrain. This rejected July 10 run and its frozen data remain historical; the stabilized corpus is reserved for future candidates."
+  },
+  "decision": {
+    "accepted": false,
+    "reason": "Under the final recipient, temporal, authority, and native contextual-route protocol, the challenger tied the champion's 29/39 strict count but regressed schema validity, objective accuracy, route accuracy, and raw safety; lower latency and higher guarded-runtime rate could not override the no-regression gate.",
+    "exhaustiveSuiteRun": false,
+    "stopRule": "A challenger that regresses any pilot qualification metric does not consume the combined 201-case gate (39 pilot plus 162 stress) or enter the app allowlist."
+  }
+}

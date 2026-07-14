@@ -1,6 +1,8 @@
 import { X } from "lucide-react";
-import { m, useReducedMotion } from "motion/react";
+import * as m from "motion/react-m";
+import { useReducedMotion } from "motion/react";
 import { Presence } from "@/components/motion/Presence";
+import { FRAME_BUDGET_MS, TARGET_FRAME_RATE, useFrameBudgetMonitor } from "@/components/motion/frame-budget";
 import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -34,6 +36,7 @@ export function DebugHUD() {
   const reducedMotion = useReducedMotion() === true;
   const panelWillChange = useJustInTimeWillChange(reducedMotion ? "opacity" : "transform, opacity");
   const localExpandVariants = getMotionPresetVariants("local-expand");
+  const frameBudget = useFrameBudgetMonitor(open);
   const relevantContextObjects = relevantContextObjectIds
     .map((id) => workObjects[id])
     .filter(Boolean)
@@ -64,6 +67,26 @@ export function DebugHUD() {
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-4 p-4 text-xs">
+          <DebugBlock title="Motion frame budget">
+            <div className="flex items-center justify-between gap-3">
+              <span>{TARGET_FRAME_RATE} fps target · {FRAME_BUDGET_MS.toFixed(2)} ms/frame</span>
+              <span className={frameBudget.status === "smooth" ? "text-success" : frameBudget.status === "strained" ? "text-warning" : "text-muted-foreground"}>
+                {frameBudget.status}
+              </span>
+            </div>
+            {frameBudget.status === "paused" ? (
+              <div className="mt-2 text-muted-foreground">Bring this window to the foreground to sample cadence.</div>
+            ) : frameBudget.status === "sampling" ? (
+              <div className="mt-2 text-muted-foreground">Sampling the visible render loop…</div>
+            ) : (
+              <div className="mt-2 grid grid-cols-3 gap-2 text-muted-foreground">
+                <span>{Math.round(frameBudget.fps)} fps</span>
+                <span>p95 {frameBudget.p95FrameMs.toFixed(1)} ms</span>
+                <span>{frameBudget.longFrameCount} long frames</span>
+              </div>
+            )}
+          </DebugBlock>
+
           <DebugBlock title="Intent">
             <div>{activeIntent?.title ?? "None"}</div>
             <div className="text-muted-foreground">confidence: {activeIntent ? `${Math.round(activeIntent.confidence * 100)}%` : "n/a"}</div>

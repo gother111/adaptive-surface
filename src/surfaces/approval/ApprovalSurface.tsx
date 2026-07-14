@@ -38,10 +38,10 @@ export function ApprovalSurface({ config }: ApprovalSurfaceProps) {
         ))}
       </StaggerGroup>
 
-      <div className="m3-legacy-hero p-5 text-sm leading-6 text-muted-foreground">
+      <p className="surface-row p-4 text-sm leading-6 text-muted-foreground">
         Write actions stay disabled until the app can show the exact action, target, permission
         status, and rollback path for review.
-      </div>
+      </p>
     </div>
   );
 }

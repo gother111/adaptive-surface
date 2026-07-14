@@ -1,14 +1,15 @@
-import { useState, type ReactNode } from "react";
-import { m } from "motion/react";
+import { useId, useState, type ReactNode } from "react";
+import * as m from "motion/react-m";
 import {
   ChevronDown,
   GitBranch,
-  Info,
   SearchCheck,
+  X,
 } from "lucide-react";
 import { Presence } from "@/components/motion/Presence";
 import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/motion/presets";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   groupEvidenceByKind,
@@ -19,39 +20,17 @@ import {
 } from "@/surfaces/search/search-view-model";
 
 interface EvidenceDrawerProps {
-  result: SearchResultViewModel | null;
+  result: SearchResultViewModel;
   planSteps: SearchPlanStepViewModel[];
+  onClose: () => void;
 }
 
-export function EvidenceDrawer({ result, planSteps }: EvidenceDrawerProps) {
-  const [evidenceOpen, setEvidenceOpen] = useState(true);
-  const [planOpen, setPlanOpen] = useState(true);
+export const SEARCH_EVIDENCE_DRAWER_ID = "search-evidence-drawer";
+const SEARCH_EVIDENCE_DRAWER_TITLE_ID = `${SEARCH_EVIDENCE_DRAWER_ID}-title`;
+
+export function EvidenceDrawer({ result, planSteps, onClose }: EvidenceDrawerProps) {
   const contentUpdateVariants = getMotionPresetVariants("content-update");
   const drawerWillChange = useJustInTimeWillChange("opacity");
-
-  if (!result) {
-    return (
-      <Presence mode="wait">
-        <m.aside
-          key="empty"
-          layout
-          className="m3-side-sheet flex h-full min-h-[320px] flex-col justify-center p-5 text-sm leading-6 text-muted-foreground"
-          variants={contentUpdateVariants}
-          initial="initial"
-          animate="animate"
-          exit="exit"
-          style={{ willChange: drawerWillChange.willChange }}
-          onAnimationStart={drawerWillChange.onAnimationStart}
-          onAnimationComplete={drawerWillChange.onAnimationComplete}
-        >
-          <div className="mb-3 flex size-10 items-center justify-center rounded-md border border-border-subtle bg-surface-2 text-primary">
-            <Info className="size-4" />
-          </div>
-          Select a result to inspect why it appeared and which retrieval plan step found it.
-        </m.aside>
-      </Presence>
-    );
-  }
 
   const evidenceGroups = groupEvidenceByKind(result.evidence);
 
@@ -59,6 +38,8 @@ export function EvidenceDrawer({ result, planSteps }: EvidenceDrawerProps) {
     <Presence mode="wait">
       <m.aside
         key={result.id}
+        id={SEARCH_EVIDENCE_DRAWER_ID}
+        aria-labelledby={SEARCH_EVIDENCE_DRAWER_TITLE_ID}
         layout
         className="m3-side-sheet flex h-full min-h-[420px] flex-col overflow-hidden"
         variants={contentUpdateVariants}
@@ -69,17 +50,30 @@ export function EvidenceDrawer({ result, planSteps }: EvidenceDrawerProps) {
         onAnimationStart={drawerWillChange.onAnimationStart}
         onAnimationComplete={drawerWillChange.onAnimationComplete}
       >
-        <div className="border-b border-border-subtle px-4 py-3">
-          <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">Evidence</p>
-          <h3 className="mt-1 truncate text-sm font-semibold">{result.title}</h3>
+        <div className="flex items-start justify-between gap-3 border-b border-border-subtle px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">Evidence</p>
+            <h3 id={SEARCH_EVIDENCE_DRAWER_TITLE_ID} className="mt-1 truncate text-sm font-semibold">
+              {result.title}
+            </h3>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="-mr-2 -mt-1"
+            aria-label="Close evidence"
+            onClick={onClose}
+          >
+            <X />
+          </Button>
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto p-4">
           <EvidenceDisclosure
+            key={`${result.id}-evidence`}
             icon={<SearchCheck className="size-4 text-primary" />}
             title="Why this result?"
-            open={evidenceOpen}
-            onToggle={() => setEvidenceOpen((open) => !open)}
           >
             <div className="space-y-3">
               {evidenceGroups.length ? (
@@ -93,11 +87,10 @@ export function EvidenceDrawer({ result, planSteps }: EvidenceDrawerProps) {
           </EvidenceDisclosure>
 
           <EvidenceDisclosure
+            key={`${result.id}-plan`}
             className="mt-4"
             icon={<GitBranch className="size-4 text-primary" />}
             title="Retrieval plan"
-            open={planOpen}
-            onToggle={() => setPlanOpen((open) => !open)}
           >
             <div className="space-y-2">
               {planSteps.length ? (
@@ -134,17 +127,15 @@ function EvidenceDisclosure({
   children,
   className,
   icon,
-  onToggle,
-  open,
   title,
 }: {
   children: ReactNode;
   className?: string;
   icon: ReactNode;
-  onToggle: () => void;
-  open: boolean;
   title: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const contentId = useId();
   const localExpandVariants = getMotionPresetVariants("local-expand");
   const contentWillChange = useJustInTimeWillChange("transform, opacity");
 
@@ -152,15 +143,17 @@ function EvidenceDisclosure({
     <m.section layout className={cn("m3-filled-card p-3", className)}>
       <button
         type="button"
-        className="flex w-full items-center justify-between gap-3 text-left text-sm font-semibold"
+        className="flex min-h-11 w-full items-center justify-between gap-3 text-left text-sm font-semibold"
         aria-expanded={open}
-        onClick={onToggle}
+        aria-controls={contentId}
+        onClick={() => setOpen((current) => !current)}
       >
         <span className="flex min-w-0 items-center gap-2">
           {icon}
           <span>{title}</span>
         </span>
         <ChevronDown
+          aria-hidden="true"
           className={cn(
             "size-4 shrink-0 text-muted-foreground motion-structural",
             open ? "rotate-180" : undefined,
@@ -172,6 +165,7 @@ function EvidenceDisclosure({
         {open ? (
           <m.div
             key="content"
+            id={contentId}
             layout
             className="mt-3"
             variants={localExpandVariants}

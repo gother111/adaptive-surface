@@ -1,4 +1,5 @@
-import { m, useReducedMotion } from "motion/react";
+import * as m from "motion/react-m";
+import { useReducedMotion } from "motion/react";
 import type { HTMLMotionProps } from "motion/react";
 import {
   createMotionTransition,

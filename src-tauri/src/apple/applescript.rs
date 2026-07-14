@@ -54,6 +54,8 @@ pub fn run_osascript_with_timeout(script: &str, timeout: Duration) -> Result<Str
 pub fn is_application_running(app_name: &str) -> bool {
     Command::new("/usr/bin/pgrep")
         .args(["-x", app_name])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
         .map(|status| status.success())
         .unwrap_or(false)

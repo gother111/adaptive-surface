@@ -96,7 +96,7 @@ describe("browser companion capture normalization", () => {
   });
 
   it("rejects browser-internal, file, and extension pages", () => {
-    for (const url of ["chrome://extensions", "about:blank", "file:///Users/pavlo/notes.txt", "chrome-extension://id/page.html"]) {
+    for (const url of ["chrome://extensions", "about:blank", "file:///fixture-home/notes.txt", "chrome-extension://id/page.html"]) {
       expect(normalizeCapture({ ...fullCapture(), url }, CAPTURED_AT)).toBeNull();
     }
   });

@@ -1,6 +1,8 @@
 use super::authorization::authorize_for_dispatch;
 use super::contracts::*;
-use super::data_guard::redact_sensitive_diagnostic;
+use super::data_guard::{
+    redact_sensitive_diagnostic, scrub_artifact_for_persistence, scrub_event_for_persistence,
+};
 use super::executors::{ExecutorOutcome, ExecutorRegistry};
 use super::journal::{epoch_ms, RuntimeJournal};
 use super::repository::RequestStatusUpdate;
@@ -760,14 +762,16 @@ impl TaskScheduler {
                 .get(&run.session_id)
                 .map(|snapshot| snapshot.pending_approvals.clone())
                 .unwrap_or_default();
+            let persisted_artifact = scrub_artifact_for_persistence(&artifact);
+            let persisted_event = scrub_event_for_persistence(&event);
             store.save_snapshot(
                 run.session_id.clone(),
                 Some(run.objective_id.clone()),
                 None,
                 run.plan_revision,
-                vec![artifact],
+                vec![persisted_artifact],
                 pending_approvals,
-                std::slice::from_ref(&event),
+                std::slice::from_ref(&persisted_event),
                 None,
             )?;
             event
