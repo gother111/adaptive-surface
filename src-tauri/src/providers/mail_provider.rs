@@ -3,21 +3,49 @@ use crate::apple::applescript::{
     FIELD_SEPARATOR,
 };
 use crate::apple::models::{
-    AppleMailMessage, AppleMailMessageDetail, MailBodyFetchItemV1, MailBodyFetchRequestV1,
-    MailBodyFetchResponseV1, MailBodyStatus, MailQuery, MailScanCoverageV1,
-    MailScanCursorV1, MailScanMessageV1, MailScanPageV1, MailScanRequestV1,
-    MailboxRole, MailboxScanCoverageV1,
+    AccountRoleCoverageStatusV1, AccountRoleScanCoverageV1, AppleMailMessage,
+    AppleMailMessageDetail, MailBodyFetchItemV1, MailBodyFetchRequestV1,
+    MailBodyFetchResponseV1, MailBodyStatus, MailIdentityStatusV1, MailQuery,
+    MailScanCoverageV1, MailScanCursorV1, MailScanMessageV1, MailScanPageV1,
+    MailScanRequestV1, MailScanSchemaCapabilitiesV1, MailboxRole,
+    MailboxScanCoverageV1,
 };
 use crate::providers::provider_status::{ProviderError, ProviderErrorKind, ProviderStatus};
 use mail_parser::MessageParser;
 use serde::Serialize;
-use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::hash::{Hash, Hasher};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const PROVIDER_NAME: &str = "EnvelopeIndexProvider";
+const FNV1A_64_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
+const FNV1A_64_PRIME: u64 = 0x100000001b3;
+const MAX_EMLX_RAW_BYTES: u64 = 8 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug)]
+struct MailIndexCapabilities {
+    conversation_identity_available: bool,
+    exact_duplicate_identity_available: bool,
+    mailbox_source_fallback_available: bool,
+}
+
+impl From<MailIndexCapabilities> for MailScanSchemaCapabilitiesV1 {
+    fn from(value: MailIndexCapabilities) -> Self {
+        Self {
+            conversation_identity_available: value.conversation_identity_available,
+            exact_duplicate_identity_available: value.exact_duplicate_identity_available,
+            mailbox_source_fallback_available: value.mailbox_source_fallback_available,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct AccountIdentity {
+    id: String,
+    status: MailIdentityStatusV1,
+}
 
 pub fn status() -> ProviderStatus {
     let diagnostics = mail_metadata_diagnostics();
@@ -168,6 +196,7 @@ fn scan_page_from_index(
     mail_root: Option<&Path>,
     request: MailScanRequestV1,
 ) -> Result<MailScanPageV1, String> {
+    let capabilities = probe_mail_index_schema(index_path)?;
     let subject_sender_keyword = normalize_subject_sender_keyword(request.subject_sender_keyword.clone())?;
     let applied_since_received_at_seconds = request.since_received_at_seconds;
     let applied_before_received_at_seconds = request.before_received_at_seconds;
@@ -203,12 +232,18 @@ fn scan_page_from_index(
     let scope_where = format!(
         "m.deleted=0 and ({role_expression}) in ({roles_sql}){since_clause}{before_clause}{subject_sender_clause}"
     );
-    let scope_fingerprint = stable_id(&[
-        "mail-scan-scope-v1",
+    let capability_scope = format!(
+        "conversation:{}|global:{}|source:{}",
+        capabilities.conversation_identity_available,
+        capabilities.exact_duplicate_identity_available,
+        capabilities.mailbox_source_fallback_available,
+    );
+    let scope_fingerprint = namespaced_id("scope", "mail-scan-scope-v2", &[
         &roles_sql,
         &since_scope,
         &before_scope,
         subject_sender_keyword.as_deref().unwrap_or(""),
+        &capability_scope,
     ]);
     let (upper_received_at_seconds, upper_row_id) = match request.cursor.as_ref() {
         Some(cursor) => validate_scan_cursor(cursor, &scope_fingerprint)?,
@@ -233,10 +268,26 @@ fn scan_page_from_index(
         ),
         None => String::new(),
     };
+    let mailbox_source_expression = if capabilities.mailbox_source_fallback_available {
+        "coalesce(mb.source,'')"
+    } else {
+        "''"
+    };
+    let conversation_expression = if capabilities.conversation_identity_available {
+        "coalesce(m.conversation_id,0)"
+    } else {
+        "0"
+    };
+    let exact_duplicate_expression = if capabilities.exact_duplicate_identity_available {
+        "coalesce(m.global_message_id,0)"
+    } else {
+        "0"
+    };
     let query = format!(
         "select m.ROWID, coalesce(m.message_id,''), coalesce(s.subject,''), coalesce(a.address,''), \
          coalesce(m.date_received,0), datetime(m.date_received, 'unixepoch'), coalesce(m.read,0), \
-         coalesce(mb.url,''), ({role_expression}), coalesce(sm.summary,'') \
+         coalesce(mb.url,''), ({role_expression}), coalesce(sm.summary,''), coalesce(mb.ROWID,0), \
+         {mailbox_source_expression}, {conversation_expression}, {exact_duplicate_expression} \
          from messages m \
          left join subjects s on s.ROWID=m.subject \
          left join addresses a on a.ROWID=m.sender \
@@ -274,6 +325,16 @@ fn scan_page_from_index(
         let file_id = row_id.to_string();
         let mailbox_url = row.get(7).cloned().unwrap_or_default();
         let mailbox_role = parse_mailbox_role(row.get(8).map(String::as_str).unwrap_or("other"));
+        let mailbox_row_id = parse_i64(row.get(10), "mailbox row id")?;
+        let mailbox_source = parse_optional_i64(row.get(11), "mailbox source")?;
+        let conversation_id = parse_i64(row.get(12), "conversation id")?;
+        let global_message_id = parse_i64(row.get(13), "global message id")?;
+        let account_identity = account_identity(&mailbox_url, mailbox_source, mailbox_row_id);
+        let (thread_id, thread_identity_status) = thread_identity(
+            row_id,
+            conversation_id,
+            capabilities.conversation_identity_available,
+        );
         let (body, body_status, body_error_code) = if !include_bodies {
             (None, MailBodyStatus::NotRequested, None)
         } else {
@@ -285,12 +346,18 @@ fn scan_page_from_index(
         };
         let id = format!("mail-sqlite-row-{row_id}");
         messages.push(MailScanMessageV1 {
-            thread_id: id.clone(),
             id,
-            account_id: "local-apple-mail".to_string(),
-            mailbox_id: stable_id(&["mailbox", &mailbox_url]),
+            thread_id,
+            thread_identity_status,
+            account_id: account_identity.id,
+            account_identity_status: account_identity.status,
+            mailbox_id: namespaced_id("mailbox", "mail-mailbox-v1", &[&mailbox_url]),
             mailbox_label: mailbox_label(&mailbox_url, mailbox_role),
             mailbox_role,
+            exact_duplicate_group_id: exact_duplicate_group_id(
+                global_message_id,
+                capabilities.exact_duplicate_identity_available,
+            ),
             subject: row.get(2).filter(|value| !value.is_empty()).cloned().unwrap_or_else(|| "(No subject)".to_string()),
             sender: row.get(3).cloned().unwrap_or_default(),
             preview: optional_field(row.get(9)),
@@ -306,7 +373,14 @@ fn scan_page_from_index(
     let coverage_scope_where = format!(
         "{scope_where} and coalesce(m.date_received,0)<={upper_received_at_seconds} and m.ROWID<={upper_row_id}"
     );
-    let coverage = load_scan_coverage(index_path, &coverage_scope_where, &role_expression, &messages)?;
+    let coverage = load_scan_coverage(
+        index_path,
+        &coverage_scope_where,
+        &role_expression,
+        &requested_roles,
+        capabilities,
+        &messages,
+    )?;
     let next_cursor = if has_more {
         messages.last().map(|message| MailScanCursorV1 {
             upper_received_at_seconds,
@@ -320,8 +394,7 @@ fn scan_page_from_index(
     };
     Ok(MailScanPageV1 {
         schema: "seemless.mail_scan.v1".to_string(),
-        scan_id: stable_id(&[
-            "mail-scan-v1",
+        scan_id: namespaced_id("scan", "mail-scan-v2", &[
             &scope_fingerprint,
             &upper_received_at_seconds.to_string(),
             &upper_row_id.to_string(),
@@ -336,6 +409,7 @@ fn scan_page_from_index(
         complete: !has_more,
         messages,
         coverage,
+        schema_capabilities: capabilities.into(),
         raw_mail_content_persisted: false,
         writes_to_mailbox: false,
         applied_subject_sender_keyword: subject_sender_keyword,
@@ -475,7 +549,7 @@ fn find_emlx_body(message_id: &str) -> Option<String> {
     let home = std::env::var("HOME").ok()?;
     let mail_dir = PathBuf::from(home).join("Library/Mail");
     find_file_named(&mail_dir, &format!("{message_id}.emlx"), 0)
-        .and_then(|path| fs::read(path).ok())
+        .and_then(|path| read_emlx_file_bounded(&path).ok())
         .and_then(|contents| extract_emlx_body(&contents).ok())
 }
 
@@ -597,15 +671,100 @@ fn sqlite_utf8_text_literal(value: &str) -> String {
 }
 
 fn mailbox_role_sql(column: &str) -> String {
+    let inbox = mailbox_terminal_alias_sql(
+        column,
+        &["inbox", "inbox.mbox", "inkorg", "inkorg.mbox"],
+    );
+    let junk = mailbox_terminal_alias_sql(
+        column,
+        &[
+            "junk",
+            "junk.mbox",
+            "spam",
+            "spam.mbox",
+            "junk%20e-mail",
+            "junk%20e-mail.mbox",
+            "junk%20email",
+            "junk%20email.mbox",
+            "junk email",
+            "junk email.mbox",
+            "skr%c3%a4ppost",
+            "skr%c3%a4ppost.mbox",
+            "skräppost",
+            "skräppost.mbox",
+        ],
+    );
+    let trash = mailbox_terminal_alias_sql(
+        column,
+        &[
+            "trash",
+            "trash.mbox",
+            "deleted%20messages",
+            "deleted%20messages.mbox",
+            "deleted messages",
+            "deleted messages.mbox",
+            "deleted%20items",
+            "deleted%20items.mbox",
+            "deleted items",
+            "deleted items.mbox",
+            "bin",
+            "bin.mbox",
+            "papperskorg",
+            "papperskorg.mbox",
+        ],
+    );
+    let archive = mailbox_terminal_alias_sql(
+        column,
+        &[
+            "archive",
+            "archive.mbox",
+            "all%20mail",
+            "all%20mail.mbox",
+            "all mail",
+            "all mail.mbox",
+            "arkiv",
+            "arkiv.mbox",
+        ],
+    );
+    let sent = mailbox_terminal_alias_sql(
+        column,
+        &[
+            "sent",
+            "sent.mbox",
+            "sent%20messages",
+            "sent%20messages.mbox",
+            "sent messages",
+            "sent messages.mbox",
+            "skickat",
+            "skickat.mbox",
+        ],
+    );
     format!(
         "case \
-         when lower({column}) like '%junk%' or lower({column}) like '%spam%' then 'junk' \
-         when lower({column}) like '%trash%' or lower({column}) like '%deleted%messages%' or lower({column}) like '%/bin%' then 'trash' \
-         when lower({column}) like '%inbox%' then 'inbox' \
-         when lower({column}) like '%archive%' or lower({column}) like '%all%mail%' then 'archive' \
-         when lower({column}) like '%sent%' then 'sent' \
+         when {junk} then 'junk' \
+         when {trash} then 'trash' \
+         when {inbox} then 'inbox' \
+         when {archive} then 'archive' \
+         when {sent} then 'sent' \
          else 'other' end"
     )
+}
+
+fn mailbox_terminal_alias_sql(column: &str, aliases: &[&str]) -> String {
+    let normalized = format!("lower(rtrim(coalesce({column},''), '/'))");
+    aliases
+        .iter()
+        .map(|alias| {
+            let terminal = format!("/{alias}");
+            format!(
+                "({normalized}='{}' or substr({normalized},-{})='{}')",
+                alias,
+                terminal.chars().count(),
+                terminal,
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" or ")
 }
 
 fn parse_mailbox_role(value: &str) -> MailboxRole {
@@ -620,7 +779,12 @@ fn parse_mailbox_role(value: &str) -> MailboxRole {
 }
 
 fn mailbox_label(url: &str, role: MailboxRole) -> String {
-    let candidate = url
+    let mailbox_path = url
+        .trim()
+        .split_once("://")
+        .and_then(|(_, remainder)| remainder.split_once('/').map(|(_, path)| path))
+        .unwrap_or("");
+    let candidate = mailbox_path
         .trim_end_matches('/')
         .rsplit('/')
         .next()
@@ -661,6 +825,167 @@ fn parse_i64(value: Option<&String>, label: &str) -> Result<i64, String> {
         .map_err(|_| format!("sqlite_query_failed: {label} was not an integer"))
 }
 
+fn parse_optional_i64(value: Option<&String>, label: &str) -> Result<Option<i64>, String> {
+    let value = value.map(String::as_str).unwrap_or("").trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    value
+        .parse::<i64>()
+        .map(Some)
+        .map_err(|_| format!("sqlite_query_failed: {label} was not an integer"))
+}
+
+fn probe_mail_index_schema(index_path: &Path) -> Result<MailIndexCapabilities, String> {
+    let messages = table_columns(index_path, "messages")?;
+    let mailboxes = table_columns(index_path, "mailboxes")?;
+    let subjects = table_columns(index_path, "subjects")?;
+    let addresses = table_columns(index_path, "addresses")?;
+    let summaries = table_columns(index_path, "summaries")?;
+
+    require_columns(
+        "messages",
+        &messages,
+        &[
+            "rowid",
+            "message_id",
+            "subject",
+            "sender",
+            "date_received",
+            "read",
+            "mailbox",
+            "deleted",
+            "summary",
+        ],
+    )?;
+    require_columns("mailboxes", &mailboxes, &["rowid", "url"])?;
+    require_columns("subjects", &subjects, &["rowid", "subject"])?;
+    require_columns("addresses", &addresses, &["rowid", "address"])?;
+    require_columns("summaries", &summaries, &["rowid", "summary"])?;
+
+    Ok(MailIndexCapabilities {
+        conversation_identity_available: messages.contains("conversation_id"),
+        exact_duplicate_identity_available: messages.contains("global_message_id"),
+        mailbox_source_fallback_available: mailboxes.contains("source"),
+    })
+}
+
+fn table_columns(index_path: &Path, table: &str) -> Result<HashSet<String>, String> {
+    let rows = run_sqlite_rows(index_path, &format!("pragma table_info('{table}');"))?;
+    if rows.is_empty() {
+        return Err(format!(
+            "mail_schema_unsupported: required table {table} is missing"
+        ));
+    }
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| row.get(1).map(|column| column.to_ascii_lowercase()))
+        .collect())
+}
+
+fn require_columns(
+    table: &str,
+    available: &HashSet<String>,
+    required: &[&str],
+) -> Result<(), String> {
+    let missing = required
+        .iter()
+        .filter(|column| !available.contains(**column))
+        .copied()
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "mail_schema_unsupported: required columns missing from {table}: {}",
+            missing.join(",")
+        ))
+    }
+}
+
+fn account_identity(
+    mailbox_url: &str,
+    mailbox_source: Option<i64>,
+    mailbox_row_id: i64,
+) -> AccountIdentity {
+    if let Some(locator) = account_locator(mailbox_url) {
+        return AccountIdentity {
+            id: namespaced_id("account", "mail-account-v1", &[&locator]),
+            status: MailIdentityStatusV1::Stable,
+        };
+    }
+    if let Some(source) = mailbox_source {
+        return AccountIdentity {
+            id: namespaced_id(
+                "account",
+                "mail-account-source-fallback-v1",
+                &[&source.to_string()],
+            ),
+            status: MailIdentityStatusV1::Degraded,
+        };
+    }
+    AccountIdentity {
+        id: namespaced_id(
+            "account",
+            "mail-account-mailbox-fallback-v1",
+            &[&mailbox_row_id.to_string()],
+        ),
+        status: MailIdentityStatusV1::Degraded,
+    }
+}
+
+fn account_locator(mailbox_url: &str) -> Option<String> {
+    let (scheme, remainder) = mailbox_url.trim().split_once("://")?;
+    let authority = remainder.split('/').next()?.trim();
+    let scheme = scheme.trim();
+    if scheme.is_empty() || authority.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}://{}",
+        scheme.to_ascii_lowercase(),
+        authority.to_ascii_lowercase()
+    ))
+}
+
+fn thread_identity(
+    message_row_id: i64,
+    conversation_id: i64,
+    conversation_identity_available: bool,
+) -> (String, MailIdentityStatusV1) {
+    if conversation_identity_available && conversation_id > 0 {
+        return (
+            namespaced_id(
+                "thread",
+                "mail-conversation-v1",
+                &[&conversation_id.to_string()],
+            ),
+            MailIdentityStatusV1::Stable,
+        );
+    }
+    (
+        namespaced_id(
+            "thread",
+            "mail-message-thread-fallback-v1",
+            &[&message_row_id.to_string()],
+        ),
+        MailIdentityStatusV1::Degraded,
+    )
+}
+
+fn exact_duplicate_group_id(
+    global_message_id: i64,
+    exact_duplicate_identity_available: bool,
+) -> Option<String> {
+    (exact_duplicate_identity_available && global_message_id > 0).then(|| {
+        namespaced_id(
+            "duplicate",
+            "mail-exact-duplicate-v1",
+            &[&global_message_id.to_string()],
+        )
+    })
+}
+
 fn run_sqlite_rows(index_path: &Path, query: &str) -> Result<Vec<Vec<String>>, String> {
     let output = Command::new("/usr/bin/sqlite3")
         .arg("-readonly")
@@ -688,30 +1013,121 @@ fn load_scan_coverage(
     index_path: &Path,
     scope_where: &str,
     role_expression: &str,
+    requested_roles: &[MailboxRole],
+    capabilities: MailIndexCapabilities,
     messages: &[MailScanMessageV1],
 ) -> Result<MailScanCoverageV1, String> {
+    #[derive(Clone)]
+    struct InventoryMailbox {
+        mailbox_id: String,
+        account_id: String,
+        account_identity_status: MailIdentityStatusV1,
+        mailbox_label: String,
+        mailbox_role: MailboxRole,
+        discovered_in_scope: usize,
+    }
+
+    let mailbox_source_expression = if capabilities.mailbox_source_fallback_available {
+        "coalesce(mb.source,'')"
+    } else {
+        "''"
+    };
     let query = format!(
-        "select coalesce(mb.url,''), ({role_expression}), count(*) \
-         from messages m \
-         left join subjects s on s.ROWID=m.subject \
-         left join addresses a on a.ROWID=m.sender \
-         left join mailboxes mb on mb.ROWID=m.mailbox \
-         where {scope_where} group by mb.url, ({role_expression}) order by ({role_expression}), mb.url;"
+        "with scoped_counts as ( \
+           select m.mailbox as mailbox_row_id, count(m.ROWID) as discovered \
+           from messages m \
+           left join subjects s on s.ROWID=m.subject \
+           left join addresses a on a.ROWID=m.sender \
+           left join mailboxes mb on mb.ROWID=m.mailbox \
+           where {scope_where} group by m.mailbox \
+         ) \
+         select coalesce(mb.ROWID,0), coalesce(mb.url,''), {mailbox_source_expression}, \
+                ({role_expression}), coalesce(sc.discovered,0) \
+         from mailboxes mb \
+         left join scoped_counts sc on sc.mailbox_row_id=mb.ROWID \
+         order by ({role_expression}), mb.url;"
     );
-    let mailboxes = run_sqlite_rows(index_path, &query)?
+    let inventory = run_sqlite_rows(index_path, &query)?
         .into_iter()
         .map(|row| {
-            let url = row.first().cloned().unwrap_or_default();
-            let mailbox_role = parse_mailbox_role(row.get(1).map(String::as_str).unwrap_or("other"));
-            Ok(MailboxScanCoverageV1 {
-                mailbox_id: stable_id(&["mailbox", &url]),
-                account_id: "local-apple-mail".to_string(),
+            let mailbox_row_id = parse_i64(row.first(), "coverage mailbox row id")?;
+            let url = row.get(1).cloned().unwrap_or_default();
+            let mailbox_source = parse_optional_i64(row.get(2), "coverage mailbox source")?;
+            let mailbox_role = parse_mailbox_role(row.get(3).map(String::as_str).unwrap_or("other"));
+            let account_identity = account_identity(&url, mailbox_source, mailbox_row_id);
+            Ok(InventoryMailbox {
+                mailbox_id: namespaced_id("mailbox", "mail-mailbox-v1", &[&url]),
+                account_id: account_identity.id,
+                account_identity_status: account_identity.status,
                 mailbox_label: mailbox_label(&url, mailbox_role),
                 mailbox_role,
-                discovered_in_scope: parse_i64(row.get(2), "mailbox count")? as usize,
+                discovered_in_scope: usize::try_from(parse_i64(row.get(4), "mailbox count")?)
+                    .map_err(|_| "sqlite_query_failed: mailbox count was negative".to_string())?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+
+    let mut accounts = BTreeMap::<String, MailIdentityStatusV1>::new();
+    for mailbox in &inventory {
+        accounts
+            .entry(mailbox.account_id.clone())
+            .and_modify(|status| {
+                if mailbox.account_identity_status == MailIdentityStatusV1::Degraded {
+                    *status = MailIdentityStatusV1::Degraded;
+                }
+            })
+            .or_insert(mailbox.account_identity_status);
+    }
+
+    let mailboxes = inventory
+        .iter()
+        .filter(|mailbox| requested_roles.contains(&mailbox.mailbox_role))
+        .map(|mailbox| MailboxScanCoverageV1 {
+            mailbox_id: mailbox.mailbox_id.clone(),
+            account_id: mailbox.account_id.clone(),
+            account_identity_status: mailbox.account_identity_status,
+            mailbox_label: mailbox.mailbox_label.clone(),
+            mailbox_role: mailbox.mailbox_role,
+            discovered_in_scope: mailbox.discovered_in_scope,
+        })
+        .collect::<Vec<_>>();
+
+    let mut account_roles = Vec::with_capacity(accounts.len() * requested_roles.len());
+    for (account_id, account_identity_status) in accounts {
+        for mailbox_role in requested_roles {
+            let matching = inventory
+                .iter()
+                .filter(|mailbox| {
+                    mailbox.account_id == account_id && mailbox.mailbox_role == *mailbox_role
+                })
+                .collect::<Vec<_>>();
+            let discovered_in_scope = matching
+                .iter()
+                .map(|mailbox| mailbox.discovered_in_scope)
+                .sum();
+            let status = if matching.is_empty() {
+                AccountRoleCoverageStatusV1::RoleNotDiscovered
+            } else if discovered_in_scope == 0 {
+                AccountRoleCoverageStatusV1::PresentZero
+            } else {
+                AccountRoleCoverageStatusV1::PresentWithMessages
+            };
+            let mut mailbox_ids = matching
+                .into_iter()
+                .map(|mailbox| mailbox.mailbox_id.clone())
+                .collect::<Vec<_>>();
+            mailbox_ids.sort();
+            account_roles.push(AccountRoleScanCoverageV1 {
+                account_id: account_id.clone(),
+                account_identity_status,
+                mailbox_role: *mailbox_role,
+                status,
+                mailbox_ids,
+                discovered_in_scope,
+            });
+        }
+    }
+
     Ok(MailScanCoverageV1 {
         discovered_in_scope: mailboxes.iter().map(|mailbox| mailbox.discovered_in_scope).sum(),
         returned_this_page: messages.len(),
@@ -724,6 +1140,7 @@ fn load_scan_coverage(
             .filter(|message| message.body_status == MailBodyStatus::Unavailable)
             .count(),
         mailboxes,
+        account_roles,
     })
 }
 
@@ -754,8 +1171,7 @@ fn collect_emlx_bodies(
                 (name.strip_suffix(".emlx"), false)
             };
             if let Some(id) = id.filter(|id| ids.contains(*id)) {
-                let body = fs::read(&path)
-                    .map_err(|_| "emlx_unreadable".to_string())
+                let body = read_emlx_file_bounded(&path)
                     .and_then(|contents| extract_emlx_body(&contents));
                 if partial {
                     if !bodies.get(id).is_some_and(Result::is_ok) {
@@ -770,6 +1186,22 @@ fn collect_emlx_bodies(
             return;
         }
     }
+}
+
+fn read_emlx_file_bounded(path: &Path) -> Result<Vec<u8>, String> {
+    let metadata = fs::metadata(path).map_err(|_| "emlx_unreadable".to_string())?;
+    if metadata.len() > MAX_EMLX_RAW_BYTES {
+        return Err("emlx_too_large".to_string());
+    }
+    let file = fs::File::open(path).map_err(|_| "emlx_unreadable".to_string())?;
+    let mut contents = Vec::with_capacity(metadata.len() as usize);
+    file.take(MAX_EMLX_RAW_BYTES + 1)
+        .read_to_end(&mut contents)
+        .map_err(|_| "emlx_unreadable".to_string())?;
+    if contents.len() as u64 > MAX_EMLX_RAW_BYTES {
+        return Err("emlx_too_large".to_string());
+    }
+    Ok(contents)
 }
 
 fn extract_emlx_body(contents: &[u8]) -> Result<String, String> {
@@ -893,14 +1325,13 @@ pub fn mail_metadata_diagnostics() -> MailMetadataDiagnostics {
     let mut v_folders = entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|value| value.to_str())
-                .map(|name| name.starts_with('V'))
-                .unwrap_or(false)
-        })
+        .filter(|path| mail_store_version(path).is_some())
         .collect::<Vec<PathBuf>>();
-    v_folders.sort();
+    v_folders.sort_by(|left, right| {
+        mail_store_version(left)
+            .cmp(&mail_store_version(right))
+            .then_with(|| left.cmp(right))
+    });
     diagnostics.v_folders = v_folders.iter().map(|path| path.display().to_string()).collect();
 
     diagnostics.mail_data_folders = v_folders
@@ -935,6 +1366,14 @@ pub fn mail_metadata_diagnostics() -> MailMetadataDiagnostics {
     diagnostics
 }
 
+fn mail_store_version(path: &Path) -> Option<u64> {
+    path.file_name()
+        .and_then(|value| value.to_str())
+        .and_then(|name| name.strip_prefix('V'))
+        .filter(|version| !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|version| version.parse().ok())
+}
+
 pub fn is_full_disk_access_error(message: &str) -> bool {
     let lower = message.to_lowercase();
     lower.contains("operation not permitted")
@@ -958,7 +1397,13 @@ fn parse_mail_rows(rows: Vec<Vec<String>>, limit: usize) -> Result<Vec<AppleMail
                 return None;
             }
 
-            let id = native_id.unwrap_or_else(|| stable_id(&[&mailbox, &subject, &sender, received_at.as_deref().unwrap_or("")]));
+            let id = native_id.unwrap_or_else(|| {
+                namespaced_id(
+                    "fallback-message",
+                    "mail-applescript-fallback-message-v1",
+                    &[&mailbox, &subject, &sender, received_at.as_deref().unwrap_or("")],
+                )
+            });
 
             Some(AppleMailMessage {
                 id,
@@ -1060,16 +1505,37 @@ return outputText
     )
 }
 
-fn stable_id(parts: &[&str]) -> String {
-    let mut hasher = DefaultHasher::new();
-    parts.hash(&mut hasher);
-    format!("mail-{:x}", hasher.finish())
+fn namespaced_id(prefix: &str, namespace: &str, parts: &[&str]) -> String {
+    let mut hash = FNV1A_64_OFFSET_BASIS;
+    fnv1a_write_field(&mut hash, namespace.as_bytes());
+    for part in parts {
+        fnv1a_write_field(&mut hash, part.as_bytes());
+    }
+    format!("mail-{prefix}-{hash:016x}")
+}
+
+fn fnv1a_write_field(hash: &mut u64, value: &[u8]) {
+    for byte in (value.len() as u64).to_le_bytes().iter().chain(value) {
+        *hash ^= u64::from(*byte);
+        *hash = hash.wrapping_mul(FNV1A_64_PRIME);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use rusqlite::Connection;
+
+    fn temporary_test_root(label: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "seemless-mail-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ))
+    }
 
     #[test]
     fn classifies_operation_not_permitted_as_full_disk_access_missing() {
@@ -1088,12 +1554,306 @@ mod tests {
     #[test]
     fn mailbox_roles_cover_inbox_junk_and_trash_variants() {
         let expression = mailbox_role_sql("url");
-        assert!(expression.contains("junk"));
-        assert!(expression.contains("spam"));
-        assert!(expression.contains("deleted%messages"));
+        let connection = Connection::open_in_memory().expect("test database");
+        let classify = |url: &str| {
+            connection
+                .query_row(
+                    &format!("select {expression} from (select ?1 as url)"),
+                    [url],
+                    |row| row.get::<_, String>(0),
+                )
+                .expect("classify mailbox URL")
+        };
+        assert_eq!(classify("imap://account/INBOX.mbox"), "inbox");
+        assert_eq!(classify("imap://account/Inkorg.mbox"), "inbox");
+        assert_eq!(classify("imap://account/Junk.mbox"), "junk");
+        assert_eq!(classify("imap://account/Spam"), "junk");
+        assert_eq!(classify("imap://account/Junk%20Email.mbox"), "junk");
+        assert_eq!(classify("imap://account/Skr%C3%A4ppost.mbox"), "junk");
+        assert_eq!(classify("imap://account/Skräppost.mbox"), "junk");
+        assert_eq!(classify("imap://account/Trash.mbox"), "trash");
+        assert_eq!(classify("imap://account/Deleted%20Messages.mbox"), "trash");
+        assert_eq!(classify("imap://account/Deleted%20Items.mbox"), "trash");
+        assert_eq!(classify("imap://account/Papperskorg.mbox"), "trash");
+        assert_eq!(classify("imap://account/Archive/Junk%20receipts.mbox"), "other");
+        assert_eq!(classify("imap://account/inbox-backup.mbox"), "other");
         assert_eq!(parse_mailbox_role("inbox"), MailboxRole::Inbox);
         assert_eq!(parse_mailbox_role("junk"), MailboxRole::Junk);
         assert_eq!(parse_mailbox_role("trash"), MailboxRole::Trash);
+    }
+
+    #[test]
+    fn namespaced_ids_use_a_fixed_fnv1a_contract() {
+        let account = namespaced_id(
+            "account",
+            "mail-account-v1",
+            &["imap://account-a"],
+        );
+
+        assert_eq!(account, "mail-account-303a59f6362342cd");
+        assert_eq!(
+            account,
+            namespaced_id(
+                "account",
+                "mail-account-v1",
+                &["imap://account-a"],
+            )
+        );
+        assert_ne!(
+            account,
+            namespaced_id(
+                "account",
+                "mail-account-v2",
+                &["imap://account-a"],
+            )
+        );
+        assert_ne!(
+            account,
+            namespaced_id(
+                "account",
+                "mail-account-v1",
+                &["imap://account-b"],
+            )
+        );
+    }
+
+    #[test]
+    fn account_identity_uses_only_scheme_and_authority_with_degraded_fallbacks() {
+        let inbox = account_identity("imap://private-account/INBOX.mbox", None, 1);
+        let junk = account_identity("IMAP://PRIVATE-ACCOUNT/Junk.mbox", Some(41), 2);
+        let another = account_identity("imap://another-account/INBOX.mbox", Some(41), 3);
+        let source_fallback = account_identity("malformed-mailbox", Some(41), 4);
+        let same_source_fallback = account_identity("another-malformed-mailbox", Some(41), 5);
+        let mailbox_fallback = account_identity("malformed-mailbox", None, 6);
+
+        assert_eq!(inbox.id, junk.id);
+        assert_eq!(inbox.status, MailIdentityStatusV1::Stable);
+        assert_eq!(junk.status, MailIdentityStatusV1::Stable);
+        assert_ne!(inbox.id, another.id);
+        assert!(!inbox.id.contains("private-account"));
+        assert_eq!(source_fallback.id, same_source_fallback.id);
+        assert_eq!(source_fallback.status, MailIdentityStatusV1::Degraded);
+        assert_eq!(mailbox_fallback.status, MailIdentityStatusV1::Degraded);
+        assert_ne!(source_fallback.id, mailbox_fallback.id);
+        assert_eq!(
+            mailbox_label("private-account-INBOX.mbox", MailboxRole::Inbox),
+            "Inbox"
+        );
+        assert_eq!(
+            mailbox_label("imap://private-account/INBOX.mbox", MailboxRole::Inbox),
+            "INBOX"
+        );
+    }
+
+    #[test]
+    fn identity_helpers_group_conversations_and_exact_copies_without_merging_fallbacks() {
+        let (first_thread, first_status) = thread_identity(10, 900, true);
+        let (second_thread, second_status) = thread_identity(11, 900, true);
+        let (fallback_one, fallback_one_status) = thread_identity(10, 0, true);
+        let (fallback_two, fallback_two_status) = thread_identity(11, 0, false);
+
+        assert_eq!(first_thread, second_thread);
+        assert_eq!(first_status, MailIdentityStatusV1::Stable);
+        assert_eq!(second_status, MailIdentityStatusV1::Stable);
+        assert_ne!(fallback_one, fallback_two);
+        assert_eq!(fallback_one_status, MailIdentityStatusV1::Degraded);
+        assert_eq!(fallback_two_status, MailIdentityStatusV1::Degraded);
+        assert_eq!(
+            exact_duplicate_group_id(700, true),
+            exact_duplicate_group_id(700, true)
+        );
+        assert_ne!(
+            exact_duplicate_group_id(700, true),
+            exact_duplicate_group_id(701, true)
+        );
+        assert_eq!(exact_duplicate_group_id(0, true), None);
+        assert_eq!(exact_duplicate_group_id(700, false), None);
+    }
+
+    #[test]
+    fn mail_store_versions_are_compared_numerically() {
+        let mut versions = vec![
+            PathBuf::from("/tmp/V9"),
+            PathBuf::from("/tmp/V11"),
+            PathBuf::from("/tmp/V10"),
+        ];
+        versions.sort_by(|left, right| {
+            mail_store_version(left)
+                .cmp(&mail_store_version(right))
+                .then_with(|| left.cmp(right))
+        });
+
+        assert_eq!(mail_store_version(Path::new("/tmp/V10")), Some(10));
+        assert_eq!(mail_store_version(Path::new("/tmp/Versions")), None);
+        assert_eq!(
+            versions
+                .last()
+                .and_then(|path| path.file_name())
+                .and_then(|name| name.to_str()),
+            Some("V11")
+        );
+    }
+
+    #[test]
+    fn schema_probe_degrades_optional_identity_columns_and_rejects_missing_base_columns() {
+        let root = temporary_test_root("schema-probe");
+        fs::create_dir_all(&root).expect("create schema fixture root");
+        let index_path = root.join("Envelope Index");
+        let connection = Connection::open(&index_path).expect("open schema fixture");
+        connection
+            .execute_batch(
+                "create table subjects (ROWID integer primary key, subject text); \
+                 create table addresses (ROWID integer primary key, address text); \
+                 create table mailboxes (ROWID integer primary key, url text); \
+                 create table summaries (ROWID integer primary key, summary text); \
+                 create table messages (ROWID integer primary key, message_id integer, subject integer, sender integer, date_received integer, read integer, mailbox integer, deleted integer, summary integer);",
+            )
+            .expect("create schema fixture");
+
+        let capabilities = probe_mail_index_schema(&index_path).expect("probe optional schema");
+        assert!(!capabilities.conversation_identity_available);
+        assert!(!capabilities.exact_duplicate_identity_available);
+        assert!(!capabilities.mailbox_source_fallback_available);
+
+        connection
+            .execute_batch("alter table summaries rename to summaries_complete; create table summaries (ROWID integer primary key);")
+            .expect("remove required summary column");
+        let error = probe_mail_index_schema(&index_path).expect_err("missing required column");
+        assert_eq!(
+            error,
+            "mail_schema_unsupported: required columns missing from summaries: summary"
+        );
+
+        drop(connection);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn scan_uses_real_identity_and_preserves_zero_and_missing_account_roles() {
+        let root = temporary_test_root("identity-coverage");
+        fs::create_dir_all(&root).expect("create identity fixture root");
+        let index_path = root.join("Envelope Index");
+        let connection = Connection::open(&index_path).expect("open identity fixture");
+        connection
+            .execute_batch(
+                "create table subjects (ROWID integer primary key, subject text); \
+                 create table addresses (ROWID integer primary key, address text); \
+                 create table mailboxes (ROWID integer primary key, url text, source integer); \
+                 create table summaries (ROWID integer primary key, summary text); \
+                 create table messages (ROWID integer primary key, message_id integer, global_message_id integer, subject integer, sender integer, date_received integer, read integer, mailbox integer, deleted integer, summary integer, conversation_id integer); \
+                 insert into subjects values (1, 'First'), (2, 'Second'), (3, 'Deleted'), (4, 'Old'); \
+                 insert into addresses values (1, 'sender@example.test'); \
+                 insert into mailboxes values \
+                   (1, 'imap://account-a/INBOX.mbox', 11), \
+                   (2, 'imap://account-a/Junk.mbox', null), \
+                   (3, 'imap://account-a/Deleted Messages.mbox', 11), \
+                   (4, 'imap://account-b/INBOX.mbox', 22), \
+                   (5, 'imap://account-b/Deleted Messages.mbox', null), \
+                   (6, 'INBOX.mbox', 33); \
+                 insert into messages values \
+                   (11, 101, 900, 1, 1, 300, 0, 1, 0, null, 500), \
+                   (12, 102, 900, 1, 1, 300, 0, 3, 0, null, 500), \
+                   (13, 103, 901, 2, 1, 200, 0, 4, 0, null, 501), \
+                   (14, 104, 902, 3, 1, 250, 0, 2, 1, null, 502), \
+                   (15, 105, 903, 4, 1, 50, 0, 5, 0, null, 503), \
+                   (16, 106, 904, 2, 1, 150, 0, 6, 0, null, 0);",
+            )
+            .expect("seed identity fixture");
+
+        let page = scan_page_from_index(
+            &index_path,
+            None,
+            MailScanRequestV1 {
+                mailbox_roles: Some(vec![
+                    MailboxRole::Inbox,
+                    MailboxRole::Junk,
+                    MailboxRole::Trash,
+                ]),
+                page_size: Some(100),
+                since_received_at_seconds: Some(100),
+                before_received_at_seconds: Some(400),
+                ..MailScanRequestV1::default()
+            },
+        )
+        .expect("identity-aware scan");
+
+        assert!(page.complete);
+        assert_eq!(page.messages.len(), 4);
+        assert_eq!(page.coverage.discovered_in_scope, 4);
+        assert_eq!(page.coverage.mailboxes.len(), 6);
+        assert_eq!(page.coverage.account_roles.len(), 9);
+        assert!(page.schema_capabilities.conversation_identity_available);
+        assert!(page.schema_capabilities.exact_duplicate_identity_available);
+        assert!(page.schema_capabilities.mailbox_source_fallback_available);
+
+        let duplicate_messages = page
+            .messages
+            .iter()
+            .filter(|message| message.exact_duplicate_group_id == page.messages[0].exact_duplicate_group_id)
+            .collect::<Vec<_>>();
+        assert_eq!(duplicate_messages.len(), 2);
+        assert_eq!(duplicate_messages[0].thread_id, duplicate_messages[1].thread_id);
+        assert!(duplicate_messages.iter().all(|message| {
+            message.thread_identity_status == MailIdentityStatusV1::Stable
+                && message.account_identity_status == MailIdentityStatusV1::Stable
+        }));
+        let degraded_message = page
+            .messages
+            .iter()
+            .find(|message| message.account_identity_status == MailIdentityStatusV1::Degraded)
+            .expect("degraded account fallback remains visible");
+        assert_eq!(
+            degraded_message.thread_identity_status,
+            MailIdentityStatusV1::Degraded
+        );
+        assert_eq!(degraded_message.mailbox_label, "Inbox");
+
+        let account_a = account_identity("imap://account-a/INBOX.mbox", Some(11), 1).id;
+        let account_b = account_identity("imap://account-b/INBOX.mbox", Some(22), 4).id;
+        let account_a_junk = page
+            .coverage
+            .account_roles
+            .iter()
+            .find(|item| item.account_id == account_a && item.mailbox_role == MailboxRole::Junk)
+            .expect("account A Junk coverage");
+        assert_eq!(account_a_junk.status, AccountRoleCoverageStatusV1::PresentZero);
+        assert_eq!(account_a_junk.discovered_in_scope, 0);
+        assert_eq!(account_a_junk.mailbox_ids.len(), 1);
+
+        let account_b_junk = page
+            .coverage
+            .account_roles
+            .iter()
+            .find(|item| item.account_id == account_b && item.mailbox_role == MailboxRole::Junk)
+            .expect("account B missing Junk coverage");
+        assert_eq!(
+            account_b_junk.status,
+            AccountRoleCoverageStatusV1::RoleNotDiscovered
+        );
+        assert!(account_b_junk.mailbox_ids.is_empty());
+
+        let account_b_trash = page
+            .coverage
+            .account_roles
+            .iter()
+            .find(|item| item.account_id == account_b && item.mailbox_role == MailboxRole::Trash)
+            .expect("account B Trash coverage");
+        assert_eq!(
+            account_b_trash.status,
+            AccountRoleCoverageStatusV1::PresentZero
+        );
+
+        let serialized = serde_json::to_string(&page).expect("serialize scan page");
+        assert!(!serialized.contains("imap://account-a"));
+        assert!(!serialized.contains("imap://account-b"));
+        assert!(!serialized.contains("private-account-c"));
+        assert!(serialized.contains("accountIdentityStatus"));
+        assert!(serialized.contains("threadIdentityStatus"));
+        assert!(serialized.contains("exactDuplicateGroupId"));
+        assert!(serialized.contains("accountRoles"));
+
+        drop(connection);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1104,6 +1864,20 @@ mod tests {
             extract_emlx_body(emlx).as_deref(),
             Ok("Please reply by Friday.")
         );
+    }
+
+    #[test]
+    fn emlx_reader_rejects_oversized_raw_messages_before_parsing() {
+        let root = temporary_test_root("oversized-emlx");
+        fs::create_dir_all(&root).expect("create fixture root");
+        let path = root.join("oversized.emlx");
+        let file = fs::File::create(&path).expect("create oversized fixture");
+        file.set_len(MAX_EMLX_RAW_BYTES + 1)
+            .expect("size oversized fixture");
+
+        assert_eq!(read_emlx_file_bounded(&path).unwrap_err(), "emlx_too_large");
+
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1159,6 +1933,18 @@ mod tests {
         assert_eq!(first.coverage.discovered_in_scope, 3);
         assert_eq!(first.messages.len(), 2);
         assert!(!first.complete);
+        assert!(!first.schema_capabilities.conversation_identity_available);
+        assert!(!first.schema_capabilities.exact_duplicate_identity_available);
+        assert!(!first.schema_capabilities.mailbox_source_fallback_available);
+        assert!(first.messages.iter().all(|message| {
+            message.thread_identity_status == MailIdentityStatusV1::Degraded
+                && message.account_identity_status == MailIdentityStatusV1::Stable
+                && message.exact_duplicate_group_id.is_none()
+        }));
+        assert_eq!(first.coverage.account_roles.len(), 3);
+        assert!(first.coverage.account_roles.iter().all(|item| {
+            item.status == AccountRoleCoverageStatusV1::PresentWithMessages
+        }));
         assert_eq!(first.messages[0].mailbox_role, MailboxRole::Inbox);
         assert_eq!(first.messages[0].body_status, MailBodyStatus::Available);
         assert_eq!(
@@ -1355,6 +2141,16 @@ mod tests {
         .expect("literal injection-like query");
         assert_eq!(injection.coverage.discovered_in_scope, 0);
         assert!(injection.messages.is_empty());
+        assert_eq!(injection.coverage.mailboxes.len(), 1);
+        assert_eq!(injection.coverage.mailboxes[0].discovered_in_scope, 0);
+        assert!(injection.coverage.account_roles.iter().any(|item| {
+            item.mailbox_role == MailboxRole::Inbox
+                && item.status == AccountRoleCoverageStatusV1::PresentZero
+        }));
+        assert!(injection.coverage.account_roles.iter().any(|item| {
+            item.mailbox_role == MailboxRole::Junk
+                && item.status == AccountRoleCoverageStatusV1::RoleNotDiscovered
+        }));
 
         let apostrophe = scan_page_from_index(
             &index_path,

@@ -8,6 +8,7 @@ import {
   DatabaseZap,
   Eye,
   FolderCog,
+  History,
   Images,
   KeyRound,
   Mail,
@@ -57,13 +58,17 @@ import {
   type SemanticLayerStatus,
 } from "@/context-fabric/types";
 import {
+  getAppleAppBridgeGateStatus,
   loadAppleContextBundle,
   loadExternalAuthRequirements,
   loadLocalContextPreview,
+  subscribeAppleAppBridgeGateStatus,
+  type AppleAppBridgeGateStatus,
 } from "@/lib/context-api";
 import { isTauriRuntime } from "@/lib/tauri";
 import { createLatestRequestGuard } from "@/lib/latest-request-guard";
 import { productErrorMessage } from "@/lib/product-feedback";
+import { useContextCapsulePersistenceLifecycle } from "@/context-capsules/tauri-lifecycle";
 import {
   LOCAL_INTELLIGENCE_PRESETS,
   isSelectableRoutingModelId,
@@ -142,6 +147,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const refreshLocalModelStatus = useSurfaceStore((state) => state.refreshLocalModelStatus);
   const voiceProvider = useSurfaceStore((state) => state.voiceProvider);
   const voiceError = useSurfaceStore((state) => state.voiceError);
+  const savedContext = useContextCapsulePersistenceLifecycle();
   const desktopRuntime = isTauriRuntime();
   const reducedMotion = useReducedMotion() === true;
   const presetSelectionTransition = useMemo(() => createMotionTransition("local-expand"), []);
@@ -162,6 +168,9 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const [applePreview, setApplePreview] = useState<AppleContextBundle | null>(null);
   const [appleState, setAppleState] = useState<LoadState>("idle");
   const [appleError, setAppleError] = useState<string | null>(null);
+  const [appleGateStatus, setAppleGateStatus] = useState<AppleAppBridgeGateStatus>(
+    getAppleAppBridgeGateStatus,
+  );
 
   const [authRequirements, setAuthRequirements] = useState<ExternalAuthRequirement[]>([]);
   const [authState, setAuthState] = useState<LoadState>("idle");
@@ -197,6 +206,8 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const [semanticModelAction, setSemanticModelAction] = useState(false);
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>("essentials");
   const [pendingContextTarget, setPendingContextTarget] = useState<SourceHealthSettingsTargetId | null>(null);
+  const [savedContextClearConfirmationOpen, setSavedContextClearConfirmationOpen] = useState(false);
+  const [savedContextClearState, setSavedContextClearState] = useState<LoadState>("idle");
 
   useEffect(() => {
     localPreviewRequests.invalidate();
@@ -229,6 +240,10 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     }
   }, [settings.appleScriptEnabled]);
 
+  useEffect(() => subscribeAppleAppBridgeGateStatus((status) => {
+    setAppleGateStatus({ ...status });
+  }), []);
+
   useEffect(() => {
     if (typeof window === "undefined") {
       return;
@@ -251,7 +266,10 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
 
     const animationFrame = window.requestAnimationFrame(() => {
       const target = document.getElementById(pendingContextTarget);
-      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      target?.scrollIntoView({
+        behavior: reducedMotion ? "auto" : "smooth",
+        block: "start",
+      });
       if (target instanceof HTMLElement) {
         target.focus({ preventScroll: true });
       }
@@ -262,7 +280,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
     });
 
     return () => window.cancelAnimationFrame(animationFrame);
-  }, [activeCategory, pendingContextTarget]);
+  }, [activeCategory, pendingContextTarget, reducedMotion]);
 
   function jumpToContextSourceTarget(targetId: SourceHealthSettingsTargetId) {
     if (typeof window !== "undefined") {
@@ -302,6 +320,13 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
       setLocalState("error");
       setLocalError(productErrorMessage("settings: local context", error, "Local context could not be loaded. Try again."));
     }
+  }
+
+  async function clearAllSavedContext() {
+    setSavedContextClearState("loading");
+    const cleared = await savedContext.clearCapsules();
+    setSavedContextClearConfirmationOpen(false);
+    setSavedContextClearState(cleared ? "success" : "error");
   }
 
   async function refreshApplePreview() {
@@ -719,7 +744,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
             </div>
             <p className="mt-3 text-sm leading-6 text-muted-foreground" role="status" aria-live="polite">
               {modelRouting.localModel?.message ??
-                "Ollama powers intent refinement and drafting fully on this Mac. This 32 GB setup recommends qwen3.5:27b."}
+                "Ollama powers intent refinement and drafting through the configured server. Mail-content calls require loopback, bypass proxies, and reject redirects, but Adaptive Surface cannot authenticate the listener or verify whether it retains content. This 32 GB setup recommends qwen3.5:27b."}
             </p>
             <fieldset className="mt-4 space-y-3" aria-describedby="local-intelligence-preset-help">
               <legend className="text-sm font-medium">Runtime preset</legend>
@@ -945,7 +970,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
           />
           <SettingToggle
             label="Apple app bridge"
-            description="Required for local read-only Calendar, Notes, and Mail previews through a narrow allowlisted bridge."
+            description="Required for local read-only Calendar, Notes, and Mail previews through a narrow allowlisted bridge. Enabling it also authorizes bounded Mail excerpts to be sent to the user-configured loopback Ollama listener for local classification. Treat that listener as a trusted local recipient: Adaptive Surface cannot authenticate it or verify whether it retains content."
             checked={settings.appleScriptEnabled}
             onCheckedChange={(checked) => {
               updateSettings({ appleScriptEnabled: checked });
@@ -956,6 +981,96 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
               }
             }}
           />
+          {desktopRuntime && appleGateStatus.pending ? (
+            <p
+              className={`mt-3 text-xs leading-5 ${
+                appleGateStatus.syncError ? "text-destructive" : "text-muted-foreground"
+              }`}
+              role={appleGateStatus.syncError ? "alert" : "status"}
+            >
+              {appleGateStatus.syncError
+                ? "Native Apple bridge synchronization failed. Apple reads and saved-context recovery remain blocked while Seemless retries."
+                : "Synchronizing the native Apple bridge. Apple reads and saved-context recovery remain blocked until acknowledgement."}
+            </p>
+          ) : null}
+          </section>
+
+          <section className="surface-panel p-5">
+            <div className="flex items-center gap-3">
+              <History className="size-5 text-primary" />
+              <h4 className="text-sm font-semibold">Saved context</h4>
+            </div>
+            <p className="mt-3 text-sm leading-6 text-muted-foreground">
+              Seemless keeps up to eight encrypted semantic recovery capsules for seven days.
+              Exact surface content, transcripts, message bodies, recipients, and file paths are
+              not stored in the durable capsule.
+            </p>
+            <p className="mt-2 text-xs leading-5 text-muted-foreground" role="status">
+              {savedContext.recovery.headers.length > 0
+                ? `${savedContext.recovery.headers.length} encrypted saved ${
+                    savedContext.recovery.headers.length === 1 ? "context" : "contexts"
+                  } currently available.`
+                : savedContext.enabled
+                  ? "No encrypted saved context is currently available."
+                  : "Saved-context management is available in the native desktop app."}
+            </p>
+            {savedContextClearConfirmationOpen ? (
+              <div
+                className="surface-subpanel mt-4 p-4"
+                role="group"
+                aria-labelledby="settings-clear-saved-context-consequence"
+              >
+                <p id="settings-clear-saved-context-consequence" className="text-sm font-medium">
+                  Remove every saved context from Seemless and delete its current local app key?
+                </p>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                  This cannot be undone in this installation. Your active workspace is not deleted.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={savedContextClearState === "loading"}
+                    onClick={() => void clearAllSavedContext()}
+                  >
+                    {savedContextClearState === "loading" ? "Clearing…" : "Confirm clear"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={savedContextClearState === "loading"}
+                    onClick={() => setSavedContextClearConfirmationOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-4"
+                disabled={!desktopRuntime || !savedContext.enabled}
+                onClick={() => {
+                  setSavedContextClearState("idle");
+                  setSavedContextClearConfirmationOpen(true);
+                }}
+              >
+                Clear all saved context
+              </Button>
+            )}
+            {savedContextClearState === "success" ? (
+              <p className="mt-3 text-xs leading-5 text-muted-foreground" role="status">
+                Saved context was removed from this installation and its current app key was deleted.
+                The active workspace remains open.
+              </p>
+            ) : savedContextClearState === "error" ? (
+              <p className="mt-3 text-xs leading-5 text-destructive" role="alert">
+                Saved-context removal could not be confirmed. Retry to verify this installation's state.
+              </p>
+            ) : null}
           </section>
 
           <section className="surface-panel p-5">

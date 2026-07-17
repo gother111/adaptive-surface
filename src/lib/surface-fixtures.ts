@@ -2,6 +2,7 @@ import type { SurfaceConfig, SurfaceMeta } from "@/types/surface";
 import {
   BadgeCheck,
   BrainCircuit,
+  ChartNoAxesCombined,
   ClipboardCheck,
   FileText,
   Map as MapIcon,
@@ -43,6 +44,13 @@ export const surfaceMetas: SurfaceMeta[] = [
     title: "Context Map",
     description: "Review detected context sources and enable metadata packs.",
     icon: MapIcon,
+  },
+  {
+    id: "visualization-toolbox",
+    kind: "visualization_toolbox",
+    title: "Visualization Toolbox",
+    description: "Maps, charts, diagrams, and figures in responsive typed renderers.",
+    icon: ChartNoAxesCombined,
   },
   {
     id: "settings",
@@ -148,6 +156,13 @@ export const initialSurfaces: SurfaceConfig[] = [
     title: "Context Readiness Map",
     subtitle: "Choose metadata-first context packs for detected local sources.",
     streamStatus: "idle",
+  },
+  {
+    id: "visualization-toolbox",
+    kind: "visualization_toolbox",
+    title: "Visualization Toolbox",
+    subtitle: "Code-native maps, charts, diagrams, and figures prepared for future adaptive surfaces.",
+    streamStatus: "complete",
   },
   {
     id: "settings",

@@ -19,6 +19,7 @@ export type ObjectiveKind =
   | "create_decision_brief"
   | "create_status_report"
   | "compare_options"
+  | "compare_mail_action_groups"
   | "quick_note"
   | "unknown";
 

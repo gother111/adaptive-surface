@@ -17,10 +17,27 @@ import {
 } from "@/lib/context-api";
 import { analyzeEmailMessage } from "@/local-context/email-analysis";
 import { mergeCapabilityDiagnostics } from "@/local-context/capability-registry";
+import {
+  CAPABILITY_EXCEPTION_DASHBOARD_SURFACE_PROP,
+  createCapabilityExceptionDashboard,
+} from "@/local-context/capability-exception-dashboard";
 import { runMailTopicSearch, type MailTopicSearchOutcome } from "@/local-context/mail-topic-search";
+import {
+  validateMailSearchPageContract,
+  type MailSearchScanContract,
+} from "@/local-context/mail-scan-contract";
 import { contextRetrieve } from "@/context-fabric/fabric-api";
 import type { RetrieveContextIntent } from "@/context-fabric/retrieve-intent";
 import type { FoundationCommand, FoundationCommandMemory, PendingApproval } from "@/local-context/work-command-types";
+import {
+  isCurrentApprovalPresentationAcknowledgement,
+  type ApprovalPresentationExecutionContext,
+} from "@/local-context/approval-presentation-acknowledgement";
+import {
+  createPendingApprovalBinding,
+  isCurrentPendingApprovalPreview,
+  staleApprovalPreviewPatches,
+} from "@/local-context/approval-binding";
 import { assignWorkspaceLayout, shouldCommandBecomePrimary } from "@/workspace/layout/workspace-layout-engine";
 import type { AppleCalendarEvent, AppleMailMessage, AppleNotePreview, AppleReminder, FileSearchQuery, MailboxRole, MailScanCursorV1, MailScanMessageV1, MailScanPageV1 } from "@/types/context";
 import type { CompiledRetrieval, RankedResult } from "@/context-fabric/types";
@@ -40,6 +57,12 @@ export interface FoundationCommandExecutionPolicy {
   appleAppBridgeEnabled: boolean;
   /** The user-selected local generation model used for bounded semantic review. */
   generationModelId?: string | null;
+  /**
+   * Ephemeral proof that the exact pending preview was mounted in the accepted
+   * immediate Action Dock for this workspace generation. Omission is
+   * intentionally fail-closed for approval execution.
+   */
+  approvalPresentation?: ApprovalPresentationExecutionContext | null;
 }
 
 const APPLE_APP_READ_COMMANDS = new Set<FoundationCommand["kind"]>([
@@ -89,7 +112,7 @@ export async function runFoundationCommand(
   }
 
   if (command.kind === "approve_pending_action") {
-    return approvePendingAction(command, session, memory);
+    return approvePendingAction(command, session, memory, executionPolicy.approvalPresentation);
   }
 
   if (command.kind === "cancel_pending_action") {
@@ -112,6 +135,28 @@ export async function runFoundationCommand(
     };
   }
 
+  if (command.kind === "clarify_voice_referent") {
+    const prompt = typeof command.payload.prompt === "string"
+      ? command.payload.prompt
+      : "Which visible action should I review?";
+    return {
+      memory,
+      patches: surfacePatches(session, command.surfaceKind, {
+        title: "Clarification needed",
+        status: "available",
+        command: command.utterance,
+        adapter: command.adapter,
+        summary: prompt,
+        detail: {
+          reasonCode: command.payload.reasonCode ?? "ambiguous_voice_referent",
+          externalWrite: false,
+          writesToDisk: false,
+          actionExecuted: false,
+        },
+      }, command.utterance, command.layoutPreference),
+    };
+  }
+
   if (isAppleAppReadCommand(command) && !executionPolicy.appleAppBridgeEnabled) {
     return result(session, command, memory, appleAppBridgeOptInProps(command));
   }
@@ -121,14 +166,19 @@ export async function runFoundationCommand(
       case "show_capability_status": {
         const diagnostics = await withTimeout(loadCapabilityDiagnostics(), command.adapter);
         const capabilities = mergeCapabilityDiagnostics(diagnostics);
-        return result(session, command, memory, {
+        const exceptionDashboard = createCapabilityExceptionDashboard(diagnostics);
+        const capabilityStatusProps = {
           title: "Capability status",
-          status: "available",
+          status: "available" as const,
           command: command.utterance,
           adapter: command.adapter,
           summary: "Real local capability diagnostics. Google connectors are configuration-only.",
           items: capabilities.map((capability) => ({ ...capability })),
-        });
+          ...(exceptionDashboard === null
+            ? {}
+            : { [CAPABILITY_EXCEPTION_DASHBOARD_SURFACE_PROP]: exceptionDashboard }),
+        };
+        return result(session, command, memory, capabilityStatusProps);
       }
       case "show_scaffolded_connector_status": {
         const connectorId = String(command.payload.connectorId ?? "unknown");
@@ -288,10 +338,6 @@ export async function runFoundationCommand(
             beforeReceivedAtSeconds,
           );
           discoveredMatches = scanContract.discoveredInScope;
-          if (page.rawMailContentPersisted || page.writesToMailbox) {
-            throw new Error("mail_search_privacy_invariant_failed: The read-only Mail scan contract was violated.");
-          }
-
           for (const message of page.messages) {
             messages.set(message.id, message);
           }
@@ -1046,6 +1092,7 @@ async function approvePendingAction(
   command: FoundationCommand,
   session: WorkspaceSession,
   memory: FoundationCommandMemory,
+  approvalPresentation: ApprovalPresentationExecutionContext | null | undefined,
 ): Promise<FoundationCommandRunResult> {
   const pending = memory.pendingApproval;
   if (!pending) {
@@ -1058,6 +1105,52 @@ async function approvePendingAction(
         adapter: "approval",
         error: "There is no pending write action to approve.",
         permissionHint: "Start a create command first.",
+      }, command.utterance, command.layoutPreference),
+    };
+  }
+
+  if (!isCurrentPendingApprovalPreview(command, pending, session)) {
+    return {
+      memory: { ...memory, pendingApproval: undefined },
+      patches: [
+        ...staleApprovalPreviewPatches(pending, session),
+        ...surfacePatches(session, "command_error", {
+          title: "Approval preview is no longer current",
+          status: "adapter_error",
+          command: command.utterance,
+          adapter: "approval",
+          error: "The pending action did not match a visible, current consequence preview.",
+          permissionHint: "Review the current surface and request the action again.",
+          detail: {
+            actionExecuted: false,
+            externalWrite: false,
+            staleApprovalCleared: true,
+          },
+        }, command.utterance, command.layoutPreference),
+      ],
+    };
+  }
+
+  if (!isCurrentApprovalPresentationAcknowledgement(
+    approvalPresentation,
+    pending,
+    session,
+  )) {
+    return {
+      memory,
+      patches: surfacePatches(session, "command_error", {
+        title: "Approval review not acknowledged",
+        status: "adapter_error",
+        command: command.utterance,
+        adapter: "approval",
+        error: "The exact pending action has not been mounted in the current Action Dock.",
+        permissionHint: "Review the current consequence preview in the Action Dock, then approve again.",
+        detail: {
+          actionExecuted: false,
+          externalWrite: false,
+          presentationAcknowledged: false,
+          pendingApprovalRetained: true,
+        },
       }, command.utterance, command.layoutPreference),
     };
   }
@@ -1116,12 +1209,6 @@ function receiptReversibility(kind: PendingApproval["kind"]): string {
     case "open_mail_compose":
       return "Nothing was sent. Close the draft in Mail to discard it.";
   }
-}
-
-interface MailSearchScanContract {
-  scanId: string;
-  upperReceivedAtSeconds: number;
-  discoveredInScope: number;
 }
 
 function resolveMailSearchRoles(value: unknown): MailboxRole[] {
@@ -1188,75 +1275,6 @@ function resolveMailTopicWindowLabel(
     throw new Error("invalid_mail_topic_window: A supported topic-window label is required.");
   }
   return value;
-}
-
-function validateMailSearchPageContract(
-  page: MailScanPageV1,
-  query: string | null,
-  requestedRoles: MailboxRole[],
-  previous: MailSearchScanContract | null,
-  sinceReceivedAtSeconds: number | null = null,
-  beforeReceivedAtSeconds: number | null = null,
-): MailSearchScanContract {
-  if (page.appliedSubjectSenderKeyword !== query) {
-    throw new Error(query
-      ? "mail_search_contract_mismatch: The native provider did not confirm the requested subject/sender query."
-      : "mail_search_contract_mismatch: The native provider did not confirm the unfiltered Mail scope.");
-  }
-  if (page.appliedSinceReceivedAtSeconds !== sinceReceivedAtSeconds) {
-    throw new Error("mail_search_contract_mismatch: The native provider did not confirm the requested received-at start boundary.");
-  }
-  if (page.appliedBeforeReceivedAtSeconds !== beforeReceivedAtSeconds) {
-    throw new Error("mail_search_contract_mismatch: The native provider did not confirm the requested received-at end boundary.");
-  }
-  if (
-    sinceReceivedAtSeconds !== null
-    && page.messages.some((message) => message.receivedAtSeconds < sinceReceivedAtSeconds)
-  ) {
-    throw new Error("mail_search_scope_mismatch: The native provider returned a message outside the requested received-at window.");
-  }
-  if (
-    beforeReceivedAtSeconds !== null
-    && page.messages.some((message) => message.receivedAtSeconds >= beforeReceivedAtSeconds)
-  ) {
-    throw new Error("mail_search_scope_mismatch: The native provider returned a message outside the requested received-at window.");
-  }
-  if (!sameMailboxRoleSet(page.requestedRoles, requestedRoles)) {
-    throw new Error("mail_search_scope_mismatch: The native provider did not confirm the requested mailbox roles.");
-  }
-  const requestedRoleSet = new Set(requestedRoles);
-  if (page.messages.some((message) => !requestedRoleSet.has(message.mailboxRole))) {
-    throw new Error("mail_search_scope_mismatch: The native provider returned a message outside the requested mailbox roles.");
-  }
-  if (page.coverage.mailboxes.some((mailbox) => !requestedRoleSet.has(mailbox.mailboxRole))) {
-    throw new Error("mail_search_scope_mismatch: The native provider reported coverage outside the requested mailbox roles.");
-  }
-  if (typeof page.scanId !== "string" || !page.scanId.trim()) {
-    throw new Error("mail_search_contract_mismatch: The native provider returned an invalid scan identity.");
-  }
-  if (!Number.isSafeInteger(page.upperReceivedAtSeconds)) {
-    throw new Error("mail_search_contract_mismatch: The native provider returned an invalid search snapshot boundary.");
-  }
-  if (!Number.isSafeInteger(page.coverage?.discoveredInScope) || page.coverage.discoveredInScope < 0) {
-    throw new Error("mail_search_contract_mismatch: The native provider returned invalid search coverage.");
-  }
-
-  const current: MailSearchScanContract = {
-    scanId: page.scanId,
-    upperReceivedAtSeconds: page.upperReceivedAtSeconds,
-    discoveredInScope: page.coverage.discoveredInScope,
-  };
-  if (!previous) return current;
-  if (current.scanId !== previous.scanId) {
-    throw new Error("mail_search_pagination_drift: The Mail scan identity changed between pages.");
-  }
-  if (current.upperReceivedAtSeconds !== previous.upperReceivedAtSeconds) {
-    throw new Error("mail_search_pagination_drift: The Mail snapshot boundary changed between pages.");
-  }
-  if (current.discoveredInScope !== previous.discoveredInScope) {
-    throw new Error("mail_search_pagination_drift: The Mail result coverage changed between pages.");
-  }
-  return current;
 }
 
 interface MailTopicSearchPropsOptions {
@@ -1451,12 +1469,6 @@ function mailTopicCategoryLabel(category: MailTopicSearchOutcome["matches"][numb
   }
 }
 
-function sameMailboxRoleSet(actual: readonly MailboxRole[], expected: readonly MailboxRole[]) {
-  if (!Array.isArray(actual) || actual.length !== expected.length) return false;
-  const actualSet = new Set(actual);
-  return actualSet.size === expected.length && expected.every((role) => actualSet.has(role));
-}
-
 function describeMailboxRoleScope(roles: readonly MailboxRole[]) {
   const labels = roles.map((role) => MAILBOX_ROLE_LABELS[role]);
   if (labels.length === 1) return `in ${labels[0]}`;
@@ -1505,11 +1517,12 @@ function approvalProps(command: FoundationCommand, pendingApproval: PendingAppro
     status: "needs_approval",
     command: command.utterance,
     adapter: command.adapter,
-    summary: "Review this local write action. Say \"approve\" to run it.",
+    summary: "Review this local write action. Say \"approve\" or \"approve it\" to run exactly this preview.",
     approval: {
       actionId: pendingApproval.kind,
       label: pendingApproval.kind.replace(/_/g, " "),
       preview: { ...pendingApproval.request },
+      previewRevision: pendingApproval.previewRevision,
     },
     detail: { ...pendingApproval.request },
   };
@@ -1656,13 +1669,21 @@ function providerFailureGuidance(
 }
 
 function pendingFromCommand(command: FoundationCommand): PendingApproval {
+  const binding = createPendingApprovalBinding(
+    command.kind === "create_calendar_event"
+      ? "create_calendar_event"
+      : command.kind === "create_reminder"
+        ? "create_reminder"
+        : "create_note",
+    `foundation-${command.surfaceKind}`,
+  );
   if (command.kind === "create_calendar_event") {
-    return { kind: "create_calendar_event", request: command.payload as unknown as PendingApproval["request"], utterance: command.utterance } as PendingApproval;
+    return { ...binding, kind: "create_calendar_event", request: command.payload as unknown as PendingApproval["request"], utterance: command.utterance } as PendingApproval;
   }
   if (command.kind === "create_reminder") {
-    return { kind: "create_reminder", request: command.payload as unknown as PendingApproval["request"], utterance: command.utterance } as PendingApproval;
+    return { ...binding, kind: "create_reminder", request: command.payload as unknown as PendingApproval["request"], utterance: command.utterance } as PendingApproval;
   }
-  return { kind: "create_note", request: command.payload as unknown as PendingApproval["request"], utterance: command.utterance } as PendingApproval;
+  return { ...binding, kind: "create_note", request: command.payload as unknown as PendingApproval["request"], utterance: command.utterance } as PendingApproval;
 }
 
 function surfacePatches(

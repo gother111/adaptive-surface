@@ -6,6 +6,7 @@ export type {
   SurfaceContext,
   ContextSourceKind,
   SurfaceDataBinding,
+  SurfaceDisclosureTier,
   SurfaceGeometry,
   SurfaceInteraction,
   SurfaceLayout,
@@ -16,6 +17,14 @@ export type {
   SurfaceNodeStatus,
   SurfaceVisibility,
 } from "@/surface-engine/blueprint";
+export {
+  getSurfaceNodeDisclosureLabel,
+  isSurfaceDisclosureTier,
+  MAX_SURFACE_DISCLOSURE_LABEL_LENGTH,
+  resolveSurfaceNodeDisclosureTier,
+  shouldDiscloseSurfaceNodeInspection,
+  SURFACE_DISCLOSURE_TIERS,
+} from "@/surface-engine/disclosure";
 export type { SurfacePatch, SurfacePatchEnvelope } from "@/surface-engine/patch-types";
 export { applySurfacePatch, applySurfacePatches } from "@/surface-engine/patch-reducer";
 export { SurfaceRuntime } from "@/surface-engine/surface-runtime";

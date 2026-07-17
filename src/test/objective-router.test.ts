@@ -48,6 +48,127 @@ describe("objective router", () => {
     expect(activeObjective?.kind).toBe("draft_email");
   });
 
+  it("classifies the deterministic sample-table request as exact-value analysis", () => {
+    const { activeObjective, decisions } = routeSequence(["Show a table."]);
+
+    expect(decisions[0]).toMatchObject({
+      route: "create_new_objective",
+      objectiveKind: "analyze_file_or_table",
+      confidence: 0.85,
+    });
+    expect(activeObjective?.kind).toBe("analyze_file_or_table");
+    expect(activeObjective?.requiredContext).toEqual([expect.objectContaining({
+      source: "files",
+      status: "missing",
+    })]);
+  });
+
+  it("returns to an evidence-bound table objective and keeps repeated inspection idempotent", () => {
+    const routed = routeSequence([
+      "Show a table.",
+      "Write an email to Jacob.",
+    ]);
+    const tableObjective = routed.objectives.find((objective) => (
+      objective.kind === "analyze_file_or_table"
+    ));
+    if (!tableObjective || !routed.activeObjective) {
+      throw new Error("Expected table and email objectives.");
+    }
+    const switchDecision = routeUtteranceToObjectiveFrame(
+      "Inspect the table.",
+      routed.activeObjective,
+      routed.objectives,
+      { referencedObjectiveId: tableObjective.id },
+    );
+    const switched = applyObjectiveRouting(
+      routed.objectives,
+      routed.activeObjective.id,
+      switchDecision,
+      "Inspect the table.",
+    );
+    const activeTableObjective = getActiveObjective(switched.objectives, switched.activeObjectiveId);
+    const repeatDecision = routeUtteranceToObjectiveFrame(
+      "Inspect the table.",
+      activeTableObjective,
+      switched.objectives,
+      { referencedObjectiveId: tableObjective.id },
+    );
+    const repeated = applyObjectiveRouting(
+      switched.objectives,
+      switched.activeObjectiveId,
+      repeatDecision,
+      "Inspect the table.",
+    );
+
+    expect(switchDecision).toMatchObject({
+      route: "switch_to_previous_objective",
+      objectiveKind: "analyze_file_or_table",
+      confidence: 0.92,
+      targetObjectiveId: tableObjective.id,
+    });
+    expect(repeatDecision).toMatchObject({
+      route: "continue_current_objective",
+      objectiveKind: "analyze_file_or_table",
+      targetObjectiveId: tableObjective.id,
+    });
+    expect(repeatDecision.requestedContext).toEqual([]);
+    expect(repeated.objectives).toHaveLength(2);
+    expect(repeated.activeObjectiveId).toBe(tableObjective.id);
+  });
+
+  it("does not invent rendered-table evidence from wording alone", () => {
+    const standalone = routeUtteranceToObjectiveFrame("Inspect the table.", null, []);
+    const routed = routeSequence([
+      "Analyze report.csv.",
+      "Write an email to Jacob.",
+    ]);
+    const afterCsv = routeUtteranceToObjectiveFrame(
+      "Inspect the table.",
+      routed.activeObjective,
+      routed.objectives,
+    );
+
+    expect(standalone).toMatchObject({
+      route: "create_new_objective",
+      objectiveKind: "analyze_file_or_table",
+      requestedContext: [expect.objectContaining({ source: "files", status: "missing" })],
+    });
+    expect(afterCsv).toMatchObject({
+      route: "create_new_objective",
+      objectiveKind: "analyze_file_or_table",
+    });
+    expect(afterCsv.targetObjectiveId).toBeUndefined();
+  });
+
+  it("creates a read-only Mail comparison objective without a surface-create action", () => {
+    const { activeObjective, decisions } = routeSequence([
+      "Compare today's Mail action groups.",
+    ]);
+
+    expect(decisions[0]).toMatchObject({
+      route: "create_new_objective",
+      objectiveKind: "compare_mail_action_groups",
+    });
+    expect(activeObjective).toMatchObject({
+      kind: "compare_mail_action_groups",
+      title: "Compare Mail action groups",
+      plannedActions: [],
+      requiredContext: [{ source: "mail" }],
+    });
+  });
+
+  it("keeps a Mail-supported launch decision in the generic comparison objective", () => {
+    const { activeObjective, decisions } = routeSequence([
+      "Compare our three launch plans using cost, deadline, risk, and Sarah's latest email.",
+    ]);
+
+    expect(decisions[0]).toMatchObject({
+      route: "create_new_objective",
+      objectiveKind: "compare_options",
+    });
+    expect(activeObjective?.kind).toBe("compare_options");
+  });
+
   it("lets explicit reply and quick-note wrappers dominate their embedded payload words", () => {
     expect(routeSequence([
       "Write back on the latest message with this: the new layout is approved.",

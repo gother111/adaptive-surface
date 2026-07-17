@@ -34,6 +34,13 @@ const definitions: Record<ObjectiveKind, ObjectiveDefinition> = {
   create_decision_brief: definition("create_decision_brief", "Decision brief", "document", [], ["surface.create"]),
   create_status_report: definition("create_status_report", "Status report", "document", [], ["surface.create"]),
   compare_options: definition("compare_options", "Compare options", "document", [], ["surface.create"]),
+  compare_mail_action_groups: definition(
+    "compare_mail_action_groups",
+    "Compare Mail action groups",
+    "email_dashboard",
+    ["mail"],
+    [],
+  ),
   quick_note: definition("quick_note", "Quick note", "notes", [], ["surface.create"]),
   unknown: definition("unknown", "Unknown objective", undefined, [], []),
 };

@@ -33,6 +33,8 @@ export interface MailQuery {
 }
 
 export type MailboxRole = "inbox" | "junk" | "trash" | "archive" | "sent" | "other";
+export type MailIdentityStatusV1 = "stable" | "degraded";
+export type AccountRoleCoverageStatusV1 = "present_with_messages" | "present_zero" | "role_not_discovered";
 
 export interface MailScanCursorV1 {
   upperReceivedAtSeconds: number;
@@ -55,10 +57,13 @@ export interface MailScanRequestV1 {
 export interface MailScanMessageV1 {
   id: string;
   threadId: string;
+  threadIdentityStatus: MailIdentityStatusV1;
   accountId: string;
+  accountIdentityStatus: MailIdentityStatusV1;
   mailboxId: string;
   mailboxLabel: string;
   mailboxRole: MailboxRole;
+  exactDuplicateGroupId?: string | null;
   subject: string;
   sender: string;
   preview?: string | null;
@@ -86,10 +91,24 @@ export interface MailScanPageV1 {
     mailboxes: Array<{
       mailboxId: string;
       accountId: string;
+      accountIdentityStatus: MailIdentityStatusV1;
       mailboxLabel: string;
       mailboxRole: MailboxRole;
       discoveredInScope: number;
     }>;
+    accountRoles: Array<{
+      accountId: string;
+      accountIdentityStatus: MailIdentityStatusV1;
+      mailboxRole: MailboxRole;
+      status: AccountRoleCoverageStatusV1;
+      mailboxIds: string[];
+      discoveredInScope: number;
+    }>;
+  };
+  schemaCapabilities: {
+    conversationIdentityAvailable: boolean;
+    exactDuplicateIdentityAvailable: boolean;
+    mailboxSourceFallbackAvailable: boolean;
   };
   rawMailContentPersisted: false;
   writesToMailbox: false;

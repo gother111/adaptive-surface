@@ -7,6 +7,11 @@ import { describe, expect, it } from "vitest";
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const stylesPath = resolve(repoRoot, "src/styles.css");
 const m3TokensPath = resolve(repoRoot, "src/styles/m3-tokens.css");
+const visualizationStylesPath = resolve(repoRoot, "src/visualizations/visualizations.css");
+const visualizationToolboxStylesPath = resolve(
+  repoRoot,
+  "src/surfaces/visualization-toolbox/visualization-toolbox.css",
+);
 
 const requiredM3Roles = [
   "primary",
@@ -128,7 +133,7 @@ describe("M3 token foundation", () => {
   it("keeps Cosmic Glass text roles above 4.5 against the canvas", () => {
     const stylesCss = readFileSync(stylesPath, "utf8");
     const lightTokens = parseCustomProperties(readRuleBlock(stylesCss, ":root,\n.light"));
-    const darkTokens = parseCustomProperties(readRuleBlock(stylesCss, ".dark"));
+    const darkTokens = parseCustomProperties(readRuleBlock(stylesCss, "\n.dark {"));
 
     for (const textToken of ["--text-primary", "--text-secondary", "--text-tertiary"]) {
       expect(contrastRatio(lightTokens[textToken], lightTokens["--canvas"]), `light ${textToken}`).toBeGreaterThanOrEqual(
@@ -140,6 +145,23 @@ describe("M3 token foundation", () => {
     }
   });
 
+  it("keeps visualization text on accessible text roles instead of decorative mark colors", () => {
+    const stylesCss = readFileSync(stylesPath, "utf8");
+    const m3Css = readFileSync(m3TokensPath, "utf8");
+    const visualizationCss = readFileSync(visualizationStylesPath, "utf8");
+    const toolboxCss = readFileSync(visualizationToolboxStylesPath, "utf8");
+    const lightTokens = parseCustomProperties(readRuleBlock(stylesCss, ":root,\n.light"));
+    const darkTokens = parseCustomProperties(readRuleBlock(stylesCss, "\n.dark {"));
+    const m3LightTokens = parseCustomProperties(readRuleBlock(m3Css, ":root,\n.light"));
+    const m3DarkTokens = parseCustomProperties(readRuleBlock(m3Css, ".dark"));
+
+    expect(contrastRatio(m3LightTokens["--m3-primary"], lightTokens["--canvas"])).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(m3DarkTokens["--m3-primary"], darkTokens["--canvas"])).toBeGreaterThanOrEqual(4.5);
+    expect(visualizationCss).toContain("--viz-accent-text: var(--accent);");
+    expect(visualizationCss).toMatch(/\.viz-reference-label\s*{\s*fill: var\(--viz-chart-label-strong\);/);
+    expect(toolboxCss).toMatch(/\.visualization-toolbox-eyebrow[\s\S]*?color: var\(--viz-accent-text\);/);
+  });
+
   it("maps semantic color tokens to M3 roles or declared Cosmic Glass colors", () => {
     const stylesCss = readFileSync(stylesPath, "utf8");
     const m3Css = readFileSync(m3TokensPath, "utf8");
@@ -147,7 +169,7 @@ describe("M3 token foundation", () => {
     const m3DarkTokens = parseCustomProperties(readRuleBlock(m3Css, ".dark"));
     const m3ColorTokenNames = new Set([...Object.keys(m3LightTokens), ...Object.keys(m3DarkTokens)]);
     const rootLightTokens = parseCustomProperties(readRuleBlock(stylesCss, ":root,\n.light"));
-    const darkTokens = parseCustomProperties(readRuleBlock(stylesCss, ".dark"));
+    const darkTokens = parseCustomProperties(readRuleBlock(stylesCss, "\n.dark {"));
     const rootTokens = parseCustomProperties(readRuleBlock(stylesCss, ":root {"));
     const themeTokens = parseCustomProperties(readRuleBlock(stylesCss, "@theme inline"));
 

@@ -16,9 +16,23 @@ import type {
 } from "@/workspace/types";
 import { applyWorkspacePatches } from "@/workspace/workspace-reducer";
 import { buildInboxDashboard, type EmailTriageMessage } from "@/email-intelligence";
+import { withMailActionGroupComparisonMetadata } from "@/email-intelligence/mail-action-group-comparison";
+import { withDeterministicMailCommandCenter } from "@/email-intelligence/mail-command-center";
+import {
+  extractDailyMailTriageIntent,
+  hasUnsafeMailRouteWording,
+} from "@/email-intelligence/daily-mail-intent";
 import { buildEmailDashboardSurfaceProps } from "@/surfaces/email-dashboard/email-dashboard-contract";
+import {
+  CONTROL_PLANE_DEPENDENCY_SURFACE_ID,
+  createWorkflowDependencyMapFromPlanCreated,
+  updateWorkflowDependencyUnitState,
+  workflowDependencyAuthorityMatches,
+  type WorkflowDependencyInspectionAuthorityV1,
+  type WorkflowDependencyMapV1,
+} from "@/control-plane/workflow-dependency-map";
 
-const CONTROL_PLANE_SURFACE_ID = "control-plane-inbox-triage";
+const CONTROL_PLANE_SURFACE_ID = CONTROL_PLANE_DEPENDENCY_SURFACE_ID;
 
 export interface ControlPlaneProjection {
   phase: "idle" | "routing" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "fallback";
@@ -34,6 +48,8 @@ export interface ControlPlaneProjection {
   pendingApprovalCount: number;
   workflowKind: "inbox_triage" | null;
   contextSource: "apple_mail" | null;
+  workflowDependencyMap: WorkflowDependencyMapV1 | null;
+  dependencyInspectionAuthority: WorkflowDependencyInspectionAuthorityV1 | null;
 }
 
 export function createControlPlaneProjection(): ControlPlaneProjection {
@@ -51,6 +67,8 @@ export function createControlPlaneProjection(): ControlPlaneProjection {
     pendingApprovalCount: 0,
     workflowKind: null,
     contextSource: null,
+    workflowDependencyMap: null,
+    dependencyInspectionAuthority: null,
   };
 }
 
@@ -74,7 +92,12 @@ export function isAppleMailControlPlaneEvent(
   return false;
 }
 
-export function isMigratedControlPlaneUtterance(utterance: string) {
+export function isMigratedControlPlaneUtterance(
+  utterance: string,
+  context: { activeSurfaceKind?: string | null; semanticHint?: string | null } = {},
+) {
+  if (extractDailyMailTriageIntent(utterance, context)) return true;
+  if (hasUnsafeMailRouteWording(utterance)) return false;
   const text = utterance.toLowerCase().replace(/\s+/g, " ").trim();
   if (!/\b(inbox|email|emails|mail|messages?|junk|spam|trash|deleted messages)\b/.test(text)) return false;
   if (/\b(send|draft|compose|reply|forward|delete|archive|move|sort)\b/.test(text)) return false;
@@ -162,6 +185,31 @@ export function applyRuntimeEventsToWorkspace(
       lastSequence: event.sequence,
       needsCatchUpFrom: null,
     };
+    const eventDependencyAuthority = {
+      sessionId: event.sessionId,
+      objectiveId: event.objectiveId,
+      graphId: event.graphId ?? null,
+      planRevision: event.planRevision,
+    };
+    if (
+      nextProjection.workflowDependencyMap !== null
+      && !workflowDependencyAuthorityMatches(
+        nextProjection.workflowDependencyMap,
+        eventDependencyAuthority,
+      )
+    ) {
+      nextProjection.workflowDependencyMap = null;
+      nextProjection.dependencyInspectionAuthority = null;
+    }
+    if (
+      nextProjection.dependencyInspectionAuthority !== null
+      && !workflowDependencyAuthorityMatches(
+        nextProjection.workflowDependencyMap,
+        nextProjection.dependencyInspectionAuthority,
+      )
+    ) {
+      nextProjection.dependencyInspectionAuthority = null;
+    }
 
     switch (event.payload.type) {
       case "objective_accepted":
@@ -177,6 +225,24 @@ export function applyRuntimeEventsToWorkspace(
         break;
       case "plan_created":
         nextProjection.phase = "running";
+        nextProjection.workflowDependencyMap = createWorkflowDependencyMapFromPlanCreated(
+          event.payload.data.graph,
+          {
+            sessionId: event.sessionId,
+            objectiveId: event.objectiveId,
+            graphId: event.graphId ?? null,
+            planRevision: event.planRevision,
+          },
+        );
+        if (
+          nextProjection.workflowDependencyMap === null
+          || !workflowDependencyAuthorityMatches(
+            nextProjection.workflowDependencyMap,
+            nextProjection.dependencyInspectionAuthority,
+          )
+        ) {
+          nextProjection.dependencyInspectionAuthority = null;
+        }
         if (isAppleMailInboxTriageGraph(event.payload.data.graph)) {
           nextProjection.workflowKind = "inbox_triage";
           nextProjection.contextSource = "apple_mail";
@@ -185,6 +251,20 @@ export function applyRuntimeEventsToWorkspace(
         patches.push({ type: "SET_PRIMARY_SURFACE", surfaceId: CONTROL_PLANE_SURFACE_ID });
         break;
       case "work_unit_lifecycle":
+        nextProjection.workflowDependencyMap = updateWorkflowDependencyUnitState(
+          nextProjection.workflowDependencyMap,
+          {
+            sessionId: event.sessionId,
+            objectiveId: event.objectiveId,
+            graphId: event.graphId ?? null,
+            planRevision: event.planRevision,
+            workUnitId: event.payload.data.workUnitId,
+            state: event.payload.data.state,
+          },
+        );
+        if (nextProjection.workflowDependencyMap === null) {
+          nextProjection.dependencyInspectionAuthority = null;
+        }
         if (event.payload.data.state === "failed") {
           nextProjection.phase = "failed";
           nextProjection.lastError = event.payload.data.message;
@@ -300,6 +380,18 @@ export function projectionFromSnapshot(snapshot: ControlPlaneSessionSnapshot): C
       ? "running"
       : "idle";
   const appleMailInboxTriage = snapshot.taskGraphs.some(isAppleMailInboxTriageGraph);
+  const activeGraphs = snapshot.activeGraphId === null
+    ? []
+    : snapshot.taskGraphs.filter((graph) => graph.graphId === snapshot.activeGraphId);
+  const activeGraph = activeGraphs.length === 1 ? activeGraphs[0]! : null;
+  const workflowDependencyMap = activeGraph !== null && snapshot.objectiveId
+    ? createWorkflowDependencyMapFromPlanCreated(activeGraph, {
+        sessionId: snapshot.sessionId,
+        objectiveId: snapshot.objectiveId,
+        graphId: snapshot.activeGraphId ?? null,
+        planRevision: snapshot.planRevision,
+      })
+    : null;
   return {
     phase,
     sessionId: snapshot.sessionId,
@@ -316,6 +408,8 @@ export function projectionFromSnapshot(snapshot: ControlPlaneSessionSnapshot): C
     pendingApprovalCount: snapshot.pendingApprovals.length,
     workflowKind: appleMailInboxTriage ? "inbox_triage" : null,
     contextSource: appleMailInboxTriage ? "apple_mail" : null,
+    workflowDependencyMap,
+    dependencyInspectionAuthority: null,
   };
 }
 
@@ -485,7 +579,7 @@ function upsertArtifactSurface(
   appleMailInboxTriage: boolean,
 ): WorkspacePatch {
   if (artifact.metadata.source === "browser mock") {
-    return upsertMockEmailDashboardSurface(now);
+    return upsertMockEmailDashboardSurface(now, artifact.metadata.command ?? "");
   }
   const provenance = appleMailInboxTriage
     ? appleMailInboxTriageProvenance("artifact.create")
@@ -528,17 +622,21 @@ function upsertArtifactSurface(
   };
 }
 
-function upsertMockEmailDashboardSurface(now: number): WorkspacePatch {
+function upsertMockEmailDashboardSurface(now: number, utterance: string): WorkspacePatch {
+  const dailyIntent = extractDailyMailTriageIntent(utterance, { now: new Date(now) });
+  const comparisonRequested = dailyIntent?.comparisonMode === "action_groups";
+  const dailyStartMs = dailyIntent ? dailyIntent.window.sinceReceivedAtSeconds * 1_000 : null;
   const messages: EmailTriageMessage[] = [
     {
       id: "mock-invoice",
       threadId: "mock-invoice",
       accountId: "local-apple-mail",
+      identityStatus: "complete",
       mailbox: "Inbox",
       mailboxRole: "inbox",
       subject: "Invoice 472 needs approval",
       sender: "finance@example.test",
-      receivedAt: new Date(now - 12 * 60_000).toISOString(),
+      receivedAt: new Date(dailyStartMs === null ? now - 12 * 60_000 : dailyStartMs + 11 * 60 * 60_000).toISOString(),
       isRead: false,
       preview: null,
       body: "Please approve invoice 472 by Friday at 15:00 to avoid a late fee.",
@@ -548,11 +646,12 @@ function upsertMockEmailDashboardSurface(now: number): WorkspacePatch {
       id: "mock-project",
       threadId: "mock-project",
       accountId: "local-apple-mail",
+      identityStatus: "complete",
       mailbox: "Inbox",
       mailboxRole: "inbox",
       subject: "Supplier sample is on its way",
       sender: "studio@example.test",
-      receivedAt: new Date(now - 48 * 60_000).toISOString(),
+      receivedAt: new Date(dailyStartMs === null ? now - 48 * 60_000 : dailyStartMs + 10 * 60 * 60_000).toISOString(),
       isRead: false,
       preview: null,
       body: "The sample shipped today. Tracking will follow tomorrow.",
@@ -562,11 +661,12 @@ function upsertMockEmailDashboardSurface(now: number): WorkspacePatch {
       id: "mock-junk",
       threadId: "mock-junk",
       accountId: "local-apple-mail",
+      identityStatus: "complete",
       mailbox: "Junk",
       mailboxRole: "junk",
       subject: "Interview availability",
       sender: "recruiting@example.test",
-      receivedAt: new Date(now - 70 * 60_000).toISOString(),
+      receivedAt: new Date(dailyStartMs === null ? now - 70 * 60_000 : dailyStartMs + 9 * 60 * 60_000).toISOString(),
       isRead: false,
       preview: null,
       body: "Could you confirm an interview time tomorrow?",
@@ -576,15 +676,18 @@ function upsertMockEmailDashboardSurface(now: number): WorkspacePatch {
       id: "mock-unavailable",
       threadId: "mock-unavailable",
       accountId: "local-apple-mail",
+      identityStatus: "complete",
       mailbox: "Trash",
       mailboxRole: "trash",
-      subject: "Message body unavailable",
+      subject: comparisonRequested ? "Security alert needs review" : "Message body unavailable",
       sender: "unknown@example.test",
-      receivedAt: new Date(now - 90 * 60_000).toISOString(),
+      receivedAt: new Date(dailyStartMs === null ? now - 90 * 60_000 : dailyStartMs + 8 * 60 * 60_000).toISOString(),
       isRead: true,
       preview: null,
-      body: null,
-      bodyAvailable: false,
+      body: comparisonRequested
+        ? "Please review a security alert for this account."
+        : null,
+      bodyAvailable: comparisonRequested,
     },
   ];
   const dashboard = buildInboxDashboard({
@@ -600,18 +703,45 @@ function upsertMockEmailDashboardSurface(now: number): WorkspacePatch {
       guarded: false,
     }],
   });
-  const props = buildEmailDashboardSurfaceProps({
+  let props = buildEmailDashboardSurfaceProps({
     dashboard,
     messages,
     dashboardId: `browser-inbox-dashboard-${now}`,
     revision: 1,
     scope: {
+      accountScope: "all_configured",
       accountIds: ["local-apple-mail"],
       mailboxRoles: ["inbox", "junk", "trash"],
-      since: new Date(now - 24 * 60 * 60_000).toISOString(),
-      until: new Date(now).toISOString(),
+      since: dailyIntent
+        ? new Date(dailyIntent.window.sinceReceivedAtSeconds * 1_000).toISOString()
+        : new Date(now - 24 * 60 * 60_000).toISOString(),
+      until: dailyIntent
+        ? new Date(dailyIntent.window.beforeReceivedAtSeconds * 1_000).toISOString()
+        : new Date(now).toISOString(),
+      untilExclusive: Boolean(dailyIntent),
+      localDate: dailyIntent?.window.localDate ?? null,
+      timeZone: dailyIntent?.window.timeZone ?? null,
     },
+    presentationMode: dailyIntent?.presentationMode ?? "detailed",
   });
+  if (dailyIntent?.presentationMode === "command_center") {
+    props.coverage.accountRoles = (["inbox", "junk", "trash"] as const).map((role) => ({
+      accountId: "local-apple-mail",
+      role,
+      status: "present" as const,
+      mailboxIds: props.coverage.mailboxes.filter((mailbox) => mailbox.role === role).map((mailbox) => mailbox.mailboxId),
+      discovered: props.coverage.mailboxes
+        .filter((mailbox) => mailbox.role === role)
+        .reduce((sum, mailbox) => sum + mailbox.discovered, 0),
+    }));
+    props = withDeterministicMailCommandCenter(
+      props,
+      messages,
+      "fallback",
+      ["Browser preview uses deterministic categorization; isolated Qwen review runs only in the desktop runtime."],
+    );
+    props = withMailActionGroupComparisonMetadata(props, dailyIntent);
+  }
   return {
     type: "UPSERT_SURFACE",
     surface: {

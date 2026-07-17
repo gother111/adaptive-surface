@@ -11,7 +11,11 @@ import type {
   LocalIntentRefineRequest,
   LocalModelStatus,
   ModelIntentRefinement,
+  SynthesizeDailyMailRequestV1,
+  SynthesizeDailyMailResponseV1,
 } from "@/types/model-intent";
+
+export const DAILY_MAIL_SYNTHESIS_MODEL_ID = "qwen3.5:27b" as const;
 
 export const defaultLocalModelStatus: LocalModelStatus = {
   provider: "ollama",
@@ -72,6 +76,29 @@ export async function assessEmailBatchLocal(
     };
   }
   return invoke<AssessEmailBatchResponseV1>("assess_email_batch_local", { request });
+}
+
+/**
+ * One bounded, presentation-only Qwen 27B review over one already-authorized
+ * Mail thread. The caller isolates threads and may keep the model warm between
+ * reviews. It cannot read Mail, change scope, or execute actions.
+ */
+export async function synthesizeDailyMailLocal(
+  request: SynthesizeDailyMailRequestV1,
+): Promise<SynthesizeDailyMailResponseV1> {
+  if (!isTauriRuntime()) {
+    return {
+      schema: "seemless.daily_mail_synthesis.v1",
+      requestId: request.requestId,
+      status: "unavailable",
+      provider: "ollama",
+      model: DAILY_MAIL_SYNTHESIS_MODEL_ID,
+      synthesis: null,
+      warnings: ["Daily Mail synthesis is available only inside the Tauri desktop runtime."],
+      latencyMs: 0,
+    };
+  }
+  return invoke<SynthesizeDailyMailResponseV1>("synthesize_daily_mail_local", { request });
 }
 
 /** Local-only topic classification. Raw email excerpts stay on localhost. */

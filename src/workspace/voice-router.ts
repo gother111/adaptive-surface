@@ -1,7 +1,6 @@
 import type {
   CalendarPanelProps,
   ChartFrameProps,
-  EmailDraftSurfaceProps,
   MailPanelProps,
   NotesPanelProps,
   RemindersPanelProps,
@@ -14,8 +13,23 @@ import type {
   WorkspaceSession,
 } from "@/workspace/types";
 import { isExplicitPrimaryContextSwitch, requestedSupportSurfaceKinds } from "@/local-context/context-routing-contract";
+import { createPendingApprovalBinding } from "@/local-context/approval-binding";
+import {
+  WORKSPACE_ALIGNED_TABLE_VERSION,
+  WORKSPACE_SURFACE_SEMANTIC_METADATA_VERSION,
+  type WorkspaceSurfaceSemanticMetadataV1,
+} from "@/surface-compiler";
+import {
+  WORKSPACE_EMAIL_DRAFT_SURFACE_ID,
+  WORKSPACE_EMAIL_SEND_ACTION_ID,
+  WORKSPACE_EMAIL_SEND_APPROVAL_SURFACE_ID,
+  createWorkspaceEmailDraftSurfacePropsV1,
+  isWorkspaceEmailDraftFieldValue,
+  readWorkspaceEmailDraftSurfacePropsV1,
+  type WorkspaceEmailDraftContentV1,
+  type WorkspaceEmailDraftSurfacePropsV1,
+} from "@/workspace/email-draft-contract";
 
-const EMAIL_SURFACE_ID = "workspace-email-draft";
 const SUPPORTING_SURFACE_IDS: Partial<Record<SurfaceKind, string>> = {
   calendar: "workspace-calendar",
   mail: "workspace-mail",
@@ -38,9 +52,29 @@ export function routeVoiceAction(session: WorkspaceSession, utterance: string): 
     return { kind: "debug", instruction: "hide_debug" };
   }
 
+  if (primary && /^continue[.!]?$/.test(text)) {
+    return {
+      kind: "focus_existing_surface",
+      targetSurfaceId: primary.id,
+      instruction: utterance,
+    };
+  }
+
   const closeTarget = getCloseTarget(session, text);
   if (closeTarget) {
     return { kind: "update_existing_surface", targetSurfaceId: closeTarget.id, instruction: "collapse" };
+  }
+
+  const tableSurface = findSurfaceByKind(session, "table");
+  if (
+    tableSurface
+    && /\b(analyze|inspect|review|go back to|return to|open).*\b(table|spreadsheet)\b/.test(text)
+  ) {
+    return {
+      kind: "focus_existing_surface",
+      targetSurfaceId: tableSurface.id,
+      instruction: utterance,
+    };
   }
 
   if (isSupportingRequest(text, "chart")) {
@@ -172,17 +206,19 @@ export function routedActionToPatches(
       }
 
       const surface = session.surfaces.find((item) => item.id === action.targetSurfaceId);
-      if (surface?.kind !== "email_draft") {
+      if (!isNormalWorkspaceEmailDraftSurface(surface)) {
         return patches;
       }
 
+      const props = updateEmailProps(surface.props, action.instruction);
       return [
         ...patches,
         {
           type: "UPDATE_SURFACE",
           surfaceId: action.targetSurfaceId,
-          props: { ...updateEmailProps(surface.props, action.instruction) },
+          props: workspaceEmailDraftUpdateProps(props),
         },
+        ...emailApprovalCompanionCleanupPatches(session, props),
       ];
     }
     case "focus_existing_surface":
@@ -192,17 +228,19 @@ export function routedActionToPatches(
       ];
     case "transform_existing_content": {
       const surface = session.surfaces.find((item) => item.id === action.targetSurfaceId);
-      if (surface?.kind !== "email_draft") {
+      if (!isNormalWorkspaceEmailDraftSurface(surface)) {
         return patches;
       }
 
+      const props = transformEmailProps(surface.props, action.transformation);
       return [
         ...patches,
         {
           type: "UPDATE_SURFACE",
           surfaceId: action.targetSurfaceId,
-          props: { ...transformEmailProps(surface.props, action.transformation) },
+          props: workspaceEmailDraftUpdateProps(props),
         },
+        ...emailApprovalCompanionCleanupPatches(session, props),
       ];
     }
     case "add_supporting_surface": {
@@ -233,15 +271,27 @@ export function routedActionToPatches(
         patches,
       );
     }
-    case "complete_task":
+    case "complete_task": {
+      const surface = session.surfaces.find((item) => item.id === action.targetSurfaceId);
+      if (!isNormalWorkspaceEmailDraftSurface(surface)) {
+        return patches;
+      }
+      const props = completionEmailProps(surface.props, action.action);
+      const approvalSurface = action.action === "send"
+        ? createEmailSendApprovalSurface(now, props, utteranceText)
+        : null;
       return [
         ...patches,
         {
           type: "UPDATE_SURFACE",
           surfaceId: action.targetSurfaceId,
-          props: completionEmailProps(session.surfaces.find((surface) => surface.id === action.targetSurfaceId)?.props ?? {}, action.action),
+          props: workspaceEmailDraftUpdateProps(props),
         },
+        ...(approvalSurface
+          ? [{ type: "UPSERT_SURFACE" as const, surface: approvalSurface }]
+          : emailApprovalCompanionCleanupPatches(session, props)),
       ];
+    }
     case "debug":
       return [
         ...patches,
@@ -252,9 +302,9 @@ export function routedActionToPatches(
   }
 }
 
-function createEmailSurface(now: number, props: EmailDraftSurfaceProps): SurfaceInstance {
+function createEmailSurface(now: number, props: WorkspaceEmailDraftSurfacePropsV1): SurfaceInstance {
   return {
-    id: EMAIL_SURFACE_ID,
+    id: WORKSPACE_EMAIL_DRAFT_SURFACE_ID,
     kind: "email_draft",
     role: "primary",
     zone: "main",
@@ -262,6 +312,72 @@ function createEmailSurface(now: number, props: EmailDraftSurfaceProps): Surface
     createdAt: now,
     updatedAt: now,
     props: { ...props },
+  };
+}
+
+function createEmailSendApprovalSurface(
+  now: number,
+  draft: WorkspaceEmailDraftSurfacePropsV1,
+  utterance: string,
+): SurfaceInstance | null {
+  const previewRevision = draft.approval?.previewRevision;
+  if (!previewRevision) return null;
+  const preview = {
+    to: draft.to.trim() || null,
+    subject: draft.subject,
+    body: draft.body,
+  };
+
+  return {
+    id: WORKSPACE_EMAIL_SEND_APPROVAL_SURFACE_ID,
+    kind: "approval",
+    role: "temporary",
+    zone: "bottomDock",
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+    props: {
+      title: "Approval required",
+      status: "needs_approval",
+      command: utterance,
+      adapter: WORKSPACE_EMAIL_SEND_ACTION_ID,
+      summary: "Approval opens this exact draft in Apple Mail for review. Adaptive Surface does not send it.",
+      approval: {
+        actionId: WORKSPACE_EMAIL_SEND_ACTION_ID,
+        label: "open mail compose",
+        preview,
+        previewRevision,
+      },
+      detail: preview,
+    },
+  };
+}
+
+function emailApprovalCompanionCleanupPatches(
+  session: WorkspaceSession,
+  draft: WorkspaceEmailDraftSurfacePropsV1,
+): WorkspacePatch[] {
+  if (
+    draft.approval
+    || !session.surfaces.some((surface) => surface.id === WORKSPACE_EMAIL_SEND_APPROVAL_SURFACE_ID)
+  ) {
+    return [];
+  }
+  return [{ type: "REMOVE_SURFACE", surfaceId: WORKSPACE_EMAIL_SEND_APPROVAL_SURFACE_ID }];
+}
+
+function workspaceEmailDraftUpdateProps(
+  props: WorkspaceEmailDraftSurfacePropsV1,
+): Record<string, unknown> {
+  return {
+    ...props,
+    // UPDATE_SURFACE merges props. Keep these optional keys explicit so a
+    // correction can revoke an old approval/status instead of accidentally
+    // retaining it when the validated V1 object omits undefined fields.
+    statusLabel: props.statusLabel,
+    statusDetail: props.statusDetail,
+    safetyChecklist: props.safetyChecklist,
+    approval: props.approval,
   };
 }
 
@@ -288,127 +404,231 @@ function createWorkspaceSurface(
   };
 }
 
-function createEmailProps(instruction: string): EmailDraftSurfaceProps {
+function createEmailProps(instruction: string): WorkspaceEmailDraftSurfacePropsV1 {
   return updateEmailProps(
     {
       to: extractRecipient(instruction) ?? "",
       subject: "Friday availability",
       body: "Hi,\n\nTell me what this email should say.\n\nBest,",
       tone: "warm",
-      sourceChips: [],
     },
     instruction,
   );
 }
 
-function updateEmailProps(current: Record<string, unknown>, instruction: string): EmailDraftSurfaceProps {
+function updateEmailProps(
+  current: Record<string, unknown>,
+  instruction: string,
+): WorkspaceEmailDraftSurfacePropsV1 {
   const existing = readEmailProps(current);
   const recipient = extractRecipient(instruction) ?? existing.to;
   const sentence = sentenceFromInstruction(instruction);
-  const body = buildBody(existing.body, sentence, recipient);
-  const sourceChips = new Set(existing.sourceChips);
+  const proposedBody = buildBody(existing.body, sentence, recipient);
+  const body = isWorkspaceEmailDraftFieldValue("body", proposedBody)
+    ? proposedBody
+    : existing.body;
+  const proposedSubject = subjectFromInstruction(instruction, existing.subject);
+  const subject = isWorkspaceEmailDraftFieldValue("subject", proposedSubject)
+    ? proposedSubject
+    : existing.subject;
 
-  if (mentionsCalendar(instruction)) {
-    sourceChips.add("Calendar");
-  }
-
-  if (mentionsNotes(instruction)) {
-    sourceChips.add("Notes");
-  }
-
-  return {
+  return createWorkspaceEmailDraftSurfacePropsV1({
     to: recipient,
-    subject: subjectFromInstruction(instruction, existing.subject),
+    subject,
     body,
     tone: existing.tone,
     statusLabel: undefined,
     statusDetail: undefined,
     safetyChecklist: [],
-    sourceChips: Array.from(sourceChips),
-  };
+    approval: undefined,
+  }, {
+    contentRevision: nextContentRevision(existing.contentRevision),
+    editedFields: existing.editedFields,
+  });
 }
 
-function transformEmailProps(current: Record<string, unknown>, transformation: string): Partial<EmailDraftSurfaceProps> {
+function transformEmailProps(
+  current: Record<string, unknown>,
+  transformation: string,
+): WorkspaceEmailDraftSurfacePropsV1 {
   const existing = readEmailProps(current);
   const text = normalize(transformation);
 
   if (isPendingActionReview(text)) {
-    return reviewPendingEmailActionProps(existing);
+    return mergeEmailProps(existing, reviewPendingEmailActionProps(existing), false);
   }
 
   if (isSendCorrection(text)) {
-    const body = applySimpleReplacement(existing.body, transformation);
-    return {
+    const body = safeDraftBody(existing.body, applySimpleReplacement(existing.body, transformation));
+    return mergeEmailProps(existing, {
       body,
       statusLabel: "Send canceled",
       statusDetail: "Send canceled. The draft was updated in the workspace only. No mail has been sent.",
       safetyChecklist: ["Nothing was sent.", "Review the revised draft before any future send request."],
-    };
+      approval: undefined,
+    }, true);
   }
 
   if (/\b(shorten|shorter|concise|three sentences?)\b/.test(text)) {
-    return {
+    return mergeEmailProps(existing, {
       tone: existing.tone,
-      body: shortenBody(existing.body),
+      body: safeDraftBody(existing.body, shortenBody(existing.body)),
       statusLabel: undefined,
       statusDetail: undefined,
       safetyChecklist: [],
-    };
+      approval: undefined,
+    }, true);
   }
 
   if (/\b(less confrontational|confrontational|escalation|diplomatic)\b/.test(text)) {
-    return {
+    return mergeEmailProps(existing, {
       tone: "formal",
-      body: softenEscalation(existing.body),
+      body: safeDraftBody(existing.body, softenEscalation(existing.body)),
       statusLabel: undefined,
       statusDetail: undefined,
       safetyChecklist: [],
-    };
+      approval: undefined,
+    }, true);
   }
 
   if (/\b(warmer|friendly|friendlier|softer)\b/.test(text)) {
-    const body = existing.body.includes("I hope you are doing well.")
+    const proposedBody = existing.body.includes("I hope you are doing well.")
       ? existing.body
       : existing.body.replace(/\n\n/, "\n\nI hope you are doing well.\n\n");
+    const body = safeDraftBody(existing.body, proposedBody);
 
-    return {
+    return mergeEmailProps(existing, {
       tone: "warm",
       body,
       statusLabel: undefined,
       statusDetail: undefined,
       safetyChecklist: [],
-    };
+      approval: undefined,
+    }, true);
   }
 
   if (/\b(professional|formal)\b/.test(text)) {
-    return {
+    return mergeEmailProps(existing, {
       tone: "formal",
       subject: existing.subject || "Friday availability",
-      body: formalizeGreeting(existing.body),
+      body: safeDraftBody(existing.body, formalizeGreeting(existing.body)),
       statusLabel: undefined,
       statusDetail: undefined,
       safetyChecklist: [],
-    };
+      approval: undefined,
+    }, true);
   }
 
   return updateEmailProps(current, transformation);
 }
 
-function readEmailProps(props: Record<string, unknown>): EmailDraftSurfaceProps {
-  return {
-    to: typeof props.to === "string" ? props.to : "",
-    subject: typeof props.subject === "string" ? props.subject : "Friday availability",
-    body: typeof props.body === "string" ? props.body : "Hi,\n\nTell me what this email should say.\n\nBest,",
+function readEmailProps(props: Record<string, unknown>): WorkspaceEmailDraftSurfacePropsV1 {
+  const current = readWorkspaceEmailDraftSurfacePropsV1(props);
+  if (current) return current;
+
+  return createWorkspaceEmailDraftSurfacePropsV1({
+    to: isWorkspaceEmailDraftFieldValue("to", props.to) ? props.to : "",
+    subject: isWorkspaceEmailDraftFieldValue("subject", props.subject)
+      ? props.subject
+      : "Friday availability",
+    body: isWorkspaceEmailDraftFieldValue("body", props.body)
+      ? props.body
+      : "Hi,\n\nTell me what this email should say.\n\nBest,",
     tone: props.tone === "formal" || props.tone === "direct" || props.tone === "warm" ? props.tone : "warm",
-    statusLabel: typeof props.statusLabel === "string" ? props.statusLabel : undefined,
-    statusDetail: typeof props.statusDetail === "string" ? props.statusDetail : undefined,
-    safetyChecklist: Array.isArray(props.safetyChecklist)
-      ? props.safetyChecklist.filter((item): item is string => typeof item === "string")
-      : [],
-    sourceChips: Array.isArray(props.sourceChips)
-      ? props.sourceChips.filter((item): item is string => typeof item === "string")
-      : [],
+    statusLabel: readLegacyOptionalString(props.statusLabel, 512, false),
+    statusDetail: readLegacyOptionalString(props.statusDetail, 4_096, true),
+    safetyChecklist: readLegacyStringArray(props.safetyChecklist, 16, 1_024),
+    approval: readEmailApproval(props.approval),
+  }, { contentRevision: 0 });
+}
+
+function readEmailApproval(value: unknown): WorkspaceEmailDraftSurfacePropsV1["approval"] {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const approval = value as Record<string, unknown>;
+  return approval.actionId === "open_mail_compose"
+    && typeof approval.previewRevision === "string"
+    && approval.previewRevision.length > 0
+    && approval.previewRevision.length <= 512
+    && !hasUnsafeSingleLineControlCharacter(approval.previewRevision)
+    ? { actionId: "open_mail_compose", previewRevision: approval.previewRevision }
+    : undefined;
+}
+
+function readLegacyOptionalString(
+  value: unknown,
+  maximumLength: number,
+  allowLineBreaks: boolean,
+) {
+  if (
+    typeof value !== "string"
+    || value.length > maximumLength
+    || (allowLineBreaks
+      ? /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value)
+      : hasUnsafeSingleLineControlCharacter(value))
+  ) {
+    return undefined;
+  }
+  return value;
+}
+
+function readLegacyStringArray(
+  value: unknown,
+  maximumItems: number,
+  maximumItemLength: number,
+) {
+  if (!Array.isArray(value)) return [];
+  return Array.from(new Set(value.filter((item): item is string => (
+    typeof item === "string"
+    && item.length <= maximumItemLength
+    && !hasUnsafeSingleLineControlCharacter(item)
+  )))).slice(0, maximumItems);
+}
+
+function safeDraftBody(currentBody: string, proposedBody: string) {
+  return isWorkspaceEmailDraftFieldValue("body", proposedBody)
+    ? proposedBody
+    : currentBody;
+}
+
+function mergeEmailProps(
+  existing: WorkspaceEmailDraftSurfacePropsV1,
+  patch: Partial<WorkspaceEmailDraftContentV1>,
+  contentChanged: boolean,
+) {
+  const currentProps: WorkspaceEmailDraftContentV1 = {
+    to: existing.to,
+    subject: existing.subject,
+    body: existing.body,
+    tone: existing.tone,
+    ...(existing.statusLabel === undefined ? {} : { statusLabel: existing.statusLabel }),
+    ...(existing.statusDetail === undefined ? {} : { statusDetail: existing.statusDetail }),
+    ...(existing.safetyChecklist === undefined ? {} : { safetyChecklist: existing.safetyChecklist }),
+    ...(existing.approval === undefined ? {} : { approval: existing.approval }),
   };
+  return createWorkspaceEmailDraftSurfacePropsV1({
+    ...currentProps,
+    ...patch,
+  }, {
+    contentRevision: contentChanged
+      ? nextContentRevision(existing.contentRevision)
+      : existing.contentRevision,
+    editedFields: existing.editedFields,
+  });
+}
+
+function nextContentRevision(current: number) {
+  return current < Number.MAX_SAFE_INTEGER ? current + 1 : current;
+}
+
+function hasUnsafeSingleLineControlCharacter(value: string) {
+  return /[\u0000-\u001F\u007F]/.test(value);
+}
+
+function isNormalWorkspaceEmailDraftSurface(
+  surface: SurfaceInstance | undefined,
+): surface is SurfaceInstance {
+  return surface?.id === WORKSPACE_EMAIL_DRAFT_SURFACE_ID
+    && surface.kind === "email_draft";
 }
 
 function formalizeGreeting(body: string) {
@@ -527,24 +747,60 @@ function supportingProps(
   }
 
   if (kind === "table") {
-    return {
+    const tableProps: TableFrameProps & {
+      surfaceCompilerMetadata: WorkspaceSurfaceSemanticMetadataV1;
+    } = {
       title: "Sample table",
       columns: ["Item", "Signal", "Use"],
       rows: [
         { Item: "Calendar", Signal: "Friday after 3 PM", Use: "Availability" },
         { Item: "Notes", Signal: "Warm tone", Use: "Email style" },
       ],
+      surfaceCompilerMetadata: {
+        version: WORKSPACE_SURFACE_SEMANTIC_METADATA_VERSION,
+        comparison: null,
+        relations: [],
+        sourceObjectBindings: [],
+        alignedTable: {
+          version: WORKSPACE_ALIGNED_TABLE_VERSION,
+          title: "Sample table",
+          columns: [
+            { id: "sample-table:column:item", label: "Item", role: "row_header" },
+            { id: "sample-table:column:signal", label: "Signal", role: "data" },
+            { id: "sample-table:column:use", label: "Use", role: "data" },
+          ],
+          rows: [
+            {
+              id: "sample-table:row:calendar",
+              cells: [
+                { columnId: "sample-table:column:item", value: "Calendar" },
+                { columnId: "sample-table:column:signal", value: "Friday after 3 PM" },
+                { columnId: "sample-table:column:use", value: "Availability" },
+              ],
+            },
+            {
+              id: "sample-table:row:notes",
+              cells: [
+                { columnId: "sample-table:column:item", value: "Notes" },
+                { columnId: "sample-table:column:signal", value: "Warm tone" },
+                { columnId: "sample-table:column:use", value: "Email style" },
+              ],
+            },
+          ],
+        },
+      },
     };
+    return tableProps;
   }
 
   return {
     title: "Sample chart",
     series: [
-      { label: "Mon", value: 34 },
-      { label: "Tue", value: 52 },
-      { label: "Wed", value: 43 },
-      { label: "Thu", value: 65 },
-      { label: "Fri", value: 82 },
+      { id: "weekday:mon", label: "Mon", value: 34 },
+      { id: "weekday:tue", label: "Tue", value: 52 },
+      { id: "weekday:wed", label: "Wed", value: 43 },
+      { id: "weekday:thu", label: "Thu", value: 65 },
+      { id: "weekday:fri", label: "Fri", value: 82 },
     ],
   };
 }
@@ -616,29 +872,43 @@ function completionAction(text: string): "send" | "export" | "save" | "copy" {
   return "send";
 }
 
-function completionEmailProps(current: Record<string, unknown>, action: "send" | "export" | "save" | "copy"): Partial<EmailDraftSurfaceProps> {
+function completionEmailProps(
+  current: Record<string, unknown>,
+  action: "send" | "export" | "save" | "copy",
+): WorkspaceEmailDraftSurfacePropsV1 {
   const existing = readEmailProps(current);
   const label = `${capitalize(action)} ready for approval`;
 
   if (action === "send") {
-    return {
+    const approval = createPendingApprovalBinding(
+      "open_mail_compose",
+      WORKSPACE_EMAIL_DRAFT_SURFACE_ID,
+    );
+    return mergeEmailProps(existing, {
       statusLabel: label,
       statusDetail: `Send needs explicit approval. Recipient: ${existing.to || "not confirmed"}. Subject: ${existing.subject || "untitled"}. No mail has been sent.`,
       safetyChecklist: [
         "Review recipient, subject, body, attachments, and timing before approval.",
         "Do not use Reply All, add recipients, or send externally until explicitly confirmed.",
       ],
-    };
+      approval: {
+        actionId: "open_mail_compose",
+        previewRevision: approval.previewRevision,
+      },
+    }, false);
   }
 
-  return {
+  return mergeEmailProps(existing, {
     statusLabel: label,
     statusDetail: `${label}. This is still only in the Adaptive Surface workspace. No mail has been sent.`,
     safetyChecklist: ["Review the draft before using it outside the app."],
-  };
+    approval: undefined,
+  }, false);
 }
 
-function reviewPendingEmailActionProps(existing: EmailDraftSurfaceProps): Partial<EmailDraftSurfaceProps> {
+function reviewPendingEmailActionProps(
+  existing: WorkspaceEmailDraftSurfacePropsV1,
+): Partial<WorkspaceEmailDraftContentV1> {
   if (existing.statusLabel === "Send ready for approval") {
     return {
       statusLabel: "Send ready for approval",
@@ -731,14 +1001,6 @@ function softenEscalation(body: string) {
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function mentionsCalendar(instruction: string) {
-  return /\bcalendar|availability|schedule|friday|after 3|after three\b/i.test(instruction);
-}
-
-function mentionsNotes(instruction: string) {
-  return /\bnotes?|recent notes?\b/i.test(instruction);
 }
 
 function normalize(value: string) {

@@ -1,5 +1,16 @@
 import { create } from "zustand";
 import {
+  buildResumeBrief,
+  captureContextCapsule,
+  parsePersistableContextCapsuleV1,
+  preparePersistableContextCapsuleV1,
+  restoreWorkspaceSession,
+  type CognitiveOperation,
+  type ContextCapsuleV1,
+  type PersistableContextCapsuleProjectionHints,
+  type ReversibleHistoryEntryV1,
+} from "@/context-capsules";
+import {
   applyRuntimeEventsToWorkspace,
   createControlPlaneProjection,
   createMockControlPlaneCompletionEvents,
@@ -9,6 +20,12 @@ import {
   isMigratedControlPlaneUtterance,
   type ControlPlaneProjection,
 } from "@/control-plane/runtime-event-reducer";
+import {
+  CONTROL_PLANE_DEPENDENCY_SURFACE_ID,
+  createWorkflowDependencyInspectionAuthority,
+  readWorkflowDependencyMapV1,
+  workflowDependencyAuthorityMatches,
+} from "@/control-plane/workflow-dependency-map";
 import { classifyPartialTranscript } from "@/intent/intent-classifier";
 import { buildSurfaceDraft } from "@/intent/surface-draft";
 import type { IntentDetection } from "@/intent/types";
@@ -37,6 +54,16 @@ import {
   runLocalInboxNavigator,
   selectEmailAssessmentModelId,
 } from "@/email-intelligence/run-local-inbox-navigator";
+import {
+  extractDailyMailTriageIntent,
+  type DailyMailTriageIntentV1,
+} from "@/email-intelligence/daily-mail-intent";
+import {
+  MAIL_ACTION_GROUP_COMPARISON_POLICY_REQUIREMENT_ID,
+  MAIL_ACTION_GROUP_COMPARISON_REASON,
+  MAIL_ACTION_GROUP_COMPARISON_SCAN_REQUIREMENT_ID,
+  readValidMailActionGroupComparisonMetadata,
+} from "@/email-intelligence/mail-action-group-comparison";
 import { initialSurfaces } from "@/lib/surface-fixtures";
 import { isTauriRuntime } from "@/lib/tauri";
 import {
@@ -52,9 +79,26 @@ import {
   shouldAttemptModelRouting,
 } from "@/model-intent/model-intent-routing";
 import { isAppleAppReadCommand, runFoundationCommand } from "@/local-context/work-command-runner";
+import {
+  bindPendingApprovalCommand,
+  clearConsumedApprovalSurfacePatches,
+  expireUnboundApprovalSurfacePatches,
+  isPendingApprovalBoundToCurrentSurface,
+} from "@/local-context/approval-binding";
+import {
+  createApprovalPresentationAcknowledgement,
+  isCurrentApprovalPresentationAcknowledgement,
+  type ApprovalPresentationAcknowledgementV1,
+  type ApprovalPresentationIdentity,
+} from "@/local-context/approval-presentation-acknowledgement";
 import { routeFoundationCommand } from "@/local-context/work-command-router";
-import type { FoundationCommand, FoundationCommandMemory } from "@/local-context/work-command-types";
+import type {
+  FoundationCommand,
+  FoundationCommandMemory,
+  PendingApproval,
+} from "@/local-context/work-command-types";
 import { getActiveObjective } from "@/objectives/objective-memory";
+import { createPlannedActions } from "@/objectives/objective-registry";
 import { applyObjectiveRouting, attachObjectsToObjectiveFrame, createObjectiveFrame } from "@/objectives/objective-reducer";
 import { routeUtteranceToObjectiveFrame } from "@/objectives/objective-router";
 import type { ObjectiveFrame, ObjectiveRoutingDecision } from "@/objectives/objective-types";
@@ -78,10 +122,17 @@ import {
   FICTIONAL_DEMO_REQUEST,
 } from "@/project-catchup/fixtures/fictional-demo-project";
 import { applySurfacePatch, applySurfacePatches } from "@/surface-engine/patch-reducer";
+import {
+  readWorkspaceSurfaceSemanticMetadata,
+  type DensityMode,
+} from "@/surface-compiler";
+import { deriveCognitiveGrammarFromWorkflow } from "@/surface-compiler/policies";
+import { deriveWorkspaceCompilerWorkflow } from "@/surface-compiler/workspace-adapter";
+import type { EmailDashboardSurfacePropsV1 } from "@/surfaces/email-dashboard/email-dashboard-contract";
 import { createLatestRequestGuard } from "@/lib/latest-request-guard";
 import type { SurfacePatch } from "@/surface-engine/patch-types";
 import type { SurfaceSession, SurfaceSessionPatch } from "@/surface-engine/session-manager";
-import type { IntegrationSettings, StreamStatus, SurfaceConfig } from "@/types/surface";
+import type { ContextSourceId, IntegrationSettings, StreamStatus, SurfaceConfig } from "@/types/surface";
 import type { LocalModelStatus, ModelIntentRefinement, ModelRoutingState } from "@/types/model-intent";
 import type { RuntimeEventEnvelope } from "@/types/control-plane";
 import type {
@@ -93,7 +144,20 @@ import type {
   AppleReminder,
 } from "@/types/context";
 import { routeVoiceAction, routedActionToPatches } from "@/workspace/voice-router";
+import {
+  resolveWorkspaceVoiceReferent,
+  type WorkspaceVoiceReferentResolution,
+} from "@/workspace/voice-referent-router";
 import { applyWorkspacePatches, createInitialWorkspaceSession } from "@/workspace/workspace-reducer";
+import {
+  applyWorkspaceEmailDraftGenerationBody,
+  createWorkspaceEmailDraftFieldPatch,
+} from "@/workspace/email-draft-state";
+import {
+  WORKSPACE_EMAIL_SEND_ACTION_ID,
+  readWorkspaceEmailDraftSurfacePropsV1,
+  type WorkspaceEmailDraftFieldV1,
+} from "@/workspace/email-draft-contract";
 import { assignWorkspaceLayout, shouldCommandBecomePrimary } from "@/workspace/layout/workspace-layout-engine";
 import type {
   CalendarPanelProps,
@@ -117,6 +181,8 @@ import {
 } from "@/stores/integration-settings-persistence";
 
 const CONTROL_PLANE_PENDING_REQUEST_KEY = "adaptiveSurface.controlPlane.pendingRequest.v1";
+const MAIL_COMPARISON_SURFACE_ID = "control-plane-inbox-triage";
+const MAIL_COMPARISON_VOICE_CLARIFICATION_SURFACE_ID = "workspace-mail-comparison-voice-clarification";
 const pendingControlPlaneCatchUps = new Set<string>();
 let latestLocalModelInventoryRequestId: string | null = null;
 let latestVoiceFinalGeneration = 0;
@@ -181,6 +247,17 @@ interface AppleContextState {
   error: string | null;
 }
 
+interface ContextCapsuleRuntimeSnapshot {
+  capsule: ContextCapsuleV1;
+  workspaceSession: WorkspaceSession;
+  objectives: ObjectiveFrame[];
+  activeObjectiveId: string | null;
+  objectiveHistory: string[];
+  relevantContextObjectIds: string[];
+  workObjects: WorkObjectIndex;
+  foundationCommandMemory: FoundationCommandMemory;
+}
+
 interface SurfaceState {
   activeSurfaceId: string;
   commandOpen: boolean;
@@ -197,6 +274,12 @@ interface SurfaceState {
   emittedPatches: SurfaceSessionPatch[];
   workspaceSession: WorkspaceSession;
   workspacePatches: WorkspacePatch[];
+  workspaceGeneration: number;
+  surfaceDensity: DensityMode;
+  surfaceDensityPreference: DensityMode | null;
+  contextCapsules: ContextCapsuleV1[];
+  contextCapsuleSnapshots: Record<string, ContextCapsuleRuntimeSnapshot>;
+  lastResumedContextCapsuleId: string | null;
   lastRoutedAction: RoutedVoiceAction | null;
   workObjects: WorkObjectIndex;
   activeObjectiveId: string | null;
@@ -211,6 +294,8 @@ interface SurfaceState {
   emailGeneration: { phase: "idle" | "streaming" | "error"; error: string | null };
   searchPresentationModeOverrides: Record<string, SearchPresentationMode>;
   foundationCommandMemory: FoundationCommandMemory;
+  foundationCommandRequestId: string | null;
+  approvalPresentationAcknowledgement: ApprovalPresentationAcknowledgementV1 | null;
   controlPlane: ControlPlaneProjection;
   draftSurface: SurfaceConfig | null;
   firstPartialLatencyMs: number | null;
@@ -233,6 +318,11 @@ interface SurfaceState {
   startProjectCatchUpDemo: (utterance?: string) => boolean;
   runProjectCatchUpJudgeCommand: (text: string) => boolean;
   updateProjectCatchUpReply: (field: ProjectCatchUpReplyFieldV1, value: string) => boolean;
+  updateWorkspaceEmailDraftField: (
+    surfaceId: string,
+    field: WorkspaceEmailDraftFieldV1,
+    value: string,
+  ) => boolean;
   resolveProjectCatchUpReminderApproval: (
     resolution: ProjectCatchUpApprovalResolutionV1,
   ) => boolean;
@@ -240,6 +330,20 @@ interface SurfaceState {
   receiveVoiceFinal: (text: string) => void;
   clearVoiceDraft: () => void;
   clearWorkspace: () => void;
+  setSurfaceDensity: (density: DensityMode) => void;
+  clearSurfaceDensityPreference: () => void;
+  setControlPlaneDependencyInspection: (
+    surfaceId: string,
+    inspecting: boolean,
+  ) => boolean;
+  resumeContextCapsule: (capsuleId: string) => boolean;
+  createDurableContextCapsuleCheckpoint: () => ContextCapsuleV1 | null;
+  readDurableContextCapsuleCaptures: () => ContextCapsuleV1[];
+  reconstructDurableContextCapsule: (capsule: ContextCapsuleV1) => boolean;
+  reconcileDeletedDurableContextCapsule: (capsuleId: string) => void;
+  reconcileClearedDurableContextCapsules: () => void;
+  discardContextCapsule: (capsuleId: string) => boolean;
+  discardAllContextCapsules: () => void;
   appendTranscript: (text: string) => void;
   applyBlueprintPatch: (surfaceId: string, patch: SurfacePatch) => void;
   applyBlueprintPatches: (surfaceId: string, patches: SurfacePatch[]) => void;
@@ -260,9 +364,11 @@ interface SurfaceState {
   updateObjectiveFromVoice: (text: string) => void;
   routeUtteranceToObjective: (text: string) => ObjectiveRoutingDecision;
   attachObjectsToObjective: (objectIds: string[], objectiveId: string) => void;
+  selectMailComparisonAlternative: (alternativeId: string) => boolean;
   completeObjective: (objectiveId: string) => void;
   pauseObjective: (objectiveId: string) => void;
   switchToObjective: (objectiveId: string) => void;
+  acknowledgeApprovalPresentation: (identity: ApprovalPresentationIdentity) => boolean;
   executeFoundationCommand: (
     text: string,
     layoutPreference?: FoundationCommand["layoutPreference"],
@@ -287,6 +393,12 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
   emittedPatches: [],
   workspaceSession: createInitialWorkspaceSessionForRuntime(),
   workspacePatches: [],
+  workspaceGeneration: 0,
+  surfaceDensity: "standard",
+  surfaceDensityPreference: null,
+  contextCapsules: [],
+  contextCapsuleSnapshots: {},
+  lastResumedContextCapsuleId: null,
   lastRoutedAction: null,
   workObjects: {},
   activeObjectiveId: null,
@@ -310,6 +422,8 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
   emailGeneration: { phase: "idle", error: null },
   searchPresentationModeOverrides: {},
   foundationCommandMemory: {},
+  foundationCommandRequestId: null,
+  approvalPresentationAcknowledgement: null,
   controlPlane: createControlPlaneProjection(),
   draftSurface: null,
   firstPartialLatencyMs: null,
@@ -332,13 +446,19 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
   settings: createInitialSettingsForRuntime(),
   setActiveSurface: (surfaceId) => {
     cancelProjectCatchUpDemoRun();
-    set((state) => ({
-      activeSurfaceId: surfaceId,
-      commandOpen: false,
-      ...(surfaceId !== "blank" && state.workspaceSession.surfaces.length
-        ? resetWorkspaceState()
-        : {}),
-    }));
+    set((state) => {
+      const leavingWorkspace = surfaceId !== "blank" && state.workspaceSession.surfaces.length > 0;
+      return {
+        activeSurfaceId: surfaceId,
+        commandOpen: false,
+        appleControlPlaneRequestId: null,
+        workspaceGeneration: leavingWorkspace
+          ? state.workspaceGeneration + 1
+          : state.workspaceGeneration,
+        ...(leavingWorkspace ? captureActiveContext(state, "Opened another surface") : {}),
+        ...(leavingWorkspace ? resetWorkspaceState() : {}),
+      };
+    });
   },
   setCommandOpen: (commandOpen) => set({ commandOpen }),
   setDebugHudOpen: (debugHudOpen) =>
@@ -454,6 +574,60 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
     }));
     return true;
   },
+  updateWorkspaceEmailDraftField: (surfaceId, field, value) => {
+    const current = get();
+    const surface = current.workspaceSession.surfaces.find(
+      (candidate) => candidate.id === surfaceId,
+    );
+    const activeObjective = getActiveObjective(
+      current.objectives,
+      current.activeObjectiveId,
+    );
+    if (
+      !surface
+      || current.workspaceSession.primarySurfaceId !== surfaceId
+      || activeObjective?.status === "needs_approval"
+      || current.foundationCommandMemory.pendingApproval?.referentId === surfaceId
+    ) {
+      return false;
+    }
+    const patch = createWorkspaceEmailDraftFieldPatch(surface, field, value);
+    if (patch === null) {
+      return false;
+    }
+
+    set((state) => ({
+      workspaceSession: applyWorkspacePatches(state.workspaceSession, [patch]),
+      workspacePatches: [patch, ...state.workspacePatches].slice(0, 36),
+    }));
+    return true;
+  },
+  acknowledgeApprovalPresentation: (identity) => {
+    const current = get();
+    const acknowledgement = createApprovalPresentationAcknowledgement(
+      identity,
+      current.foundationCommandMemory.pendingApproval,
+      current.workspaceSession,
+      current.workspaceGeneration,
+    );
+    if (!acknowledgement) {
+      return false;
+    }
+    const existing = current.approvalPresentationAcknowledgement;
+    if (
+      existing?.schemaVersion === acknowledgement.schemaVersion
+      && existing.workspaceGeneration === acknowledgement.workspaceGeneration
+      && existing.workspaceSessionId === acknowledgement.workspaceSessionId
+      && existing.actionId === acknowledgement.actionId
+      && existing.referentId === acknowledgement.referentId
+      && existing.controlSurfaceId === acknowledgement.controlSurfaceId
+      && existing.previewRevision === acknowledgement.previewRevision
+    ) {
+      return true;
+    }
+    set({ approvalPresentationAcknowledgement: acknowledgement });
+    return true;
+  },
   resolveProjectCatchUpReminderApproval: (resolution) => {
     if (!isProjectCatchUpJudgeMode()) {
       return false;
@@ -508,6 +682,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       modelRouting: state.modelRouting.phase === "routing" || state.modelRouting.requestId
         ? { ...state.modelRouting, phase: "idle", requestId: null }
         : state.modelRouting,
+      appleControlPlaneRequestId: null,
     }));
 
     if (/\b(clear|reset)\s+(the\s+)?workspace\b/i.test(text)) {
@@ -537,7 +712,9 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
     // only re-routes when the deterministic pass had nothing to show (D6).
     const intentTitleBeforeRouting = get().activeIntent?.title ?? null;
     const intentKindBeforeRouting = get().activeIntent?.intent ?? null;
-    const routeOutcome = routeFinalVoiceThroughControlPlane(set, get, text, text, null);
+    const routeOutcome = routeFinalVoiceThroughControlPlane(set, get, text, text, null, {
+      voiceFinalGeneration,
+    });
 
     if (shouldAttemptModelRouting(get().settings, isTauriRuntime())) {
       void refineFinalVoiceInBackground(
@@ -554,6 +731,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
   clearVoiceDraft: () => {
     cancelProjectCatchUpDemoRun();
     set((state) => ({
+      ...captureActiveContext(state, "Voice workspace cleared"),
       activeSurfaceId: "blank",
       partialTranscript: "",
       committedTranscript: "",
@@ -562,6 +740,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       emittedPatches: [],
       draftSurface: null,
       firstPartialLatencyMs: null,
+      workspaceGeneration: state.workspaceGeneration + 1,
       workspaceSession: createInitialWorkspaceSession(),
       workspacePatches: [],
       lastRoutedAction: null,
@@ -573,16 +752,19 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       lastCapabilityAction: null,
       lastApprovalRequired: false,
       foundationCommandMemory: {},
+      foundationCommandRequestId: null,
       controlPlane: createControlPlaneProjection(),
       modelRouting: { ...state.modelRouting, phase: "idle", requestId: null },
       emailGeneration: { phase: "idle", error: null },
       searchPresentationModeOverrides: {},
       debugHudOpen: false,
+      appleControlPlaneRequestId: null,
     }));
   },
   clearWorkspace: () => {
     cancelProjectCatchUpDemoRun();
     set((state) => ({
+      ...captureActiveContext(state, "Workspace cleared"),
       activeSurfaceId: "blank",
       partialTranscript: "",
       committedTranscript: "",
@@ -591,6 +773,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       emittedPatches: [],
       draftSurface: null,
       firstPartialLatencyMs: null,
+      workspaceGeneration: state.workspaceGeneration + 1,
       workspaceSession: createInitialWorkspaceSession(),
       workspacePatches: [],
       lastRoutedAction: null,
@@ -602,13 +785,296 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       lastCapabilityAction: null,
       lastApprovalRequired: false,
       foundationCommandMemory: {},
+      foundationCommandRequestId: null,
       controlPlane: createControlPlaneProjection(),
       modelRouting: { ...state.modelRouting, phase: "idle", requestId: null },
       emailGeneration: { phase: "idle", error: null },
       searchPresentationModeOverrides: {},
       transcript: commitTranscript(state.transcript, "clear workspace"),
+      appleControlPlaneRequestId: null,
     }));
   },
+  setSurfaceDensity: (surfaceDensity) => set({
+    surfaceDensity,
+    surfaceDensityPreference: surfaceDensity,
+  }),
+  clearSurfaceDensityPreference: () => set({
+    surfaceDensityPreference: null,
+  }),
+  setControlPlaneDependencyInspection: (surfaceId, inspecting) => {
+    const current = get();
+    const map = readWorkflowDependencyMapV1(
+      current.controlPlane.workflowDependencyMap,
+    );
+    const surface = current.workspaceSession.surfaces.find((candidate) => (
+      candidate.id === surfaceId
+    ));
+    if (
+      map === null
+      || surfaceId !== CONTROL_PLANE_DEPENDENCY_SURFACE_ID
+      || current.workspaceSession.primarySurfaceId !== surfaceId
+      || surface?.status !== "active"
+      || !workflowDependencyAuthorityMatches(map, {
+        sessionId: current.controlPlane.sessionId ?? "",
+        objectiveId: current.controlPlane.objectiveId ?? "",
+        graphId: current.controlPlane.graphId,
+        planRevision: current.controlPlane.planRevision,
+      })
+    ) {
+      return false;
+    }
+    const authority = createWorkflowDependencyInspectionAuthority(map);
+    if (authority === null) return false;
+
+    set((state) => ({
+      controlPlane: {
+        ...state.controlPlane,
+        dependencyInspectionAuthority: inspecting ? authority : null,
+      },
+    }));
+    return true;
+  },
+  resumeContextCapsule: (capsuleId) => {
+    const current = get();
+    const snapshot = current.contextCapsuleSnapshots[capsuleId];
+    if (!snapshot) {
+      return false;
+    }
+
+    cancelProjectCatchUpDemoRun();
+    const restoredWorkObjects = structuredClone(snapshot.workObjects);
+    const restoredCommandMemory = structuredClone(snapshot.foundationCommandMemory);
+    const candidatePendingApproval = restoredCommandMemory.pendingApproval;
+    const restoredPendingApproval = candidatePendingApproval
+      && isPendingApprovalBoundToCurrentSurface(candidatePendingApproval, snapshot.workspaceSession)
+      ? candidatePendingApproval
+      : undefined;
+    const approvalExpiryPatches = expireUnboundApprovalSurfacePatches(
+      snapshot.workspaceSession,
+      restoredPendingApproval,
+    );
+    const approvalPreviewExpired = !restoredPendingApproval && (
+      Boolean(candidatePendingApproval)
+      || snapshot.capsule.continuity.pendingApprovalIds.length > 0
+      || approvalExpiryPatches.length > 0
+    );
+    const { pendingApproval: _discardedPendingApproval, ...restoredReferentMemory } = restoredCommandMemory;
+    void _discardedPendingApproval;
+    const foundationCommandMemory: FoundationCommandMemory = restoredPendingApproval
+      ? { ...restoredReferentMemory, pendingApproval: restoredPendingApproval }
+      : restoredReferentMemory;
+    const resumeBrief = buildResumeBrief(snapshot.capsule, approvalPreviewExpired
+      ? {
+          sinceThen: "The saved approval preview expired",
+          next: "Request a fresh approval preview",
+        }
+      : undefined);
+    const restoredWorkspaceSession = applyWorkspacePatches(
+      snapshot.workspaceSession,
+      approvalExpiryPatches,
+    );
+    const restoredObjectives = syncEmailApprovalObjective(
+      restoreContextCapsuleObjectives(
+        snapshot.objectives,
+        restoredWorkObjects,
+        restoredWorkspaceSession,
+      ),
+      snapshot.activeObjectiveId,
+      restoredWorkspaceSession,
+      foundationCommandMemory,
+    );
+    const capturedCurrent = captureActiveContext(current, "Switched to a preserved context");
+    const capturedCapsules = capturedCurrent.contextCapsules ?? current.contextCapsules;
+    const contextCapsules = capturedCapsules.some((capsule) => capsule.id === capsuleId)
+      ? capturedCapsules
+      : [...capturedCapsules.slice(0, 7), snapshot.capsule];
+    const capturedSnapshots = capturedCurrent.contextCapsuleSnapshots ?? current.contextCapsuleSnapshots;
+    const retainedIds = new Set(contextCapsules.map((capsule) => capsule.id));
+    const contextCapsuleSnapshots = Object.fromEntries(
+      Object.entries({
+        ...capturedSnapshots,
+        [capsuleId]: snapshot,
+      }).filter(([id]) => retainedIds.has(id)),
+    );
+    set({
+      contextCapsules,
+      contextCapsuleSnapshots,
+      activeSurfaceId: "blank",
+      commandOpen: false,
+      partialTranscript: "",
+      activeIntent: null,
+      draftSurface: null,
+      workspaceGeneration: current.workspaceGeneration + 1,
+      workspaceSession: {
+        ...restoredWorkspaceSession,
+        active: restoredWorkspaceSession.surfaces.length > 0,
+        recentContext: {
+          ...restoredWorkspaceSession.recentContext,
+          contextResumeBrief: resumeBrief,
+          surfaceContinuity: {
+            operation: "Orient",
+            latestChange: resumeBrief.sinceThen.replace(/^Since then:\s*/, ""),
+            morphReason: "A preserved Context Capsule was restored",
+          },
+        },
+      },
+      workspacePatches: [],
+      objectives: restoredObjectives,
+      activeObjectiveId: snapshot.activeObjectiveId,
+      objectiveHistory: snapshot.objectiveHistory,
+      workObjects: restoredWorkObjects,
+      relevantContextObjectIds: snapshot.relevantContextObjectIds.filter((id) => (
+        restoredWorkObjects[id] !== undefined
+      )),
+      foundationCommandMemory,
+      foundationCommandRequestId: null,
+      lastResumedContextCapsuleId: capsuleId,
+      lastCapabilityAction: "context-capsule:restored-in-memory",
+      lastApprovalRequired: restoredPendingApproval !== undefined,
+    });
+    return true;
+  },
+  createDurableContextCapsuleCheckpoint: () => {
+    const current = get();
+    const capsule = createPrivacyBoundedContextCapsule(current, {
+      capturedAt: Date.now(),
+      capsuleId: durableContextCapsuleCheckpointId(current.workspaceSession.id),
+    });
+    if (capsule === null) return null;
+    const objective = getActiveObjective(current.objectives, current.activeObjectiveId);
+    return preparePersistableContextCapsuleV1(capsule, {
+      objectiveKind: objective?.kind ?? null,
+      contextSources: objective?.requiredContext.map((requirement) => requirement.source) ?? [],
+      ...durableCompilerProjectionHints(current.workspaceSession, objective),
+    });
+  },
+  readDurableContextCapsuleCaptures: () => {
+    const current = get();
+    return current.contextCapsules.map((capsule) => (
+      prepareStoredContextCapsuleForDurablePersistence(current, capsule)
+    ));
+  },
+  reconstructDurableContextCapsule: (candidate) => {
+    let capsule: ContextCapsuleV1;
+    try {
+      capsule = parsePersistableContextCapsuleV1(candidate);
+    } catch {
+      return false;
+    }
+
+    const restoredWorkspaceSession = restoreWorkspaceSession(capsule);
+    if (restoredWorkspaceSession.surfaces.length === 0) {
+      return false;
+    }
+
+    cancelProjectCatchUpDemoRun();
+    const current = get();
+    const resumeBrief = buildResumeBrief(capsule, {
+      sinceThen: "Saved context was reopened; source freshness has not yet been checked",
+      next: capsule.taskIdentity?.resumeMode === "orientation_requires_refresh"
+        || capsule.continuity.sourceReferences.length > 0
+        ? "Refresh permitted sources before continuing"
+        : undefined,
+    });
+    const capturedCurrent = captureActiveContext(current, "Opened saved context");
+    const capturedCapsules = capturedCurrent.contextCapsules ?? current.contextCapsules;
+    const contextCapsules = [
+      capsule,
+      ...capturedCapsules.filter((item) => item.id !== capsule.id),
+    ].slice(0, 8);
+    const retainedIds = new Set(contextCapsules.map((item) => item.id));
+    const capturedSnapshots = capturedCurrent.contextCapsuleSnapshots
+      ?? current.contextCapsuleSnapshots;
+    const contextCapsuleSnapshots = Object.fromEntries(
+      Object.entries(capturedSnapshots).filter(([id]) => (
+        id !== capsule.id && retainedIds.has(id)
+      )),
+    );
+
+    set({
+      activeSurfaceId: "blank",
+      commandOpen: false,
+      partialTranscript: "",
+      activeIntent: null,
+      draftSurface: null,
+      workspaceGeneration: current.workspaceGeneration + 1,
+      workspaceSession: {
+        ...restoredWorkspaceSession,
+        active: true,
+        recentContext: {
+          contextResumeBrief: resumeBrief,
+          surfaceContinuity: {
+            operation: "Orient",
+            latestChange: "Saved semantic context reopened; sources still need refresh",
+            morphReason: "A cross-launch Context Capsule was reconstructed safely",
+          },
+        },
+      },
+      workspacePatches: [],
+      contextCapsules,
+      contextCapsuleSnapshots,
+      lastResumedContextCapsuleId: capsule.id,
+      objectives: [],
+      activeObjectiveId: null,
+      objectiveHistory: [],
+      lastObjectiveRoutingDecision: null,
+      workObjects: {},
+      relevantContextObjectIds: [],
+      foundationCommandMemory: {},
+      foundationCommandRequestId: null,
+      approvalPresentationAcknowledgement: null,
+      controlPlane: createControlPlaneProjection(),
+      emailGeneration: { phase: "idle", error: null },
+      lastRoutedAction: null,
+      lastCapabilityAction: "context-capsule:restored-durable-semantic",
+      lastApprovalRequired: false,
+    });
+    return true;
+  },
+  reconcileDeletedDurableContextCapsule: (capsuleId) => set((state) => {
+    const removedRawIds = new Set(
+      state.contextCapsules.flatMap((capsule) => {
+        if (capsule.id === capsuleId) return [capsule.id];
+        try {
+          return prepareStoredContextCapsuleForDurablePersistence(state, capsule).id === capsuleId
+            ? [capsule.id]
+            : [];
+        } catch {
+          return [];
+        }
+      }),
+    );
+    removedRawIds.add(capsuleId);
+    const contextCapsuleSnapshots = Object.fromEntries(
+      Object.entries(state.contextCapsuleSnapshots).filter(([id]) => !removedRawIds.has(id)),
+    );
+    return {
+      contextCapsules: state.contextCapsules.filter((capsule) => !removedRawIds.has(capsule.id)),
+      contextCapsuleSnapshots,
+      lastResumedContextCapsuleId: state.lastResumedContextCapsuleId !== null
+        && removedRawIds.has(state.lastResumedContextCapsuleId)
+        ? null
+        : state.lastResumedContextCapsuleId,
+    };
+  }),
+  reconcileClearedDurableContextCapsules: () => set(emptyContextCapsuleState()),
+  discardContextCapsule: (capsuleId) => {
+    const current = get();
+    if (!current.contextCapsuleSnapshots[capsuleId]) {
+      return false;
+    }
+    const { [capsuleId]: _discarded, ...contextCapsuleSnapshots } = current.contextCapsuleSnapshots;
+    void _discarded;
+    set({
+      contextCapsules: current.contextCapsules.filter((capsule) => capsule.id !== capsuleId),
+      contextCapsuleSnapshots,
+      lastResumedContextCapsuleId: current.lastResumedContextCapsuleId === capsuleId
+        ? null
+        : current.lastResumedContextCapsuleId,
+    });
+    return true;
+  },
+  discardAllContextCapsules: () => set(emptyContextCapsuleState()),
   appendTranscript: (text) =>
     set((state) => ({
       transcript: [{ id: crypto.randomUUID(), text, at: Date.now(), status: "committed" as const }, ...state.transcript].slice(0, 12),
@@ -637,6 +1103,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       const next = { ...state.settings, ...settings };
       persistIntegrationSettings(next);
       const routingSettingsChanged = didRoutingSettingsChange(state.settings, next);
+      const contextAccessNarrowing = getContextAccessNarrowing(state.settings, next);
       const modelRouting = routingSettingsChanged
         ? {
             ...state.modelRouting,
@@ -646,6 +1113,10 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
             lastError: null,
           }
         : state.modelRouting;
+      const contextSanitization = didContextAccessNarrow(contextAccessNarrowing)
+        ? removeRevokedContextState(state, contextAccessNarrowing)
+        : {};
+      const contextSanitizedState = { ...state, ...contextSanitization };
       if (settings.appleScriptEnabled === false) {
         return {
           settings: next,
@@ -653,10 +1124,20 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
           appleReadEpoch: state.appleReadEpoch + 1,
           appleContextRequestId: null,
           appleControlPlaneRequestId: null,
-          ...removeAppleDerivedState(state),
+          ...removeAppleDerivedState(contextSanitizedState),
+          ...emptyContextCapsuleState(),
         };
       }
-      return { settings: next, modelRouting };
+      return {
+        settings: next,
+        modelRouting,
+        ...(didContextAccessNarrow(contextAccessNarrowing)
+          ? {
+              ...contextSanitization,
+              ...emptyContextCapsuleState(),
+            }
+          : {}),
+      };
     }),
   beginAppleContextRequest: () => {
     const state = get();
@@ -764,6 +1245,11 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
     const decision = routeUtteranceToObjectiveFrame(text, null, get().objectives);
     const objective = createObjectiveFrame(text, { ...decision, route: "create_new_objective" });
     set((state) => ({
+      ...(state.activeObjectiveId
+        ? captureActiveContext(state, "Started a new objective")
+        : {}),
+      workspaceGeneration: state.workspaceGeneration + 1,
+      foundationCommandRequestId: null,
       objectives: [...state.objectives, objective],
       activeObjectiveId: objective.id,
       objectiveHistory: [objective.id, ...state.objectiveHistory].slice(0, 12),
@@ -800,22 +1286,74 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       ),
       relevantContextObjectIds: Array.from(new Set([...state.relevantContextObjectIds, ...objectIds])),
     })),
+  selectMailComparisonAlternative: (alternativeId) => {
+    const state = get();
+    const activeObjective = getActiveObjective(state.objectives, state.activeObjectiveId);
+    const surface = state.workspaceSession.surfaces.find((item) => (
+      item.id === MAIL_COMPARISON_SURFACE_ID && item.kind === "email_dashboard"
+    ));
+    if (
+      activeObjective?.kind !== "compare_mail_action_groups"
+      || !surface
+    ) {
+      return false;
+    }
+    const semanticMetadata = readValidMailActionGroupComparisonMetadata(surface.props);
+    if (semanticMetadata === null) {
+      return false;
+    }
+    const alternativeIds = new Set(
+      semanticMetadata.comparison!.alternatives.map((alternative) => alternative.id),
+    );
+    if (!alternativeIds.has(alternativeId)) {
+      return false;
+    }
+
+    set((current) => ({
+      objectives: current.objectives.map((objective) => (
+        objective.id === activeObjective.id && objective.kind === "compare_mail_action_groups"
+          ? {
+              ...objective,
+              activeObjectIds: [
+                ...objective.activeObjectIds.filter((id) => !alternativeIds.has(id)),
+                alternativeId,
+              ],
+              updatedAt: Date.now(),
+            }
+          : objective
+      )),
+    }));
+    return true;
+  },
   completeObjective: (objectiveId) =>
     set((state) => ({
+      ...(state.activeObjectiveId === objectiveId
+        ? captureActiveContext(state, "Objective completed")
+        : {}),
       objectives: state.objectives.map((objective) =>
         objective.id === objectiveId ? { ...objective, status: "completed", updatedAt: Date.now() } : objective,
       ),
       activeObjectiveId: state.activeObjectiveId === objectiveId ? null : state.activeObjectiveId,
+      foundationCommandRequestId: state.activeObjectiveId === objectiveId
+        ? null
+        : state.foundationCommandRequestId,
     })),
   pauseObjective: (objectiveId) =>
     set((state) => ({
+      ...captureActiveContext(state, "Objective paused"),
       objectives: state.objectives.map((objective) =>
         objective.id === objectiveId ? { ...objective, status: "paused", updatedAt: Date.now() } : objective,
       ),
       activeObjectiveId: state.activeObjectiveId === objectiveId ? null : state.activeObjectiveId,
+      foundationCommandRequestId: state.activeObjectiveId === objectiveId
+        ? null
+        : state.foundationCommandRequestId,
     })),
   switchToObjective: (objectiveId) =>
     set((state) => ({
+      ...captureActiveContext(state, "Switched objectives"),
+      workspaceGeneration: state.workspaceGeneration + 1,
+      foundationCommandRequestId: null,
       objectives: state.objectives.map((objective) =>
         objective.id === objectiveId
           ? { ...objective, status: "active", updatedAt: Date.now() }
@@ -827,14 +1365,26 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
       objectiveHistory: [objectiveId, ...state.objectiveHistory.filter((id) => id !== objectiveId)].slice(0, 12),
     })),
   executeFoundationCommand: async (text, layoutPreference, options) => {
-    const command = routeFoundationCommand(text);
-    if (!command) {
+    const routedCommand = routeFoundationCommand(text);
+    if (!routedCommand) {
       return;
     }
+    const originState = get();
+    const foundationCommandRequestId = crypto.randomUUID();
+    const origin = {
+      requestId: foundationCommandRequestId,
+      workspaceGeneration: originState.workspaceGeneration,
+      workspaceSessionId: originState.workspaceSession.id,
+      activeObjectiveId: originState.activeObjectiveId,
+    };
+    const command = bindPendingApprovalCommand(
+      routedCommand,
+      originState.foundationCommandMemory.pendingApproval,
+    );
     command.layoutPreference = layoutPreference;
-    const appleReadEpoch = get().appleReadEpoch;
+    const appleReadEpoch = originState.appleReadEpoch;
     const appleReadCommand = isAppleAppReadCommand(command);
-    const appleReadStartedEnabled = get().settings.appleScriptEnabled;
+    const appleReadStartedEnabled = originState.settings.appleScriptEnabled;
 
     set((state) => {
       const allLoadingPatches = createFoundationLoadingPatches(
@@ -844,6 +1394,7 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
         command.adapter,
         command.layoutPreference,
         isAppleAppReadCommand(command) && !state.settings.appleScriptEnabled,
+        command.kind === "approve_pending_action",
       );
       // A refinement re-route must not duplicate the already-committed
       // transcript or the already-appended utterance (see RouteOptions).
@@ -863,33 +1414,130 @@ export const useSurfaceStore = create<SurfaceState>((set, get) => ({
         workspacePatches: [...loadingPatches, ...state.workspacePatches].slice(0, 36),
         lastCapabilityAction: command.adapter,
         lastApprovalRequired: command.requiresApproval,
+        foundationCommandRequestId,
       };
     });
 
     const current = get();
+    const consumedApprovalCandidate = command.kind === "approve_pending_action"
+      || command.kind === "cancel_pending_action"
+      ? current.foundationCommandMemory.pendingApproval
+      : undefined;
+    const consumedApprovalWasCurrent = consumedApprovalCandidate
+      ? isPendingApprovalBoundToCurrentSurface(consumedApprovalCandidate, current.workspaceSession)
+      : false;
     const result = await runFoundationCommand(command, current.workspaceSession, current.foundationCommandMemory, {
       appleAppBridgeEnabled: current.settings.appleScriptEnabled,
       generationModelId: selectEmailAssessmentModelId(
         current.modelRouting.localModel,
         current.settings.generationModelId ?? "qwen3.5:27b",
       ),
+      approvalPresentation: {
+        workspaceGeneration: current.workspaceGeneration,
+        acknowledgement: current.approvalPresentationAcknowledgement,
+      },
     });
+    if (!isCurrentFoundationCommandOrigin(get(), origin)) {
+      return;
+    }
     if (
       appleReadCommand && appleReadStartedEnabled &&
       (!get().settings.appleScriptEnabled || get().appleReadEpoch !== appleReadEpoch)
     ) {
+      set((state) => state.foundationCommandRequestId === foundationCommandRequestId
+        ? { foundationCommandRequestId: null }
+        : state);
       return;
     }
-    set((state) => ({
-      foundationCommandMemory: result.memory,
-      workspaceSession: applyWorkspacePatches(state.workspaceSession, result.patches),
-      workspacePatches: [...result.patches, ...state.workspacePatches].slice(0, 36),
-    }));
+    set((state) => {
+      if (!isCurrentFoundationCommandOrigin(state, origin)) {
+        return state;
+      }
+      const consumedApproval = consumedApprovalCandidate && !result.memory.pendingApproval
+        ? consumedApprovalCandidate
+        : undefined;
+      const approvalCompletionPatches = consumedApproval
+        ? clearConsumedApprovalSurfacePatches(
+            consumedApproval,
+            state.workspaceSession,
+            command.kind === "cancel_pending_action"
+              ? "canceled"
+              : consumedApprovalWasCurrent
+                ? "approved"
+                : "expired",
+          )
+        : [];
+      const appliedPatches = [...approvalCompletionPatches, ...result.patches];
+      const workspaceSession = applyWorkspacePatches(state.workspaceSession, appliedPatches);
+      const objectives = syncEmailApprovalObjective(
+        state.objectives,
+        state.activeObjectiveId,
+        workspaceSession,
+        result.memory,
+      );
+      return {
+        foundationCommandMemory: result.memory,
+        foundationCommandRequestId: null,
+        contextCapsuleSnapshots: invalidateConsumedApprovalSnapshots(
+          state.contextCapsuleSnapshots,
+          consumedApproval,
+        ),
+        workspaceSession,
+        workspacePatches: [...appliedPatches, ...state.workspacePatches].slice(0, 36),
+        objectives,
+        lastApprovalRequired: result.memory.pendingApproval !== undefined,
+      };
+    });
   },
   receiveControlPlaneRuntimeEvents: (events) => {
     applyControlPlaneRuntimeEvents(set, get, events);
   },
 }));
+
+// Presentation acknowledgement is intentionally ephemeral. Revalidate after
+// every store transition so content changes, approval replacement or
+// consumption, surface removal, and workspace generation/session changes
+// synchronously revoke stale authority without entering Context Capsules.
+useSurfaceStore.subscribe((state) => {
+  const acknowledgement = state.approvalPresentationAcknowledgement;
+  if (!acknowledgement) {
+    return;
+  }
+  const pending = state.foundationCommandMemory.pendingApproval;
+  if (
+    !pending
+    || !isCurrentApprovalPresentationAcknowledgement(
+      {
+        workspaceGeneration: state.workspaceGeneration,
+        acknowledgement,
+      },
+      pending,
+      state.workspaceSession,
+    )
+  ) {
+    useSurfaceStore.setState({ approvalPresentationAcknowledgement: null });
+  }
+});
+
+interface FoundationCommandOrigin {
+  requestId: string;
+  workspaceGeneration: number;
+  workspaceSessionId: string;
+  activeObjectiveId: string | null;
+}
+
+function isCurrentFoundationCommandOrigin(
+  state: Pick<
+    SurfaceState,
+    "foundationCommandRequestId" | "workspaceGeneration" | "workspaceSession" | "activeObjectiveId"
+  >,
+  origin: FoundationCommandOrigin,
+) {
+  return state.foundationCommandRequestId === origin.requestId
+    && state.workspaceGeneration === origin.workspaceGeneration
+    && state.workspaceSession.id === origin.workspaceSessionId
+    && state.activeObjectiveId === origin.activeObjectiveId;
+}
 
 function createInitialWorkspaceSessionForRuntime(): WorkspaceSession {
   if (!isProjectCatchUpJudgeMode()) {
@@ -947,6 +1595,8 @@ interface RouteOptions {
    * the utterance already appended by the first deterministic pass.
    */
   skipTranscriptCommit?: boolean;
+  /** Identifies the final utterance that owns any async generation it starts. */
+  voiceFinalGeneration?: number;
 }
 
 /**
@@ -1068,6 +1718,7 @@ async function refineFinalVoiceInBackground(
     ) {
       await routeFinalVoiceThroughControlPlane(set, get, text, routedText, refinement, {
         skipTranscriptCommit: true,
+        voiceFinalGeneration,
       });
     }
   } catch (error) {
@@ -1097,6 +1748,63 @@ function didRoutingSettingsChange(previous: IntegrationSettings, next: Integrati
     previous.routingModelId !== next.routingModelId ||
     previous.generationModelId !== next.generationModelId
   );
+}
+
+interface ContextAccessNarrowing {
+  revokedTrustedRoots: string[];
+  revokedPersonalFileIndexPaths: string[];
+  revokedSourceIds: ContextSourceId[];
+  localFilesFullyRevoked: boolean;
+}
+
+function didLocalFileScopeNarrow(narrowing: ContextAccessNarrowing) {
+  return narrowing.localFilesFullyRevoked
+    || narrowing.revokedTrustedRoots.length > 0
+    || narrowing.revokedPersonalFileIndexPaths.length > 0
+    || narrowing.revokedSourceIds.includes("local-files");
+}
+
+function getContextAccessNarrowing(
+  previous: IntegrationSettings,
+  next: IntegrationSettings,
+): ContextAccessNarrowing {
+  const nextRoots = new Set(next.trustedFileRoots.map((root) => root.trim()).filter(Boolean));
+  const revokedTrustedRoots = previous.trustedFileRoots
+    .map((root) => root.trim())
+    .filter(Boolean)
+    .filter((root) => !nextRoots.has(root));
+  const previousIndexPath = previous.personalFileIndexPath.trim();
+  const nextIndexPath = next.personalFileIndexPath.trim();
+  const revokedPersonalFileIndexPaths = Boolean(previousIndexPath)
+    && previousIndexPath !== nextIndexPath
+    ? [previousIndexPath]
+    : [];
+  const nextSources = new Map(next.contextSources.map((source) => [source.id, source]));
+  const revokedSourceIds = previous.contextSources.flatMap((source) => {
+    const nextSource = nextSources.get(source.id);
+    const revoked = source.accessMode !== "disabled" && (
+      !nextSource ||
+      nextSource.accessMode === "disabled" ||
+      (source.status === "ready" && nextSource.status !== "ready")
+    );
+    return revoked ? [source.id] : [];
+  });
+  const localFilesFullyRevoked = revokedSourceIds.includes("local-files")
+    || revokedPersonalFileIndexPaths.length > 0
+    || (revokedTrustedRoots.length > 0 && nextRoots.size === 0 && !nextIndexPath);
+
+  return {
+    revokedTrustedRoots,
+    revokedPersonalFileIndexPaths,
+    revokedSourceIds,
+    localFilesFullyRevoked,
+  };
+}
+
+function didContextAccessNarrow(narrowing: ContextAccessNarrowing) {
+  return narrowing.revokedTrustedRoots.length > 0
+    || narrowing.revokedPersonalFileIndexPaths.length > 0
+    || narrowing.revokedSourceIds.length > 0;
 }
 
 function isAppleContextRequestCurrent(state: SurfaceState, token: AppleContextRequestToken) {
@@ -1137,6 +1845,139 @@ function revokeAppleControlPlaneSession(set: SurfaceStoreSet, sessionId: string)
   }));
 }
 
+function beginMailActionGroupComparison(
+  state: SurfaceState,
+  utterance: string,
+  now = Date.now(),
+): Partial<SurfaceState> {
+  const decision: ObjectiveRoutingDecision = {
+    route: "create_new_objective",
+    objectiveKind: "compare_mail_action_groups",
+    confidence: 1,
+    reason: MAIL_ACTION_GROUP_COMPARISON_REASON,
+    requestedContext: [{
+      id: MAIL_ACTION_GROUP_COMPARISON_SCAN_REQUIREMENT_ID,
+      source: "mail",
+      reason: "Authoritative Apple Mail action groups are being scanned.",
+      status: "loading",
+    }],
+  };
+  const objectiveUpdate = applyObjectiveRouting(
+    state.objectives,
+    state.activeObjectiveId,
+    decision,
+    utterance,
+    now,
+  );
+  const objectives = objectiveUpdate.objectives.map((objective) => (
+    objective.id === objectiveUpdate.activeObjectiveId
+      ? {
+          ...objective,
+          status: "waiting_for_context" as const,
+          primarySurfaceId: MAIL_COMPARISON_SURFACE_ID,
+          activeObjectIds: [MAIL_COMPARISON_SURFACE_ID],
+          plannedActions: [],
+          slots: {
+            ...objective.slots,
+            comparisonPolicy: "mail_action_group_review_order.v1",
+            surfaceId: MAIL_COMPARISON_SURFACE_ID,
+          },
+        }
+      : objective
+  ));
+  const contextCapture = state.activeObjectiveId
+    ? captureActiveContext(state, "Started a Mail action-group comparison")
+    : {};
+
+  return {
+    ...contextCapture,
+    objectives,
+    activeObjectiveId: objectiveUpdate.activeObjectiveId,
+    objectiveHistory: objectiveUpdate.objectiveHistory,
+    lastObjectiveRoutingDecision: decision,
+    relevantContextObjectIds: [],
+    lastApprovalRequired: false,
+    lastCapabilityAction: null,
+    workspaceGeneration: state.workspaceGeneration + 1,
+    workspaceSession: {
+      ...state.workspaceSession,
+      currentGoal: utterance,
+      mode: "reviewing",
+    },
+  };
+}
+
+function reconcileMailActionGroupComparisonObjective(
+  state: SurfaceState,
+  props: EmailDashboardSurfacePropsV1,
+  terminal: boolean,
+): Pick<SurfaceState, "objectives" | "relevantContextObjectIds" | "lastCapabilityAction" | "lastApprovalRequired"> {
+  const activeObjective = getActiveObjective(state.objectives, state.activeObjectiveId);
+  if (activeObjective?.kind !== "compare_mail_action_groups") {
+    return {
+      objectives: state.objectives,
+      relevantContextObjectIds: state.relevantContextObjectIds,
+      lastCapabilityAction: state.lastCapabilityAction,
+      lastApprovalRequired: state.lastApprovalRequired,
+    };
+  }
+
+  const readyMetadata = readValidMailActionGroupComparisonMetadata(props);
+  const ready = readyMetadata !== null;
+  const semanticObjectIds = readyMetadata
+    ? new Set([
+        ...readyMetadata.comparison!.criteria.map((criterion) => criterion.id),
+        ...readyMetadata.comparison!.alternatives.map((alternative) => alternative.id),
+      ])
+    : new Set<string>();
+  const requiredContext = readyMetadata
+    ? readyMetadata.sourceObjectBindings.map((binding) => ({
+        id: binding.requirementId,
+        source: binding.requirementId === MAIL_ACTION_GROUP_COMPARISON_POLICY_REQUIREMENT_ID
+          ? ("manual" as const)
+          : ("mail" as const),
+        reason: binding.requirementId === MAIL_ACTION_GROUP_COMPARISON_POLICY_REQUIREMENT_ID
+          ? "Seamless Mail review order: priority, recency, then stable identity."
+          : "Authoritative Apple Mail evidence for one review candidate.",
+        status: "available" as const,
+      }))
+    : [{
+        id: MAIL_ACTION_GROUP_COMPARISON_SCAN_REQUIREMENT_ID,
+        source: "mail" as const,
+        reason: terminal
+          ? "A complete, stable Apple Mail comparison could not be proven."
+          : "Authoritative Apple Mail action groups are being scanned.",
+        status: terminal ? ("unavailable" as const) : ("loading" as const),
+      }];
+  const preservedSemanticSelection = activeObjective.activeObjectIds.filter((id) => semanticObjectIds.has(id));
+  const objectives = state.objectives.map((objective) => (
+    objective.id === activeObjective.id
+      ? {
+          ...objective,
+          status: ready ? ("active" as const) : terminal ? ("blocked" as const) : ("waiting_for_context" as const),
+          primarySurfaceId: MAIL_COMPARISON_SURFACE_ID,
+          activeObjectIds: [MAIL_COMPARISON_SURFACE_ID, ...preservedSemanticSelection],
+          requiredContext,
+          plannedActions: [],
+          slots: {
+            ...objective.slots,
+            dashboardId: props.dashboardId,
+            dashboardRevision: props.revision,
+            comparisonReady: ready,
+          },
+          updatedAt: Date.now(),
+        }
+      : objective
+  ));
+
+  return {
+    objectives,
+    relevantContextObjectIds: [],
+    lastCapabilityAction: null,
+    lastApprovalRequired: false,
+  };
+}
+
 async function routeFinalVoiceThroughControlPlane(
   set: SurfaceStoreSet,
   get: SurfaceStoreGet,
@@ -1145,8 +1986,19 @@ async function routeFinalVoiceThroughControlPlane(
   refinement: ModelIntentRefinement | null,
   options: RouteOptions = {},
 ): Promise<RouteOutcome> {
-  const shouldUseControlPlane = isMigratedControlPlaneUtterance(routingText);
-
+  const routingState = get();
+  const activeSurface = routingState.workspaceSession.surfaces.find(
+    (surface) => surface.id === routingState.workspaceSession.primarySurfaceId,
+  );
+  const dailyMailIntent = extractDailyMailTriageIntent(originalText, {
+    activeSurfaceKind: activeSurface?.kind ?? null,
+    semanticHint: routingText === originalText ? null : routingText,
+  });
+  const shouldUseControlPlane = isMigratedControlPlaneUtterance(routingText)
+    || Boolean(dailyMailIntent)
+    || isMigratedControlPlaneUtterance(routingText, {
+      activeSurfaceKind: activeSurface?.kind ?? null,
+    });
   if (!shouldUseControlPlane) {
     return routeFinalVoiceUtterance(set, get, originalText, routingText, refinement, options);
   }
@@ -1170,8 +2022,12 @@ async function routeFinalVoiceThroughControlPlane(
     return "control_plane";
   }
 
+  if (dailyMailIntent?.comparisonMode === "action_groups") {
+    set((state) => beginMailActionGroupComparison(state, originalText));
+  }
+
   if (isDesktopRuntime) {
-    return runNativeInboxNavigatorRoute(set, get, originalText, options);
+    return runNativeInboxNavigatorRoute(set, get, originalText, options, dailyMailIntent);
   }
 
   const appleControlPlaneToken = isDesktopRuntime
@@ -1180,7 +2036,7 @@ async function routeFinalVoiceThroughControlPlane(
 
   set((state) => ({
     controlPlane: {
-      ...state.controlPlane,
+      ...createControlPlaneProjection(),
       phase: "routing",
       lastError: null,
       ...(appleControlPlaneToken
@@ -1212,7 +2068,7 @@ async function routeFinalVoiceThroughControlPlane(
           clientRequestId: stableControlPlaneClientRequestId(originalText),
           modelIntentHint: refinement ? `${refinement.status}:${routingText}` : null,
         })
-      : createMockControlPlaneResponse(routingText);
+      : createMockControlPlaneResponse(dailyMailIntent ? originalText : routingText);
 
     if (appleControlPlaneToken && !isAppleMailControlPlaneRequestCurrent(get(), appleControlPlaneToken)) {
       revokeAppleControlPlaneSession(set, response.sessionId);
@@ -1286,9 +2142,21 @@ async function routeFinalVoiceThroughControlPlane(
       applyControlPlaneRuntimeEvents(
         set,
         get,
-        createMockControlPlaneCompletionEvents(response, routingText),
+        createMockControlPlaneCompletionEvents(response, dailyMailIntent ? originalText : routingText),
         appleControlPlaneToken,
       );
+      if (dailyMailIntent?.comparisonMode === "action_groups") {
+        const comparisonSurface = get().workspaceSession.surfaces.find(
+          (surface) => surface.id === MAIL_COMPARISON_SURFACE_ID && surface.kind === "email_dashboard",
+        );
+        if (comparisonSurface) {
+          set((state) => reconcileMailActionGroupComparisonObjective(
+            state,
+            comparisonSurface.props as unknown as EmailDashboardSurfacePropsV1,
+            true,
+          ));
+        }
+      }
     }
     return "control_plane";
   } catch (error) {
@@ -1324,6 +2192,7 @@ async function runNativeInboxNavigatorRoute(
   get: SurfaceStoreGet,
   utterance: string,
   options: RouteOptions,
+  intent: DailyMailTriageIntentV1 | null,
 ): Promise<RouteOutcome> {
   const token = beginAppleMailControlPlaneRequest(set, get);
   const now = Date.now();
@@ -1337,7 +2206,7 @@ async function runNativeInboxNavigatorRoute(
       status: "active",
       createdAt: now,
       updatedAt: now,
-      props: createInboxNavigatorStatusProps("scanning", utterance) as unknown as Record<string, unknown>,
+      props: createInboxNavigatorStatusProps("scanning", utterance, undefined, intent) as unknown as Record<string, unknown>,
     },
   };
   set((state) => ({
@@ -1352,7 +2221,7 @@ async function runNativeInboxNavigatorRoute(
     workspaceSession: applyWorkspacePatches(state.workspaceSession, [loadingPatch]),
     workspacePatches: [loadingPatch, ...state.workspacePatches].slice(0, 36),
     controlPlane: {
-      ...state.controlPlane,
+      ...createControlPlaneProjection(),
       phase: "running",
       workflowKind: "inbox_triage",
       contextSource: "apple_mail",
@@ -1366,27 +2235,40 @@ async function runNativeInboxNavigatorRoute(
       state.modelRouting.localModel,
       state.settings.generationModelId ?? "qwen3.5:27b",
     );
-    const props = await runLocalInboxNavigator({ utterance, model });
-    if (!isAppleMailControlPlaneRequestCurrent(get(), token)) return "control_plane";
-    const completedAt = Date.now();
-    const patch: WorkspacePatch = {
-      type: "UPSERT_SURFACE",
-      surface: {
-        id: "control-plane-inbox-triage",
-        kind: "email_dashboard",
-        role: "primary",
-        zone: "main",
-        status: "active",
-        createdAt: now,
-        updatedAt: completedAt,
-        props: props as unknown as Record<string, unknown>,
-      },
+    const publishProps = (props: Awaited<ReturnType<typeof runLocalInboxNavigator>>, phase: "running" | "succeeded") => {
+      if (!isAppleMailControlPlaneRequestCurrent(get(), token)) return;
+      const updatedAt = Date.now();
+      const patch: WorkspacePatch = {
+        type: "UPSERT_SURFACE",
+        surface: {
+          id: "control-plane-inbox-triage",
+          kind: "email_dashboard",
+          role: "primary",
+          zone: "main",
+          status: "active",
+          createdAt: now,
+          updatedAt,
+          props: props as unknown as Record<string, unknown>,
+        },
+      };
+      set((current) => ({
+        workspaceSession: applyWorkspacePatches(current.workspaceSession, [patch]),
+        workspacePatches: [patch, ...current.workspacePatches].slice(0, 36),
+        controlPlane: { ...current.controlPlane, phase, lastError: null },
+        ...(intent?.comparisonMode === "action_groups"
+          ? reconcileMailActionGroupComparisonObjective(current, props, phase === "succeeded")
+          : {}),
+      }));
     };
-    set((current) => ({
-      workspaceSession: applyWorkspacePatches(current.workspaceSession, [patch]),
-      workspacePatches: [patch, ...current.workspacePatches].slice(0, 36),
-      controlPlane: { ...current.controlPlane, phase: "succeeded", lastError: null },
-    }));
+    const props = await runLocalInboxNavigator({
+      utterance,
+      intent,
+      model,
+      onProgress: (progressProps) => publishProps(progressProps, "running"),
+      shouldContinue: () => isAppleMailControlPlaneRequestCurrent(get(), token),
+    });
+    if (!isAppleMailControlPlaneRequestCurrent(get(), token)) return "control_plane";
+    publishProps(props, "succeeded");
   } catch (error) {
     if (!isAppleMailControlPlaneRequestCurrent(get(), token)) return "control_plane";
     const message = error instanceof Error ? error.message : "Inbox navigator failed.";
@@ -1401,13 +2283,20 @@ async function runNativeInboxNavigatorRoute(
         status: "active",
         createdAt: now,
         updatedAt: failedAt,
-        props: createInboxNavigatorStatusProps("failed", utterance, message) as unknown as Record<string, unknown>,
+        props: createInboxNavigatorStatusProps("failed", utterance, message, intent) as unknown as Record<string, unknown>,
       },
     };
     set((current) => ({
       workspaceSession: applyWorkspacePatches(current.workspaceSession, [patch]),
       workspacePatches: [patch, ...current.workspacePatches].slice(0, 36),
       controlPlane: { ...current.controlPlane, phase: "failed", lastError: message },
+      ...(intent?.comparisonMode === "action_groups"
+        ? reconcileMailActionGroupComparisonObjective(
+            current,
+            patch.surface.props as unknown as EmailDashboardSurfacePropsV1,
+            true,
+          )
+        : {}),
     }));
   }
   return "control_plane";
@@ -1607,6 +2496,18 @@ function routeFinalVoiceUtterance(
   refinement: ModelIntentRefinement | null,
   options: RouteOptions = {},
 ): RouteOutcome {
+  const voiceReferentOutcome = routeMailComparisonVoiceReferent(
+    set,
+    get,
+    originalText,
+    routingText,
+    refinement,
+    options,
+  );
+  if (voiceReferentOutcome !== null) {
+    return voiceReferentOutcome;
+  }
+
   const stateBeforeRouting = get();
   const activeObjectiveBeforeRouting = getActiveObjective(stateBeforeRouting.objectives, stateBeforeRouting.activeObjectiveId);
   const foundationCommand = routeFoundationCommand(routingText);
@@ -1634,14 +2535,29 @@ function routeFinalVoiceUtterance(
   let routedActionResult: RoutedVoiceAction | null = null;
   set((state) => {
     const activeObjective = getActiveObjective(state.objectives, state.activeObjectiveId);
-    const objectiveDecision = routeUtteranceToObjectiveFrame(routingText, activeObjective, state.objectives);
+    const routedAction = routeVoiceAction(state.workspaceSession, routingText);
+    const referencedObjectiveId = resolveRenderedTableObjectiveReference(
+      state.workspaceSession,
+      routedAction,
+      state.objectives,
+    );
+    const objectiveDecision = routeUtteranceToObjectiveFrame(
+      routingText,
+      activeObjective,
+      state.objectives,
+      { referencedObjectiveId },
+    );
     const objectiveUpdate = applyObjectiveRouting(
       state.objectives,
       state.activeObjectiveId,
       objectiveDecision,
       originalText,
     );
-    const routedAction = routeVoiceAction(state.workspaceSession, routingText);
+    const startedNewObjective = objectiveDecision.route === "create_new_objective"
+      && activeObjective !== null;
+    const contextCapture = startedNewObjective
+      ? captureActiveContext(state, "Started a new objective")
+      : {};
     routedActionResult = routedAction;
     shouldRefreshAppleContext = routeRequestsAppleContext(routedAction) || objectiveRequestsAppleContext(objectiveDecision);
     const allPatches = routedActionToPatches(state.workspaceSession, routedAction, originalText);
@@ -1650,20 +2566,38 @@ function routeFinalVoiceUtterance(
       ? allPatches.filter((patch) => patch.type !== "APPEND_UTTERANCE")
       : allPatches;
     const workspaceSession = applyWorkspacePatches(state.workspaceSession, workspacePatches);
-    const nextObjectives = syncObjectiveSurfaceIds(objectiveUpdate.objectives, objectiveUpdate.activeObjectiveId, workspaceSession);
-    const relevantContextObjectIds = scoreRelevantContextIds(
-      nextObjectives,
-      objectiveUpdate.activeObjectiveId,
-      state.workObjects,
-    );
     const foundationCommandMemory = pendingSendApprovalMemory(
       state.foundationCommandMemory,
       routedAction,
       workspaceSession,
       originalText,
     );
+    const nextObjectives = syncEmailApprovalObjective(
+      reconcileRenderedTableObjective(
+        syncObjectiveSurfaceIds(objectiveUpdate.objectives, objectiveUpdate.activeObjectiveId, workspaceSession),
+        objectiveUpdate.activeObjectiveId,
+        workspaceSession,
+        routedAction,
+        workspacePatches,
+      ),
+      objectiveUpdate.activeObjectiveId,
+      workspaceSession,
+      foundationCommandMemory,
+    );
+    const relevantContextObjectIds = scoreRelevantContextIds(
+      nextObjectives,
+      objectiveUpdate.activeObjectiveId,
+      state.workObjects,
+    );
     const nextState: SurfaceState = {
       ...state,
+      ...contextCapture,
+      workspaceGeneration: startedNewObjective
+        ? state.workspaceGeneration + 1
+        : state.workspaceGeneration,
+      foundationCommandRequestId: startedNewObjective
+        ? null
+        : state.foundationCommandRequestId,
       partialTranscript: "",
       committedTranscript: options.skipTranscriptCommit
         ? state.committedTranscript
@@ -1680,7 +2614,7 @@ function routeFinalVoiceUtterance(
       objectiveHistory: objectiveUpdate.objectiveHistory,
       lastObjectiveRoutingDecision: objectiveDecision,
       relevantContextObjectIds,
-      lastApprovalRequired: objectiveDecision.route === "request_approval",
+      lastApprovalRequired: foundationCommandMemory.pendingApproval !== undefined,
       lastCapabilityAction: plannedCapabilityLabel(nextObjectives, objectiveUpdate.activeObjectiveId),
       debugHudOpen: workspaceSession.debugVisible,
       foundationCommandMemory,
@@ -1696,12 +2630,247 @@ function routeFinalVoiceUtterance(
     void get().refreshAppleContext();
   }
 
-  if (routedActionResult) {
-    maybeStartEmailGenerationForAction(set, get, routedActionResult, routingText);
+  if (routedActionResult && options.voiceFinalGeneration !== undefined) {
+    maybeStartEmailGenerationForAction(
+      set,
+      get,
+      routedActionResult,
+      routingText,
+      options.voiceFinalGeneration,
+    );
   }
 
   const outcomeKind = (routedActionResult as RoutedVoiceAction | null)?.kind;
   return outcomeKind && outcomeKind !== "unknown" ? "workspace" : "unknown";
+}
+
+function routeMailComparisonVoiceReferent(
+  set: SurfaceStoreSet,
+  get: SurfaceStoreGet,
+  originalText: string,
+  routingText: string,
+  refinement: ModelIntentRefinement | null,
+  options: RouteOptions,
+): RouteOutcome | null {
+  const state = get();
+  const activeObjective = getActiveObjective(state.objectives, state.activeObjectiveId);
+  const surface = state.workspaceSession.surfaces.find((candidate) => (
+    candidate.id === MAIL_COMPARISON_SURFACE_ID
+    && candidate.kind === "email_dashboard"
+    && candidate.role === "primary"
+    && candidate.status === "active"
+  ));
+  if (
+    activeObjective?.kind !== "compare_mail_action_groups"
+    || activeObjective.status !== "active"
+    || activeObjective.primarySurfaceId !== MAIL_COMPARISON_SURFACE_ID
+    || state.workspaceSession.primarySurfaceId !== MAIL_COMPARISON_SURFACE_ID
+    || !surface
+  ) {
+    return null;
+  }
+
+  const metadata = readValidMailActionGroupComparisonMetadata(surface.props);
+  const candidates = metadata?.comparison?.alternatives.map((alternative) => ({
+    id: alternative.id,
+    label: alternative.label,
+  })) ?? [];
+  if (candidates.length < 2 || candidates.length > 6) {
+    return null;
+  }
+
+  const clarificationSurface = state.workspaceSession.surfaces.find((candidate) => (
+    candidate.id === MAIL_COMPARISON_VOICE_CLARIFICATION_SURFACE_ID
+    && candidate.kind === "command_error"
+    && candidate.status === "active"
+    && candidate.props.adapter === "workspace_voice_referent"
+  ));
+  if (!isMailComparisonVoiceReferentUtterance(
+    routingText,
+    candidates,
+    clarificationSurface !== undefined,
+  )) {
+    return null;
+  }
+  const context = {
+    objectiveId: activeObjective.id,
+    surfaceId: surface.id,
+    candidates,
+    clarification: clarificationSurface?.props.voiceReferentClarification,
+  };
+  let resolution = resolveWorkspaceVoiceReferent(routingText, context);
+  if (
+    resolution.kind === "not_applicable"
+    && [
+      "clarification_required",
+      "stale_clarification",
+      "out_of_range",
+      "label_not_found",
+    ].includes(resolution.reason)
+  ) {
+    resolution = resolveWorkspaceVoiceReferent("select that option", {
+      ...context,
+      clarification: undefined,
+    });
+  }
+
+  if (resolution.kind === "not_applicable") {
+    return null;
+  }
+
+  if (resolution.kind === "select_comparison_alternative") {
+    if (!get().selectMailComparisonAlternative(resolution.alternativeId)) {
+      return null;
+    }
+    commitMailComparisonVoiceReferentResult(
+      set,
+      originalText,
+      refinement,
+      options,
+      resolution,
+      clarificationSurface,
+    );
+    return "workspace";
+  }
+
+  commitMailComparisonVoiceReferentResult(
+    set,
+    originalText,
+    refinement,
+    options,
+    resolution,
+    clarificationSurface,
+  );
+  return "workspace";
+}
+
+function isMailComparisonVoiceReferentUtterance(
+  utterance: string,
+  candidates: readonly { id: string; label: string }[],
+  clarificationVisible: boolean,
+) {
+  const normalized = utterance.trim().replace(/\s+/g, " ");
+  if (/^(?:please\s+)?(?:select|choose|pick)\b/i.test(normalized)) {
+    return true;
+  }
+
+  const correction = /^(?:actually|instead|no)\s*,?\s*(.+)$/i.exec(normalized)?.[1] ?? null;
+  if (correction !== null && isClosedMailComparisonReference(correction, candidates)) {
+    return true;
+  }
+
+  return clarificationVisible && isClosedMailComparisonReference(normalized, candidates);
+}
+
+function isClosedMailComparisonReference(
+  value: string,
+  candidates: readonly { id: string; label: string }[],
+) {
+  const normalized = value
+    .trim()
+    .replace(/[.!?]+$/, "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+  if (/^(?:the\s+)?(?:first|second|third|fourth|fifth|sixth|last)(?:\s+(?:option|one))?$/.test(normalized)) {
+    return true;
+  }
+  return candidates.some((candidate) => (
+    candidate.label.trim().replace(/\s+/g, " ").toLowerCase() === normalized
+  ));
+}
+
+function commitMailComparisonVoiceReferentResult(
+  set: SurfaceStoreSet,
+  originalText: string,
+  refinement: ModelIntentRefinement | null,
+  options: RouteOptions,
+  resolution: Exclude<WorkspaceVoiceReferentResolution, { kind: "not_applicable" }>,
+  existingClarificationSurface: SurfaceInstance | undefined,
+) {
+  const now = Date.now();
+  set((state) => {
+    const patches: WorkspacePatch[] = options.skipTranscriptCommit
+      ? []
+      : [{
+          type: "APPEND_UTTERANCE",
+          utterance: { id: crypto.randomUUID(), text: originalText, createdAt: now },
+        }];
+
+    if (resolution.kind === "select_comparison_alternative") {
+      if (existingClarificationSurface) {
+        patches.push({
+          type: "REMOVE_SURFACE",
+          surfaceId: existingClarificationSurface.id,
+        });
+      }
+    } else {
+      patches.push({
+        type: "UPSERT_SURFACE",
+        surface: {
+          id: MAIL_COMPARISON_VOICE_CLARIFICATION_SURFACE_ID,
+          kind: "command_error",
+          role: "supporting",
+          zone: "rightRail",
+          status: "active",
+          createdAt: existingClarificationSurface?.createdAt ?? now,
+          updatedAt: now,
+          props: {
+            title: "Choose a Mail option",
+            status: "available",
+            command: originalText,
+            adapter: "workspace_voice_referent",
+            summary: resolution.prompt,
+            suggestedNextAction: "Say first, second, another shown ordinal, or the exact visible option label.",
+            detail: {
+              choiceCount: resolution.clarification.candidateIds.length,
+              sideEffect: "none",
+            },
+            voiceReferentClarification: resolution.clarification,
+          } satisfies FoundationSurfaceProps & {
+            voiceReferentClarification: typeof resolution.clarification;
+          },
+        },
+      });
+    }
+
+    const workspaceSession = applyWorkspacePatches(state.workspaceSession, patches);
+    const objectiveRoute = resolution.kind === "select_comparison_alternative"
+      ? "refine_current_objective" as const
+      : "unknown" as const;
+    const objectives = state.objectives.map((objective) => (
+      objective.id === state.activeObjectiveId && objective.kind === "compare_mail_action_groups"
+        ? {
+            ...objective,
+            utterances: [{
+              id: `utt_${now}_${Math.random().toString(36).slice(2, 7)}`,
+              text: originalText,
+              createdAt: now,
+              route: objectiveRoute,
+            }, ...objective.utterances].slice(0, 40),
+            updatedAt: now,
+          }
+        : objective
+    ));
+
+    return {
+      partialTranscript: "",
+      committedTranscript: options.skipTranscriptCommit
+        ? state.committedTranscript
+        : `${state.committedTranscript} ${originalText}`.trim(),
+      transcript: options.skipTranscriptCommit
+        ? state.transcript
+        : commitTranscript(state.transcript, originalText),
+      activeIntent: null,
+      workspaceSession,
+      workspacePatches: [...patches, ...state.workspacePatches].slice(0, 36),
+      lastRoutedAction: null,
+      objectives,
+      modelRouting: refinement
+        ? { ...state.modelRouting, lastRefinement: refinement }
+        : state.modelRouting,
+    };
+  });
 }
 
 /**
@@ -1716,6 +2885,14 @@ function pendingSendApprovalMemory(
   utterance: string,
 ): FoundationCommandMemory {
   if (action.kind !== "complete_task" || action.action !== "send") {
+    if (
+      memory.pendingApproval?.kind === WORKSPACE_EMAIL_SEND_ACTION_ID
+      && !isPendingApprovalBoundToCurrentSurface(memory.pendingApproval, session)
+    ) {
+      const { pendingApproval: _expired, ...retainedMemory } = memory;
+      void _expired;
+      return retainedMemory;
+    }
     return memory;
   }
 
@@ -1725,10 +2902,18 @@ function pendingSendApprovalMemory(
   }
 
   const props = surface.props as Partial<EmailDraftSurfaceProps>;
+  if (
+    props.approval?.actionId !== WORKSPACE_EMAIL_SEND_ACTION_ID ||
+    typeof props.approval.previewRevision !== "string"
+  ) {
+    return memory;
+  }
   return {
     ...memory,
     pendingApproval: {
-      kind: "open_mail_compose",
+      kind: WORKSPACE_EMAIL_SEND_ACTION_ID,
+      referentId: surface.id,
+      previewRevision: props.approval.previewRevision,
       request: {
         to: typeof props.to === "string" && props.to.trim() ? props.to.trim() : null,
         subject: typeof props.subject === "string" ? props.subject : "",
@@ -1749,6 +2934,7 @@ function maybeStartEmailGenerationForAction(
   get: SurfaceStoreGet,
   action: RoutedVoiceAction,
   utterance: string,
+  voiceFinalGeneration: number,
 ) {
   if (!isTauriRuntime()) {
     return;
@@ -1791,7 +2977,11 @@ function maybeStartEmailGenerationForAction(
     return;
   }
 
-  const props = surface.props as Partial<EmailDraftSurfaceProps>;
+  const props = readWorkspaceEmailDraftSurfacePropsV1(surface.props);
+  if (!props || props.approval !== undefined) {
+    return;
+  }
+  const generationContentRevision = props.contentRevision;
   const generationModel = selectGenerationModelId(
     state.settings.generationModelId,
     localModel,
@@ -1804,6 +2994,11 @@ function maybeStartEmailGenerationForAction(
     ? buildEmailGenerationContext(state, utterance)
     : null;
   const appleReadEpoch = state.appleReadEpoch;
+  const generationOrigin = {
+    workspaceGeneration: state.workspaceGeneration,
+    workspaceSessionId: state.workspaceSession.id,
+    voiceFinalGeneration,
+  };
   set({ emailGeneration: { phase: "streaming", error: null } });
 
   void startEmailGeneration(
@@ -1819,32 +3014,57 @@ function maybeStartEmailGenerationForAction(
       applyBody: (targetSurfaceId, body, streaming) =>
         set((current) => {
           if (
-            generationContext &&
-            (!current.settings.appleScriptEnabled || current.appleReadEpoch !== appleReadEpoch)
+            !isCurrentEmailGenerationOrigin(current, generationOrigin)
+            || (
+              generationContext
+              && (!current.settings.appleScriptEnabled || current.appleReadEpoch !== appleReadEpoch)
+            )
           ) {
             return current;
           }
+          const workspaceSession = applyWorkspaceEmailDraftGenerationBody(
+            current.workspaceSession,
+            targetSurfaceId,
+            generationContentRevision,
+            body,
+            streaming,
+          );
+          if (workspaceSession === current.workspaceSession) {
+            return current;
+          }
           return {
-            workspaceSession: applyWorkspacePatches(current.workspaceSession, [
-              {
-                type: "UPDATE_SURFACE",
-                surfaceId: targetSurfaceId,
-                props: streaming
-                  ? { body, statusLabel: "Drafting locally…", statusDetail: undefined }
-                  : { body, statusLabel: undefined, statusDetail: undefined },
-              },
-            ]),
+            workspaceSession,
           };
         }),
       setPhase: (phase, error) =>
-        set({
-          emailGeneration: {
-            phase: phase === "streaming" ? "streaming" : phase === "error" ? "error" : "idle",
-            error: error ?? null,
-          },
+        set((current) => {
+          if (!isCurrentEmailGenerationOrigin(current, generationOrigin)) {
+            return current;
+          }
+          return {
+            emailGeneration: {
+              phase: phase === "streaming" ? "streaming" : phase === "error" ? "error" : "idle",
+              error: error ?? null,
+            },
+          };
         }),
     },
   );
+}
+
+interface EmailGenerationOrigin {
+  workspaceGeneration: number;
+  workspaceSessionId: string;
+  voiceFinalGeneration: number;
+}
+
+function isCurrentEmailGenerationOrigin(
+  state: Pick<SurfaceState, "workspaceGeneration" | "workspaceSession">,
+  origin: EmailGenerationOrigin,
+) {
+  return state.workspaceGeneration === origin.workspaceGeneration
+    && state.workspaceSession.id === origin.workspaceSessionId
+    && latestVoiceFinalGeneration === origin.voiceFinalGeneration;
 }
 
 /** Small, bounded context block from already-loaded Apple data (data-fenced upstream). */
@@ -1938,10 +3158,474 @@ function resetWorkspaceState() {
     lastCapabilityAction: null,
     lastApprovalRequired: false,
     foundationCommandMemory: {},
+    foundationCommandRequestId: null,
     controlPlane: createControlPlaneProjection(),
     emailGeneration: { phase: "idle" as const, error: null },
     debugHudOpen: false,
   };
+}
+
+function emptyContextCapsuleState(): Pick<
+  SurfaceState,
+  "contextCapsules" | "contextCapsuleSnapshots" | "lastResumedContextCapsuleId"
+> {
+  return {
+    contextCapsules: [],
+    contextCapsuleSnapshots: {},
+    lastResumedContextCapsuleId: null,
+  };
+}
+
+function captureActiveContext(
+  state: SurfaceState,
+  _reason: string,
+): Partial<Pick<
+  SurfaceState,
+  "contextCapsules" | "contextCapsuleSnapshots" | "lastResumedContextCapsuleId"
+>> {
+  const session = state.workspaceSession;
+  if (!session.active || session.surfaces.length === 0) {
+    return {};
+  }
+
+  const capturedAt = Date.now();
+  const capsule = createPrivacyBoundedContextCapsule(state, {
+    capturedAt,
+    capsuleId: `context-capsule:${session.id}:${capturedAt}:${crypto.randomUUID()}`,
+  });
+  if (capsule === null) {
+    return {};
+  }
+
+  const objective = getActiveObjective(state.objectives, state.activeObjectiveId);
+  const runtimeSnapshot: ContextCapsuleRuntimeSnapshot = {
+    capsule,
+    workspaceSession: session,
+    objectives: state.objectives,
+    activeObjectiveId: state.activeObjectiveId,
+    objectiveHistory: state.objectiveHistory,
+    relevantContextObjectIds: state.relevantContextObjectIds,
+    workObjects: cloneContextCapsuleWorkObjects(state, objective),
+    foundationCommandMemory: structuredClone(state.foundationCommandMemory),
+  };
+  const contextCapsules = [
+    capsule,
+    ...state.contextCapsules.filter((item) => item.id !== capsule.id),
+  ].slice(0, 8);
+  const retainedIds = new Set(contextCapsules.map((item) => item.id));
+  const contextCapsuleSnapshots = Object.fromEntries(
+    Object.entries({
+      ...state.contextCapsuleSnapshots,
+      [capsule.id]: runtimeSnapshot,
+    }).filter(([id]) => retainedIds.has(id)),
+  );
+
+  return {
+    contextCapsules,
+    contextCapsuleSnapshots,
+    lastResumedContextCapsuleId: null,
+  };
+}
+
+function createPrivacyBoundedContextCapsule(
+  state: SurfaceState,
+  identity: { capturedAt: number; capsuleId: string },
+): ContextCapsuleV1 | null {
+  const session = state.workspaceSession;
+  if (!session.active || session.surfaces.length === 0) {
+    return null;
+  }
+
+  const objective = getActiveObjective(state.objectives, state.activeObjectiveId);
+  const lastCompletedAction = objective?.completedActions.at(-1) ?? null;
+  const nextIntendedAction = objective?.plannedActions[0] ?? null;
+  const approvalSurfaceIds = session.surfaces.flatMap((surface) => {
+    const approval = readContextCapsuleRecord(surface.props.approval);
+    const actionId = approval?.actionId;
+    if (typeof actionId === "string" && actionId.trim()) {
+      return [actionId];
+    }
+    return surface.kind === "approval" ? [surface.id] : [];
+  });
+  const pendingApprovalIds = Array.from(new Set([
+    ...(objective?.plannedActions
+      .filter((action) => action.requiresApproval)
+      .map((action) => action.id) ?? []),
+    ...approvalSurfaceIds,
+  ]));
+  const unresolvedLabels = readContextCapsuleLabels(
+    session.recentContext.unresolvedQuestions,
+  );
+  const scopeLabels = readContextCapsuleLabels(
+    session.recentContext.scopeLabels ?? session.recentContext.scope,
+  );
+  const filterLabels = readContextCapsuleLabels(
+    session.recentContext.filterLabels ?? session.recentContext.filters,
+  );
+  const assumptionLabels = readContextCapsuleLabels(
+    session.recentContext.assumptionLabels ?? session.recentContext.assumptions,
+  );
+  const reversibleHistory = readContextCapsuleHistory(
+    session.recentContext.reversibleHistory,
+  );
+  const sourceReferences = (objective?.requiredContext ?? []).map((requirement) => ({
+    id: requirement.id,
+    label: requirement.source.replace(/_/g, " "),
+  }));
+  const selectedSemanticIds = contextCapsuleSelectedSemanticIds(state, objective);
+  // The active objective is the compiler's goal authority. Keep the capsule's
+  // visible goal aligned with the plan that will be restored instead of
+  // persisting a generic workspace fallback such as "Draft an email".
+  const capsuleSession = objective?.userGoal.trim()
+    ? { ...session, currentGoal: objective.userGoal }
+    : session;
+  return captureContextCapsule(capsuleSession, {
+    capturedAt: identity.capturedAt,
+    capsuleId: identity.capsuleId,
+    operation: contextCapsuleCognitiveOperation(state, objective, approvalSurfaceIds.length > 0),
+    semanticPlanId: contextCapsuleSemanticPlanId(state, objective),
+    presentationId: session.primarySurfaceId,
+    focusedSemanticId: selectedSemanticIds[0] ?? session.primarySurfaceId,
+    selectedSemanticIds,
+    scopeLabels,
+    filterLabels,
+    assumptionLabels,
+    unresolvedLabels,
+    lastCompletedAction: lastCompletedAction
+      ? {
+          id: lastCompletedAction.id,
+          label: lastCompletedAction.label,
+          completedAt: lastCompletedAction.completedAt,
+        }
+      : null,
+    nextIntendedAction: nextIntendedAction
+      ? { id: nextIntendedAction.id, label: nextIntendedAction.label }
+      : null,
+    sourceReferences,
+    pendingApprovalIds,
+    reversibleHistory,
+  });
+}
+
+function prepareStoredContextCapsuleForDurablePersistence(
+  state: Pick<SurfaceState, "contextCapsuleSnapshots">,
+  capsule: ContextCapsuleV1,
+): ContextCapsuleV1 {
+  const snapshot = state.contextCapsuleSnapshots[capsule.id];
+  const objective = snapshot
+    ? getActiveObjective(snapshot.objectives, snapshot.activeObjectiveId)
+    : null;
+  const workspaceSession = snapshot?.workspaceSession ?? restoreWorkspaceSession(capsule);
+  const compilerHints = snapshot === undefined && capsule.taskIdentity !== undefined
+    ? {}
+    : durableCompilerProjectionHints(workspaceSession, objective);
+  return preparePersistableContextCapsuleV1(capsule, {
+    objectiveKind: objective?.kind ?? null,
+    contextSources: objective?.requiredContext.map((requirement) => requirement.source) ?? undefined,
+    ...compilerHints,
+    captureInstanceId: snapshot === undefined
+      ? null
+      : readSameLaunchCapsuleInstanceId(snapshot, capsule),
+  });
+}
+
+function durableCompilerProjectionHints(
+  session: WorkspaceSession,
+  objective: ObjectiveFrame | null,
+): Pick<
+  PersistableContextCapsuleProjectionHints,
+  "compilerWorkflowObjectKind" | "compilerItemCount" | "compilerComparison"
+> {
+  const workflow = deriveWorkspaceCompilerWorkflow(session, objective);
+  const primarySurface = session.primarySurfaceId === null
+    ? null
+    : session.surfaces.find((surface) => surface.id === session.primarySurfaceId) ?? null;
+  const metadataResult = primarySurface === null
+    ? null
+    : readWorkspaceSurfaceSemanticMetadata(primarySurface.props);
+  const metadata = metadataResult?.status === "valid" ? metadataResult.metadata : null;
+  const compilerComparison = metadata?.comparison ?? null;
+  const compilerItemCount = compilerComparison?.alternatives.length
+    ?? metadata?.alignedTable?.rows.length
+    ?? objective?.activeObjectIds.length
+    ?? 0;
+
+  return {
+    compilerWorkflowObjectKind: workflow.objectType,
+    compilerItemCount,
+    compilerComparison,
+  };
+}
+
+function readSameLaunchCapsuleInstanceId(
+  snapshot: ContextCapsuleRuntimeSnapshot,
+  capsule: ContextCapsuleV1,
+): string | null {
+  if (
+    snapshot.capsule.id !== capsule.id
+    || snapshot.capsule.capturedAt !== capsule.capturedAt
+  ) {
+    return null;
+  }
+  const prefix = `context-capsule:${snapshot.workspaceSession.id}:${capsule.capturedAt}:`;
+  return capsule.id.startsWith(prefix) ? capsule.id.slice(prefix.length) : null;
+}
+
+export function durableContextCapsuleCheckpointId(sessionId: string): string {
+  const normalized = sessionId.trim() || "workspace";
+  const restoredPrefix = "workspace:durable-checkpoint:";
+  if (normalized.startsWith(restoredPrefix)) {
+    const suffix = normalized.slice(restoredPrefix.length);
+    if (
+      suffix.length === 16
+      && [...suffix].every((character) => (
+        (character >= "0" && character <= "9")
+        || (character >= "a" && character <= "f")
+      ))
+    ) {
+      return `context-capsule:checkpoint:${suffix}`;
+    }
+  }
+  const first = stableContextCapsuleHash(normalized, 0x811c9dc5);
+  const second = stableContextCapsuleHash(normalized, 0x9e3779b9);
+  return `context-capsule:checkpoint:${first}${second}`;
+}
+
+function stableContextCapsuleHash(value: string, seed: number): string {
+  let hash = seed >>> 0;
+  const bytes = new TextEncoder().encode(value);
+  for (const byte of bytes) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+
+function cloneContextCapsuleWorkObjects(
+  state: SurfaceState,
+  objective: ObjectiveFrame | null,
+): WorkObjectIndex {
+  const referencedIds = new Set([
+    ...state.relevantContextObjectIds,
+    ...(objective?.activeObjectIds ?? []),
+    state.foundationCommandMemory.latestEmailId,
+    state.foundationCommandMemory.latestEmailAnalysis?.sourceEmailId,
+    state.foundationCommandMemory.latestNoteId,
+  ].filter((id): id is string => typeof id === "string" && id.length > 0));
+  const latestFilePath = state.foundationCommandMemory.latestFilePath;
+
+  return Object.fromEntries(Object.entries(state.workObjects).flatMap(([id, object]) => {
+    const isReferencedFile = typeof latestFilePath === "string"
+      && object.metadata.path === latestFilePath;
+    return referencedIds.has(id) || isReferencedFile
+      ? [[id, structuredClone(object)] as const]
+      : [];
+  }));
+}
+
+function restoreContextCapsuleObjectives(
+  objectives: ObjectiveFrame[],
+  workObjects: WorkObjectIndex,
+  session: WorkspaceSession,
+) {
+  const validActiveObjectIds = new Set([
+    ...Object.keys(workObjects),
+    ...session.surfaces
+      .filter((surface) => surface.status !== "hidden" && surface.role !== "debug")
+      .map((surface) => surface.id),
+  ]);
+  for (const surface of session.surfaces) {
+    if (surface.kind !== "email_dashboard") continue;
+    const comparison = readValidMailActionGroupComparisonMetadata(surface.props)?.comparison;
+    for (const criterion of comparison?.criteria ?? []) {
+      validActiveObjectIds.add(criterion.id);
+    }
+    for (const alternative of comparison?.alternatives ?? []) {
+      validActiveObjectIds.add(alternative.id);
+    }
+  }
+
+  return objectives.map((objective) => ({
+    ...objective,
+    activeObjectIds: objective.activeObjectIds.filter((id) => validActiveObjectIds.has(id)),
+  }));
+}
+
+function invalidateConsumedApprovalSnapshots(
+  snapshots: Record<string, ContextCapsuleRuntimeSnapshot>,
+  consumedApproval: PendingApproval | undefined,
+) {
+  if (!consumedApproval) {
+    return snapshots;
+  }
+
+  return Object.fromEntries(Object.entries(snapshots).map(([id, snapshot]) => {
+    const snapshotPending = snapshot.foundationCommandMemory.pendingApproval;
+    if (!snapshotPending || !samePendingApprovalBinding(snapshotPending, consumedApproval)) {
+      return [id, snapshot];
+    }
+    const { pendingApproval: _consumed, ...referentMemory } = snapshot.foundationCommandMemory;
+    void _consumed;
+    return [id, {
+      ...snapshot,
+      foundationCommandMemory: referentMemory,
+      workspaceSession: applyWorkspacePatches(
+        snapshot.workspaceSession,
+        expireUnboundApprovalSurfacePatches(snapshot.workspaceSession),
+      ),
+    }];
+  }));
+}
+
+function samePendingApprovalBinding(left: PendingApproval, right: PendingApproval) {
+  return left.kind === right.kind
+    && left.referentId === right.referentId
+    && left.previewRevision === right.previewRevision;
+}
+
+// Keep same-launch capture within the durable V1 envelope so a valid capsule
+// never becomes unsaveable solely because selection count crossed a boundary.
+const CONTEXT_CAPSULE_MAX_SELECTED_SEMANTIC_IDS = 8;
+
+function contextCapsuleCognitiveOperation(
+  state: SurfaceState,
+  objective: ObjectiveFrame | null,
+  hasApprovalSurface: boolean,
+): CognitiveOperation {
+  if (
+    objective?.status === "needs_approval"
+    || hasApprovalSurface
+    || state.controlPlane.pendingApprovalCount > 0
+  ) {
+    return "commit";
+  }
+  if (state.controlPlane.phase === "routing" || state.controlPlane.phase === "running") {
+    return "monitor";
+  }
+  return deriveCognitiveGrammarFromWorkflow(
+    deriveWorkspaceCompilerWorkflow(state.workspaceSession, objective),
+  );
+}
+
+function contextCapsuleSemanticPlanId(
+  state: SurfaceState,
+  objective: ObjectiveFrame | null,
+) {
+  if (objective) {
+    return objective.id;
+  }
+  return state.controlPlane.phase !== "idle" || state.controlPlane.workflowKind
+    ? state.controlPlane.objectiveId ?? state.controlPlane.graphId
+    : null;
+}
+
+function contextCapsuleSelectedSemanticIds(
+  state: SurfaceState,
+  objective: ObjectiveFrame | null,
+) {
+  if (!objective) {
+    return [];
+  }
+  const allowedSemanticIds = new Set<string>([
+    ...Object.keys(state.workObjects).filter((id) => state.workObjects[id]?.id === id),
+    ...state.workspaceSession.surfaces
+      .filter((surface) => surface.status !== "hidden" && surface.role !== "debug")
+      .map((surface) => surface.id),
+  ]);
+  const preferredFocusedSemanticIds = new Set<string>();
+  for (const surface of state.workspaceSession.surfaces) {
+    if (surface.kind !== "email_dashboard") continue;
+    const metadata = readValidMailActionGroupComparisonMetadata(surface.props);
+    for (const criterion of metadata?.comparison?.criteria ?? []) {
+      allowedSemanticIds.add(criterion.id);
+    }
+    for (const alternative of metadata?.comparison?.alternatives ?? []) {
+      allowedSemanticIds.add(alternative.id);
+      preferredFocusedSemanticIds.add(alternative.id);
+    }
+  }
+  const selected: string[] = [];
+  const seen = new Set<string>();
+  const orderedObjectIds = [
+    ...objective.activeObjectIds.filter((id) => preferredFocusedSemanticIds.has(id)),
+    ...objective.activeObjectIds.filter((id) => !preferredFocusedSemanticIds.has(id)),
+  ];
+  for (const objectId of orderedObjectIds) {
+    if (selected.length >= CONTEXT_CAPSULE_MAX_SELECTED_SEMANTIC_IDS) {
+      break;
+    }
+    if (!objectId.trim()
+      || objectId !== objectId.trim()
+      || seen.has(objectId)
+      || !allowedSemanticIds.has(objectId)) {
+      continue;
+    }
+    seen.add(objectId);
+    selected.push(objectId);
+  }
+  return selected;
+}
+
+function readContextCapsuleRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function readContextCapsuleLabels(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return Array.from(new Set(
+    value
+      .filter((item): item is string => typeof item === "string")
+      // The persistable projection applies the durable Unicode-scalar bound.
+      // Avoid slicing UTF-16 code units here because that can split an emoji.
+      .map((item) => item.trim())
+      .filter(Boolean),
+  )).slice(0, 8);
+}
+
+function readContextCapsuleHistory(value: unknown): ReversibleHistoryEntryV1[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  const allowedStatuses = new Set<ReversibleHistoryEntryV1["status"]>([
+    "available",
+    "used",
+    "expired",
+    "unavailable",
+  ]);
+  const history: ReversibleHistoryEntryV1[] = [];
+  for (const item of value) {
+    const record = readContextCapsuleRecord(item);
+    if (!record) continue;
+    const { id, actionId, label, completedAt, rollbackId, status } = record;
+    if (
+      typeof id !== "string" || !id.trim() ||
+      typeof actionId !== "string" || !actionId.trim() ||
+      typeof label !== "string" || !label.trim() ||
+      typeof completedAt !== "number" || !Number.isFinite(completedAt) ||
+      (rollbackId !== null && rollbackId !== undefined && typeof rollbackId !== "string") ||
+      typeof status !== "string" || !allowedStatuses.has(status as ReversibleHistoryEntryV1["status"])
+    ) {
+      continue;
+    }
+    history.push({
+      id: id.trim(),
+      actionId: actionId.trim(),
+      label: label.trim().slice(0, 160),
+      completedAt,
+      rollbackId: typeof rollbackId === "string" && rollbackId.trim()
+        ? rollbackId.trim()
+        : null,
+      status: status as ReversibleHistoryEntryV1["status"],
+    });
+    if (history.length === 8) break;
+  }
+  return history;
 }
 
 function isExplicitEmailDraftUtterance(text: string) {
@@ -1955,6 +3639,7 @@ function createFoundationLoadingPatches(
   adapter: string,
   layoutPreference?: "primary" | "supporting" | "temporary",
   blockedByAppleOptIn = false,
+  preserveExistingSurface = false,
 ): WorkspacePatch[] {
   const now = Date.now();
   const layout =
@@ -1983,8 +3668,16 @@ function createFoundationLoadingPatches(
     },
   };
 
+  const utterancePatch: WorkspacePatch = {
+    type: "APPEND_UTTERANCE",
+    utterance: { id: crypto.randomUUID(), text: utteranceText, createdAt: now },
+  };
+  if (preserveExistingSurface) {
+    return [utterancePatch];
+  }
+
   return [
-    { type: "APPEND_UTTERANCE", utterance: { id: crypto.randomUUID(), text: utteranceText, createdAt: now } },
+    utterancePatch,
     { type: "UPSERT_SURFACE", surface },
     ...(surface.role === "primary" ? [{ type: "SET_PRIMARY_SURFACE" as const, surfaceId: surface.id }] : []),
   ];
@@ -2032,6 +3725,326 @@ function applyAppleContextBundle(state: SurfaceState, bundle: AppleContextBundle
   };
 }
 
+const LOCAL_FILE_WORK_OBJECT_SOURCES = new Set<WorkObject["source"]>([
+  "finder",
+  "local_directory",
+]);
+
+const LOCAL_FILE_FOUNDATION_ADAPTERS = new Set([
+  "read-local-file",
+  "search-local-files",
+  "tauri-fs",
+]);
+
+const LOCAL_FILE_WORKSPACE_SURFACE_IDS = new Set([
+  "foundation-file_detail",
+  "foundation-files",
+  "workspace-files",
+]);
+
+const CONTEXT_PROVENANCE_KEYS = new Set([
+  "adapter",
+  "bridge",
+  "connectorid",
+  "contextsourceid",
+  "provider",
+  "source",
+  "sourceid",
+]);
+
+function removeRevokedContextState(
+  state: SurfaceState,
+  narrowing: ContextAccessNarrowing,
+) {
+  const workObjects = Object.fromEntries(
+    Object.entries(state.workObjects).filter(([, object]) => (
+      !isRevokedContextWorkObject(object, narrowing)
+    )),
+  ) as WorkObjectIndex;
+  const retainedObjectIds = new Set(Object.keys(workObjects));
+  const revokedSurfaceIds = new Set(
+    state.workspaceSession.surfaces
+      .filter((surface) => isRevokedContextSurface(surface, narrowing))
+      .map((surface) => surface.id),
+  );
+  const revokedRequirementSources = revokedObjectiveRequirementSources(narrowing);
+  const objectives = state.objectives.map((objective) => ({
+    ...objective,
+    activeObjectIds: objective.activeObjectIds.filter((id) => retainedObjectIds.has(id)),
+    primarySurfaceId: objective.primarySurfaceId && revokedSurfaceIds.has(objective.primarySurfaceId)
+      ? undefined
+      : objective.primarySurfaceId,
+    requiredContext: objective.requiredContext.map((requirement) => (
+      revokedRequirementSources.has(requirement.source)
+        ? { ...requirement, status: "unavailable" as const }
+        : requirement
+    )),
+    slots: sanitizeRevokedContextRecord(objective.slots, narrowing),
+  }));
+  const removalPatches: WorkspacePatch[] = [...revokedSurfaceIds]
+    .map((surfaceId) => ({ type: "REMOVE_SURFACE" as const, surfaceId }));
+  const sanitizedSession = applyWorkspacePatches(state.workspaceSession, removalPatches);
+  const sanitizedRecentContext = sanitizeRevokedContextRecord(
+    sanitizedSession.recentContext,
+    narrowing,
+  );
+  const revokedPrimarySurface = Boolean(
+    state.workspaceSession.primarySurfaceId
+    && revokedSurfaceIds.has(state.workspaceSession.primarySurfaceId),
+  );
+  if (revokedPrimarySurface) {
+    delete sanitizedRecentContext.contextResumeBrief;
+    delete sanitizedRecentContext.surfaceContinuity;
+  }
+  const workspaceSession: WorkspaceSession = {
+    ...sanitizedSession,
+    recentContext: sanitizedRecentContext,
+  };
+
+  return {
+    workObjects,
+    objectives,
+    relevantContextObjectIds: state.relevantContextObjectIds.filter((id) => retainedObjectIds.has(id)),
+    foundationCommandMemory: removeRevokedContextFoundationMemory(
+      state.foundationCommandMemory,
+      narrowing,
+    ),
+    workspaceSession,
+    workspacePatches: state.workspacePatches.filter((patch) => (
+      !isRevokedContextWorkspacePatch(patch, revokedSurfaceIds, narrowing)
+    )),
+    lastRoutedAction: isRevokedContextRoutedAction(
+      state.lastRoutedAction,
+      revokedSurfaceIds,
+      narrowing,
+    )
+      ? null
+      : state.lastRoutedAction,
+    controlPlane: containsRevokedContextValue(state.controlPlane, narrowing)
+      ? createControlPlaneProjection()
+      : state.controlPlane,
+    lastCapabilityAction: state.lastCapabilityAction
+      && (
+        isRevokedCapabilityAction(state.lastCapabilityAction, narrowing)
+        || (revokedPrimarySurface && Boolean(state.lastResumedContextCapsuleId))
+      )
+      ? null
+      : state.lastCapabilityAction,
+  };
+}
+
+function revokedObjectiveRequirementSources(narrowing: ContextAccessNarrowing) {
+  const sources = new Set<ObjectiveFrame["requiredContext"][number]["source"]>();
+  if (narrowing.localFilesFullyRevoked) {
+    sources.add("files");
+  }
+  const appleSourceMap: Partial<Record<ContextSourceId, ObjectiveFrame["requiredContext"][number]["source"]>> = {
+    "apple-calendar": "calendar",
+    "apple-mail": "mail",
+    "apple-notes": "notes",
+    "apple-reminders": "reminders",
+  };
+  narrowing.revokedSourceIds.forEach((sourceId) => {
+    const requirementSource = appleSourceMap[sourceId];
+    if (requirementSource) {
+      sources.add(requirementSource);
+    }
+  });
+  return sources;
+}
+
+function removeRevokedContextFoundationMemory(
+  memory: FoundationCommandMemory,
+  narrowing: ContextAccessNarrowing,
+): FoundationCommandMemory {
+  if (!memory.latestFilePath || (
+    !narrowing.localFilesFullyRevoked
+    && !isWithinRevokedFileScope(memory.latestFilePath, narrowing)
+  )) {
+    return memory;
+  }
+  const { latestFilePath: _latestFilePath, ...retained } = memory;
+  return retained;
+}
+
+function sanitizeRevokedContextRecord(
+  record: Record<string, unknown>,
+  narrowing: ContextAccessNarrowing,
+) {
+  return Object.fromEntries(
+    Object.entries(record).filter(([key, value]) => (
+      !isRevokedContextKey(key, narrowing)
+      && !containsRevokedContextValue(value, narrowing)
+    )),
+  );
+}
+
+function isRevokedContextWorkObject(
+  object: WorkObject,
+  narrowing: ContextAccessNarrowing,
+) {
+  if (LOCAL_FILE_WORK_OBJECT_SOURCES.has(object.source)) {
+    return narrowing.localFilesFullyRevoked || containsRevokedContextValue(object, narrowing);
+  }
+  return object.source === "future_connector"
+    && containsRevokedContextValue(object, narrowing);
+}
+
+function isRevokedContextSurface(
+  surface: SurfaceInstance,
+  narrowing: ContextAccessNarrowing,
+) {
+  return (didLocalFileScopeNarrow(narrowing) && LOCAL_FILE_WORKSPACE_SURFACE_IDS.has(surface.id))
+    || containsRevokedContextValue(surface.props, narrowing);
+}
+
+function containsRevokedContextValue(
+  value: unknown,
+  narrowing: ContextAccessNarrowing,
+  seen = new WeakSet<object>(),
+): boolean {
+  if (typeof value === "string") {
+    return isWithinRevokedFileScope(value, narrowing);
+  }
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  if (seen.has(value)) {
+    return false;
+  }
+  seen.add(value);
+
+  return Object.entries(value).some(([key, nested]) => {
+    const normalizedKey = key.trim().toLowerCase();
+    if (CONTEXT_PROVENANCE_KEYS.has(normalizedKey)
+      && typeof nested === "string"
+      && isRevokedContextMarker(nested, narrowing)) {
+      return true;
+    }
+    if (normalizedKey === "sourcechips" && Array.isArray(nested)
+      && nested.some((chip) => typeof chip === "string" && isRevokedContextMarker(chip, narrowing))) {
+      return true;
+    }
+    return containsRevokedContextValue(nested, narrowing, seen);
+  });
+}
+
+function isRevokedContextKey(key: string, narrowing: ContextAccessNarrowing) {
+  const normalizedKey = normalizeContextMarker(key);
+  if (didLocalFileScopeNarrow(narrowing) && ["file-detail", "files", "local-files"].includes(normalizedKey)) {
+    return true;
+  }
+  return narrowing.revokedSourceIds.some((sourceId) => (
+    contextSourceAliases(sourceId).has(normalizedKey)
+  ));
+}
+
+function isRevokedContextMarker(marker: string, narrowing: ContextAccessNarrowing) {
+  const normalizedMarker = normalizeContextMarker(marker);
+  if (didLocalFileScopeNarrow(narrowing) && (
+    LOCAL_FILE_FOUNDATION_ADAPTERS.has(normalizedMarker)
+    || contextSourceAliases("local-files").has(normalizedMarker)
+  )) {
+    return true;
+  }
+  return narrowing.revokedSourceIds.some((sourceId) => (
+    contextSourceAliases(sourceId).has(normalizedMarker)
+  ));
+}
+
+function contextSourceAliases(sourceId: ContextSourceId) {
+  const aliases: Record<ContextSourceId, string[]> = {
+    "local-files": [
+      "finder",
+      "local-directory",
+      "local-files",
+      "read-local-file",
+      "search-local-files",
+      "tauri-fs",
+    ],
+    "apple-calendar": ["apple-calendar", "calendar"],
+    "apple-reminders": ["apple-reminders", "reminders"],
+    "apple-notes": ["apple-notes", "notes"],
+    "apple-mail": ["apple-mail", "mail"],
+    "email-account": ["email-account", "gmail", "mail-connector"],
+    github: ["github"],
+    slack: ["slack"],
+    "chatgpt-history": ["chatgpt", "chatgpt-history"],
+  };
+  return new Set(aliases[sourceId].map(normalizeContextMarker));
+}
+
+function normalizeContextMarker(value: string) {
+  return value.trim().toLowerCase().replace(/[\s_]+/g, "-");
+}
+
+function isWithinRevokedFileScope(value: string, narrowing: ContextAccessNarrowing) {
+  const candidate = normalizeFileReference(value);
+  return [
+    ...narrowing.revokedTrustedRoots,
+    ...narrowing.revokedPersonalFileIndexPaths,
+  ].some((scope) => {
+    const normalizedScope = normalizeFileReference(scope);
+    return normalizedScope === "/"
+      ? candidate.startsWith("/")
+      : candidate === normalizedScope || candidate.startsWith(`${normalizedScope}/`);
+  });
+}
+
+function normalizeFileReference(value: string) {
+  const normalized = value.trim().replace(/^file:\/\//i, "");
+  return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
+}
+
+function isRevokedContextWorkspacePatch(
+  patch: WorkspacePatch,
+  revokedSurfaceIds: ReadonlySet<string>,
+  narrowing: ContextAccessNarrowing,
+) {
+  switch (patch.type) {
+    case "CREATE_SURFACE":
+    case "UPSERT_SURFACE":
+      return isRevokedContextSurface(patch.surface, narrowing);
+    case "UPDATE_SURFACE":
+      return revokedSurfaceIds.has(patch.surfaceId)
+        || containsRevokedContextValue(patch.props, narrowing);
+    case "REMOVE_SURFACE":
+    case "SET_PRIMARY_SURFACE":
+    case "COLLAPSE_SURFACE":
+      return revokedSurfaceIds.has(patch.surfaceId);
+    case "STORE_CONTEXT_RESULT":
+      return isRevokedContextKey(patch.key, narrowing)
+        || containsRevokedContextValue(patch.value, narrowing);
+    default:
+      return false;
+  }
+}
+
+function isRevokedContextRoutedAction(
+  action: RoutedVoiceAction | null,
+  revokedSurfaceIds: ReadonlySet<string>,
+  narrowing: ContextAccessNarrowing,
+) {
+  if (!action) {
+    return false;
+  }
+  if ("surfaceKind" in action) {
+    return narrowing.localFilesFullyRevoked && ["file_detail", "files"].includes(action.surfaceKind);
+  }
+  if (action.kind === "add_multiple_supporting_surfaces") {
+    return narrowing.localFilesFullyRevoked
+      && action.surfaceKinds.some((kind) => ["file_detail", "files"].includes(kind));
+  }
+  return "targetSurfaceId" in action && revokedSurfaceIds.has(action.targetSurfaceId);
+}
+
+function isRevokedCapabilityAction(
+  action: string,
+  narrowing: ContextAccessNarrowing,
+) {
+  return isRevokedContextMarker(action, narrowing);
+}
+
 const APPLE_WORK_OBJECT_SOURCES = new Set<WorkObject["source"]>([
   "apple_mail",
   "apple_calendar",
@@ -2060,6 +4073,17 @@ const APPLE_DERIVED_FOUNDATION_ADAPTERS = new Set([
   "load_notes",
   "read_note",
   "search_contacts",
+]);
+
+const APPLE_DERIVED_SOURCE_CHIPS = new Set([
+  "calendar",
+  "apple calendar",
+  "notes",
+  "apple notes",
+  "mail",
+  "apple mail",
+  "reminders",
+  "apple reminders",
 ]);
 
 const APPLE_WORKSPACE_SURFACE_IDS = new Set([
@@ -2173,7 +4197,11 @@ function hasAppleDerivedFoundationProps(value: unknown) {
     return false;
   }
   const adapter = (value as { adapter?: unknown }).adapter;
+  const sourceChips = (value as { sourceChips?: unknown }).sourceChips;
   return (typeof adapter === "string" && APPLE_DERIVED_FOUNDATION_ADAPTERS.has(adapter))
+    || (Array.isArray(sourceChips) && sourceChips.some((chip) => (
+      typeof chip === "string" && APPLE_DERIVED_SOURCE_CHIPS.has(chip.trim().toLowerCase())
+    )))
     || hasAppleMailControlPlaneProvenance(value);
 }
 
@@ -2268,6 +4296,171 @@ function syncObjectiveSurfaceIds(
       ? { ...objective, primarySurfaceId: session.primarySurfaceId }
       : objective,
   );
+}
+
+const RENDERED_TABLE_CONTEXT_REQUIREMENT_ID = "analyze_file_or_table_surface";
+
+function resolveRenderedTableObjectiveReference(
+  session: WorkspaceSession,
+  action: RoutedVoiceAction,
+  objectives: ObjectiveFrame[],
+) {
+  const surface = readRoutedTypedAlignedTableSurface(session, action, []);
+  if (!surface) return null;
+
+  return objectives
+    .filter((objective) => (
+      objective.kind === "analyze_file_or_table"
+      && objective.primarySurfaceId === surface.id
+      && objective.activeObjectIds.includes(surface.id)
+      && objective.requiredContext.some((requirement) => (
+        requirement.id === RENDERED_TABLE_CONTEXT_REQUIREMENT_ID
+        && requirement.source === "surface"
+        && requirement.status === "available"
+      ))
+    ))
+    .sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id ?? null;
+}
+
+function reconcileRenderedTableObjective(
+  objectives: ObjectiveFrame[],
+  activeObjectiveId: string | null,
+  session: WorkspaceSession,
+  action: RoutedVoiceAction,
+  patches: WorkspacePatch[],
+) {
+  if (!activeObjectiveId) return objectives;
+  const surface = readRoutedTypedAlignedTableSurface(session, action, patches);
+  if (!surface) return objectives;
+
+  return objectives.map((objective) => {
+    if (objective.id !== activeObjectiveId || objective.kind !== "analyze_file_or_table") {
+      return objective;
+    }
+
+    return {
+      ...objective,
+      status: "active" as const,
+      primarySurfaceId: surface.id,
+      activeObjectIds: Array.from(new Set([...objective.activeObjectIds, surface.id])),
+      requiredContext: [
+        {
+          id: RENDERED_TABLE_CONTEXT_REQUIREMENT_ID,
+          source: "surface" as const,
+          reason: "The validated typed table is rendered in the workspace.",
+          status: "available" as const,
+        },
+        ...objective.requiredContext.filter((requirement) => (
+          requirement.source !== "files"
+          && requirement.id !== RENDERED_TABLE_CONTEXT_REQUIREMENT_ID
+        )),
+      ],
+      // This objective inspects an app-owned table that is already present.
+      // Advertising a file read here would invent work that is not pending.
+      plannedActions: objective.plannedActions.filter((plannedAction) => (
+        plannedAction.capabilityId !== "files.read"
+      )),
+      updatedAt: Date.now(),
+    };
+  });
+}
+
+function readRoutedTypedAlignedTableSurface(
+  session: WorkspaceSession,
+  action: RoutedVoiceAction,
+  patches: WorkspacePatch[],
+) {
+  const patchedSurfaceId = patches.find((patch) => (
+    (patch.type === "CREATE_SURFACE" || patch.type === "UPSERT_SURFACE")
+    && patch.surface.kind === "table"
+  ));
+  const surfaceId = action.kind === "focus_existing_surface"
+    ? action.targetSurfaceId
+    : patchedSurfaceId && (patchedSurfaceId.type === "CREATE_SURFACE" || patchedSurfaceId.type === "UPSERT_SURFACE")
+      ? patchedSurfaceId.surface.id
+      : null;
+  if (!surfaceId) return null;
+
+  const surface = session.surfaces.find((candidate) => (
+    candidate.id === surfaceId
+    && candidate.kind === "table"
+    && candidate.status !== "hidden"
+  ));
+  if (!surface) return null;
+
+  const semanticMetadata = readWorkspaceSurfaceSemanticMetadata(
+    surface.props,
+    new Set(session.surfaces.map((candidate) => candidate.id)),
+  );
+  return semanticMetadata.status === "valid" && semanticMetadata.metadata.alignedTable
+    ? surface
+    : null;
+}
+
+function syncEmailApprovalObjective(
+  objectives: ObjectiveFrame[],
+  activeObjectiveId: string | null,
+  session: WorkspaceSession,
+  memory: FoundationCommandMemory,
+) {
+  const activeObjective = getActiveObjective(objectives, activeObjectiveId);
+  if (
+    !activeObjective
+    || (activeObjective.kind !== "draft_email" && activeObjective.kind !== "reply_to_email")
+  ) {
+    return objectives;
+  }
+
+  const pending = memory.pendingApproval;
+  const hasExactPendingSend = pending?.kind === WORKSPACE_EMAIL_SEND_ACTION_ID
+    && isPendingApprovalBoundToCurrentSurface(pending, session);
+  const hasPendingSendAction = activeObjective.plannedActions.some(
+    (action) => action.id === WORKSPACE_EMAIL_SEND_ACTION_ID,
+  );
+
+  if (
+    hasExactPendingSend
+    && pending
+    && activeObjective.status === "needs_approval"
+    && activeObjective.primarySurfaceId === pending.referentId
+    && activeObjective.activeObjectIds.includes(pending.referentId)
+    && activeObjective.plannedActions.length === 1
+    && activeObjective.plannedActions[0]?.id === WORKSPACE_EMAIL_SEND_ACTION_ID
+    && activeObjective.plannedActions[0].capabilityId === "mail.draft"
+    && activeObjective.plannedActions[0].requiresApproval
+  ) {
+    return objectives;
+  }
+
+  if (!hasExactPendingSend && !hasPendingSendAction && activeObjective.status !== "needs_approval") {
+    return objectives;
+  }
+
+  return objectives.map((objective) => {
+    if (objective.id !== activeObjective.id) return objective;
+    if (hasExactPendingSend && pending) {
+      return {
+        ...objective,
+        status: "needs_approval" as const,
+        primarySurfaceId: pending.referentId,
+        activeObjectIds: Array.from(new Set([...objective.activeObjectIds, pending.referentId])),
+        plannedActions: [{
+          id: WORKSPACE_EMAIL_SEND_ACTION_ID,
+          capabilityId: "mail.draft" as const,
+          label: "Open in Mail for review",
+          requiresApproval: true,
+        }],
+        updatedAt: Date.now(),
+      };
+    }
+
+    return {
+      ...objective,
+      status: objective.status === "needs_approval" ? ("active" as const) : objective.status,
+      plannedActions: createPlannedActions(objective.kind),
+      updatedAt: Date.now(),
+    };
+  });
 }
 
 function attachRelevantObjectsToActiveObjective(

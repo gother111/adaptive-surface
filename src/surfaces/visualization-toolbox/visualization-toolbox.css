@@ -1,0 +1,293 @@
+.visualization-toolbox-surface {
+  position: relative;
+  scrollbar-gutter: stable;
+}
+
+.visualization-toolbox-shell {
+  width: min(100%, 96rem);
+  margin-inline: auto;
+  padding: clamp(4.5rem, 8vw, 6.75rem) clamp(1rem, 3.2vw, 3rem) 3rem;
+}
+
+.visualization-toolbox-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 2rem;
+}
+
+.visualization-toolbox-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--viz-accent-text);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.visualization-toolbox-header h1 {
+  margin-top: 0.85rem;
+  max-width: 13ch;
+  font-size: clamp(2rem, 4vw, 3.75rem);
+  font-weight: 520;
+  letter-spacing: -0.045em;
+  line-height: 0.98;
+}
+
+.visualization-toolbox-header p {
+  max-width: 46rem;
+  margin-top: 1rem;
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+  line-height: 1.65;
+}
+
+.visualization-toolbox-density {
+  min-width: max-content;
+  border: 0;
+  padding: 0;
+}
+
+.visualization-toolbox-density legend {
+  margin-bottom: 0.5rem;
+  color: var(--text-tertiary);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.visualization-toolbox-density-button {
+  min-height: 2.5rem;
+  border-radius: calc(var(--m3-shape-lg) - 3px);
+  padding-inline: 0.9rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 620;
+  transition:
+    color var(--motion-control-feedback) var(--ease-standard),
+    background-color var(--motion-control-feedback) var(--ease-standard),
+    box-shadow var(--motion-control-feedback) var(--ease-standard);
+}
+
+.visualization-toolbox-density-button:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--viz-primary) 8%, transparent);
+}
+
+.visualization-toolbox-density-button[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--viz-primary) 17%, var(--glass-row-fill));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--viz-primary) 26%, transparent);
+}
+
+.visualization-toolbox-density-button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--focus-ring) 52%, transparent);
+  outline-offset: 2px;
+}
+
+.visualization-toolbox-ledger {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-top: clamp(1.5rem, 4vw, 2.75rem);
+}
+
+.visualization-toolbox-capability {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--m3-shape-lg);
+  padding: 0.85rem 1rem;
+  background: color-mix(in srgb, var(--glass-row-fill) 84%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--glass-specular) 12%, transparent);
+}
+
+.visualization-toolbox-capability-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border-radius: 0.7rem;
+  color: var(--viz-primary);
+  background: color-mix(in srgb, var(--viz-primary) 12%, transparent);
+}
+
+.visualization-toolbox-capability span:last-child {
+  display: grid;
+  min-width: 0;
+  gap: 0.15rem;
+}
+
+.visualization-toolbox-capability-label {
+  color: var(--text-tertiary);
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.visualization-toolbox-capability strong {
+  overflow: hidden;
+  font-size: 0.8125rem;
+  font-weight: 620;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visualization-toolbox-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-flow: dense;
+  gap: clamp(0.75rem, 1.6vw, 1.25rem);
+  margin-top: 1.25rem;
+}
+
+.visualization-toolbox-card {
+  min-width: 0;
+}
+
+.visualization-toolbox-surface[data-layout-mode="standard"] .visualization-toolbox-card[data-visualization-kind="geographic_map"] {
+  grid-column: span 2;
+  grid-row: span 2;
+}
+
+.visualization-toolbox-surface[data-layout-mode="standard"] .visualization-toolbox-card[data-visualization-kind="line_area"] {
+  grid-column: span 2;
+}
+
+.visualization-toolbox-surface[data-layout-mode="standard"] .visualization-toolbox-card[data-visualization-kind="network"],
+.visualization-toolbox-surface[data-layout-mode="standard"] .visualization-toolbox-card[data-visualization-kind="timeline"] {
+  grid-column: span 2;
+}
+
+.visualization-toolbox-surface[data-layout-mode="compact"] .visualization-toolbox-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.visualization-toolbox-surface[data-layout-mode="compact"] .visualization-toolbox-card[data-visualization-kind="geographic_map"],
+.visualization-toolbox-surface[data-layout-mode="compact"] .visualization-toolbox-card[data-visualization-kind="line_area"] {
+  grid-column: span 2;
+}
+
+.visualization-toolbox-surface[data-layout-mode="expanded"] .visualization-toolbox-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.visualization-toolbox-surface[data-layout-mode="expanded"] .visualization-toolbox-card[data-visualization-kind="geographic_map"],
+.visualization-toolbox-surface[data-layout-mode="expanded"] .visualization-toolbox-card[data-visualization-kind="line_area"],
+.visualization-toolbox-surface[data-layout-mode="expanded"] .visualization-toolbox-card[data-visualization-kind="network"],
+.visualization-toolbox-surface[data-layout-mode="expanded"] .visualization-toolbox-card[data-visualization-kind="timeline"] {
+  grid-column: 1 / -1;
+}
+
+.visualization-toolbox-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+  padding: 1rem;
+  color: var(--text-tertiary);
+  font-size: 0.6875rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+@media (max-width: 1100px) {
+  .visualization-toolbox-grid,
+  .visualization-toolbox-surface[data-layout-mode="compact"] .visualization-toolbox-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .visualization-toolbox-surface[data-layout-mode="compact"] .visualization-toolbox-card[data-visualization-kind="geographic_map"],
+  .visualization-toolbox-surface[data-layout-mode="compact"] .visualization-toolbox-card[data-visualization-kind="line_area"] {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  .visualization-toolbox-shell {
+    padding: 4.5rem 0.75rem 2rem;
+  }
+
+  .visualization-toolbox-header {
+    grid-template-columns: 1fr;
+    align-items: start;
+    gap: 1.25rem;
+  }
+
+  .visualization-toolbox-header h1 {
+    max-width: 11ch;
+    font-size: clamp(2rem, 11vw, 3rem);
+  }
+
+  .visualization-toolbox-density {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .visualization-toolbox-density .surface-segmented {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .visualization-toolbox-density-button {
+    min-height: 2.75rem;
+    padding-inline: 0.5rem;
+  }
+
+  .visualization-toolbox-ledger {
+    grid-template-columns: 1fr;
+  }
+
+  .visualization-toolbox-grid,
+  .visualization-toolbox-surface[data-layout-mode="compact"] .visualization-toolbox-grid,
+  .visualization-toolbox-surface[data-layout-mode="expanded"] .visualization-toolbox-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .visualization-toolbox-surface .visualization-toolbox-card {
+    grid-column: auto !important;
+    grid-row: auto !important;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .visualization-toolbox-shell {
+    padding-top: 3.75rem;
+  }
+
+  .visualization-toolbox-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+  }
+
+  .visualization-toolbox-header h1 {
+    max-width: none;
+    font-size: 1.9rem;
+  }
+
+  .visualization-toolbox-header p,
+  .visualization-toolbox-ledger {
+    display: none;
+  }
+
+  .visualization-toolbox-grid,
+  .visualization-toolbox-surface[data-layout-mode="compact"] .visualization-toolbox-grid,
+  .visualization-toolbox-surface[data-layout-mode="expanded"] .visualization-toolbox-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .visualization-toolbox-capability {
+    background: var(--canvas-subtle);
+  }
+}

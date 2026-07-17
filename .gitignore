@@ -14,3 +14,6 @@ src-tauri/src-tauri/
 !.env.example
 src-tauri/target
 src-tauri/gen
+# Local native QA capture intentionally omitted from release evidence because
+# it contains a machine-local account label.
+docs/qa/screenshots/seemless-motion-60fps-2026-07-10/native-motion-hud-60fps.jpg

@@ -172,6 +172,10 @@ export interface EmailDraftSurfaceProps {
   statusDetail?: string;
   safetyChecklist?: string[];
   sourceChips?: string[];
+  approval?: {
+    actionId: "open_mail_compose";
+    previewRevision: string;
+  };
 }
 
 export interface CalendarPanelProps {
@@ -260,6 +264,7 @@ export interface FoundationSurfaceProps {
     actionId: string;
     label: string;
     preview: Record<string, unknown>;
+    previewRevision?: string;
   };
 }
 
@@ -278,5 +283,6 @@ export interface TableFrameProps {
 
 export interface ChartFrameProps {
   title: string;
-  series: Array<{ label: string; value: number }>;
+  /** Producer-owned semantic ids preserve point identity across label/value morphs. */
+  series: Array<{ id: string; label: string; value: number }>;
 }

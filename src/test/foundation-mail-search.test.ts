@@ -40,7 +40,9 @@ function message(id: string, subject = "Samas renovation", sender = "hello@samas
   return {
     id,
     threadId: id,
+    threadIdentityStatus: "stable",
     accountId: "local-apple-mail",
+    accountIdentityStatus: "stable",
     mailboxId: "mailbox-inbox",
     mailboxLabel: "Inbox",
     mailboxRole: "inbox",
@@ -92,6 +94,12 @@ function page(
       bodiesAvailableThisPage: 0,
       bodiesUnavailableThisPage: 0,
       mailboxes: [],
+      accountRoles: [],
+    },
+    schemaCapabilities: {
+      conversationIdentityAvailable: true,
+      exactDuplicateIdentityAvailable: true,
+      mailboxSourceFallbackAvailable: true,
     },
     rawMailContentPersisted: false,
     writesToMailbox: false,
@@ -303,6 +311,7 @@ describe("foundation Mail search", () => {
         result.coverage.mailboxes = [{
           mailboxId: "mailbox-sent",
           accountId: "local-apple-mail",
+          accountIdentityStatus: "stable",
           mailboxLabel: "Sent",
           mailboxRole: "sent",
           discoveredInScope: 0,

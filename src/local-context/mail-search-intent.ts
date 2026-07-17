@@ -1,6 +1,7 @@
 import type { MailboxRole } from "@/types/context";
 import { resolveSpokenDateWindow } from "@/lib/spoken-datetime";
 import { resolveMailTopic, type MailTopicId } from "@/local-context/mail-topic-lexicon";
+import { findUnsupportedMailTimeScope } from "@/email-intelligence/daily-mail-intent";
 
 const MAIL_NOUN_PATTERN = "(?:e-?mails?|mails?)";
 const MAILBOX_LOCATION_PATTERN = [
@@ -13,7 +14,8 @@ const MAILBOX_LOCATION_PATTERN = [
 ].join("|");
 const MAIL_CONTEXT = new RegExp(`\\b(?:${MAILBOX_LOCATION_PATTERN})\\b`, "i");
 const MAIL_SEARCH_CUE = /\b(?:search|find|look for|show|list|check|anything|any|what|which|where|is there|are there|do i have|have i|have i got|did i receive|did i get)\b/i;
-const EXPLICIT_MAIL_TIME_SEARCH_CUE = /\b(?:search|find|look for|show|list|check|anything|is there|are there|do i have|have i|have i got|did i receive|did i get)\b|\b(?:what|which|where)\b[^.!?]{0,48}\b(?:e-?mails?|mails?|inbox|junk|spam|trash|archive|sent)\b/i;
+const MAIL_TIME_CONTEXT = /\b(?:e-?mails?|mails?|inbox|junk|spam|trash|archive|sent|messages?|mejl(?:en|et)?|e-post(?:en)?|inkorg(?:en)?|skräppost(?:en)?|papperskorg(?:en)?)\b/i;
+const EXPLICIT_MAIL_TIME_SEARCH_CUE = /\b(?:search|find|look for|show|list|check|anything|is there|are there|do i have|have i|have i got|did i receive|did i get|summari[sz]e|summary|digest|briefing|snapshot|review|recap|categorize|categorise|classify|triage|audit|dashboard|overview|sammanfatta|summera|granska|kategorisera|överblick|översikt|sammanfattning|summering|genomgång)\b|\b(?:what|which|where|vad|vilka)\b[^.!?]{0,48}\b(?:e-?mails?|mails?|inbox|junk|spam|trash|archive|sent|messages?|mejl|e-post|inkorg|skräppost|papperskorg)\b/i;
 const MAIL_MUTATION_VERB_PATTERN = [
   "send(?:s|ing)?",
   "forward(?:s|ed|ing)?",
@@ -51,7 +53,6 @@ const QUERY_EMBEDS_COMPETING_SOURCE = new RegExp(
   "i",
 );
 const UNSUPPORTED_TIME_SCOPE = /\b(?:today|yesterday|tomorrow|tonight)\b|\b(?:last|this|previous|next|past)\s+(?:day|week|month|quarter|year|weekend)\b|\b(?:last|past)\s+\d+\s+(?:hours?|days?|weeks?|months?|years?)\b|\b(?:since|before|after|between)\b/i;
-const UNSUPPORTED_MAIL_TIME_SCOPE = /\b(tomorrow|tonight)\b|\b((?:last|this|previous|next|past)\s+(?:day|week|month|quarter|year|weekend))\b|\b((?:last|past)\s+\d+\s+(?:hours?|days?|weeks?|months?|years?))\b|\b(since|before|after|between)\b/i;
 const UNRESOLVED_REFERENCE_QUERY = /^(?:it|this|that|them|these|those|the meeting|my meeting|the project|my project)$/i;
 const MAX_MAIL_SEARCH_QUERY_LENGTH = 256;
 
@@ -113,11 +114,11 @@ export function extractUnsupportedMailTimeScope(
   utterance: string,
 ): UnsupportedMailTimeScope | null {
   const text = utterance.replace(/\s+/g, " ").trim();
-  if (!text || !MAIL_CONTEXT.test(text) || !EXPLICIT_MAIL_TIME_SEARCH_CUE.test(text)) return null;
-  const match = UNSUPPORTED_MAIL_TIME_SCOPE.exec(text);
-  return match
+  if (!text || !MAIL_TIME_CONTEXT.test(text) || !EXPLICIT_MAIL_TIME_SEARCH_CUE.test(text)) return null;
+  const matchedScope = findUnsupportedMailTimeScope(text);
+  return matchedScope
     ? {
-        matchedScope: match[0],
+        matchedScope,
         reasonCode: "mail_search_unsupported_time_scope",
       }
     : null;

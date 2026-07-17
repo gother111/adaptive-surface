@@ -6,7 +6,7 @@ mod engine;
 mod journal;
 pub(crate) mod policy;
 mod publisher;
-mod repository;
+pub(crate) mod repository;
 mod scheduler;
 mod service;
 
@@ -22,3 +22,4 @@ pub use engine::{
 pub use publisher::TauriEventPublisher;
 pub use service::ControlPlaneService;
 pub(crate) use executors::is_inbox_triage_utterance;
+pub(crate) use service::default_sqlite_path;

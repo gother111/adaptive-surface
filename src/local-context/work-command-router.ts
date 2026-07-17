@@ -19,6 +19,14 @@ export function routeFoundationCommand(utterance: string, now: Date = new Date()
     return command("approve_pending_action", utterance, "approval", "approval", false, {});
   }
 
+  if (isAmbiguousDeicticAction(text)) {
+    return command("clarify_voice_referent", utterance, "command_error", "voice_referent", false, {
+      reasonCode: "ambiguous_deictic_action",
+      prompt: "Which visible action should I review?",
+      externalWrite: false,
+    });
+  }
+
   if (isEmailDraftCorrection(text)) {
     return null;
   }
@@ -229,7 +237,11 @@ function isDirectApprovalCommand(text: string) {
     return false;
   }
 
-  return /^(approve|confirm|yes create|go ahead|yes,? do it|yes)$/i.test(text);
+  return /^(approve(?: it)?|confirm|yes create|go ahead|yes,? do it|yes)[.!]?$/i.test(text);
+}
+
+function isAmbiguousDeicticAction(text: string) {
+  return /^do that[.!?]?$/i.test(text);
 }
 
 function isCancelCommand(text: string) {

@@ -6,6 +6,12 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { getSurfaceComponent, SafeFallback } from "@/surface-engine/component-registry";
 import type { SurfaceBlueprint, SurfaceNode } from "@/surface-engine/blueprint";
+import {
+  getSurfaceNodeDisclosureLabel,
+  resolveSurfaceNodeDisclosureTier,
+  shouldDiscloseSurfaceNodeInspection,
+} from "@/surface-engine/disclosure";
+import { SurfaceAnnouncementBoundary } from "@/surface-engine/surface-announcement-context";
 import { isKnownComponentType, isSurfaceBlueprint } from "@/surface-engine/validation";
 
 const sharedObjectTransition = createMotionTransition("shared-object-move");
@@ -99,7 +105,11 @@ const SurfaceRuntimeNode = memo(function SurfaceRuntimeNode({
   }
 
   if (!isKnownComponentType(node.type)) {
-    return <SafeFallback node={node} />;
+    return (
+      <SurfaceNodeDisclosure node={node} forceVisible>
+        <SafeFallback node={node} />
+      </SurfaceNodeDisclosure>
+    );
   }
 
   const Component = getSurfaceComponent(node.type);
@@ -132,9 +142,14 @@ const SurfaceRuntimeNode = memo(function SurfaceRuntimeNode({
       )}
     </NodeErrorBoundary>
   );
+  const disclosedNodeContent = (
+    <SurfaceNodeDisclosure node={node}>
+      {nodeContent}
+    </SurfaceNodeDisclosure>
+  );
 
   if (!spatial || !node.geometry) {
-    return nodeContent;
+    return disclosedNodeContent;
   }
 
   return (
@@ -154,10 +169,64 @@ const SurfaceRuntimeNode = memo(function SurfaceRuntimeNode({
       onMouseDown={() => surfaceId && onSelectNode?.(surfaceId, node.id)}
       onFocus={() => surfaceId && onFocusNode?.(surfaceId, node.id)}
     >
-      {nodeContent}
+      {disclosedNodeContent}
     </m.div>
   );
 });
+
+function SurfaceNodeDisclosure({
+  node,
+  children,
+  forceVisible = false,
+}: {
+  node: SurfaceNode;
+  children: ReactNode;
+  forceVisible?: boolean;
+}) {
+  const tier = resolveSurfaceNodeDisclosureTier(node);
+  const announcedChildren = (
+    <SurfaceAnnouncementBoundary enabled={tier !== "ambient"}>
+      {children}
+    </SurfaceAnnouncementBoundary>
+  );
+
+  if (!forceVisible && shouldDiscloseSurfaceNodeInspection(node, tier)) {
+    const label = getSurfaceNodeDisclosureLabel(node);
+    return (
+      <details
+        className="surface-node-disclosure min-w-0 rounded-lg border border-border-subtle bg-card/45"
+        data-disclosure-tier={tier}
+        data-disclosure-behavior="one-action"
+      >
+        <summary
+          aria-label={label}
+          className="cursor-pointer rounded-lg px-4 py-3 text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          {label}
+        </summary>
+        <div className="min-w-0 border-t border-border-subtle p-3">{announcedChildren}</div>
+      </details>
+    );
+  }
+
+  const protectedInspection = tier === "inspection";
+  return (
+    <div
+      className={cn("contents", tier === "ambient" && "text-muted-foreground")}
+      data-disclosure-tier={tier}
+      data-disclosure-behavior={
+        forceVisible
+          ? "invalid-visible"
+          : protectedInspection
+            ? "always-visible-safety-role"
+            : "immediate"
+      }
+      aria-live={tier === "ambient" ? "off" : undefined}
+    >
+      {announcedChildren}
+    </div>
+  );
+}
 
 class NodeErrorBoundary extends Component<
   { node: SurfaceNode; children: ReactNode },

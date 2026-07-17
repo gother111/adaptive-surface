@@ -121,6 +121,80 @@ describe("foundation command router", () => {
     expect(routeFoundationCommand(utterance)).not.toMatchObject({ kind: "search_mail" });
   });
 
+  it.each([
+    ["Find emails about the 3 day conference", "the 3 day conference"],
+    ["Search my mail for the two week sprint", "the two week sprint"],
+    ["Find the email about our 30 day payment policy", "our 30 day payment policy"],
+    ["Show emails mentioning a few days of downtime", "a few days of downtime"],
+  ])("keeps a topic duration inside the Mail search query: %s", (utterance, query) => {
+    expect(routeFoundationCommand(utterance)).toMatchObject({
+      kind: "search_mail",
+      adapter: "scan_mail_page",
+      payload: { query },
+    });
+  });
+
+  it.each([
+    "Show my email dashboard for this week",
+    "Show my email dashboard for the current week",
+    "Show my email dashboard for the coming month",
+    "Show my email dashboard for the next 7 days",
+    "Show my email dashboard for the week ahead",
+    "Show my month to date email dashboard",
+    "Show my year-to-date email dashboard",
+    "Show my email dashboard for the next fortnight",
+    "Show my email dashboard for the next couple days",
+    "Show my email dashboard for the next few days",
+    "Show my email dashboard for the next several weeks",
+    "Show my email dashboard for a couple of days",
+    "Show my email dashboard over few days",
+    "Show my email dashboard during several weeks",
+    "Show my email dashboard for the next two calendar weeks",
+    "Show my email dashboard for the past few business days",
+    "Show my email dashboard for the next 48 hrs",
+    "Show my rolling 7 day email dashboard",
+    "Show my trailing month email dashboard",
+    "Show my email dashboard for the next two workdays",
+    "Show my email dashboard for the next couple weekdays",
+    "Show my email dashboard within 48 hours",
+    "Show my email dashboard in 3 days",
+    "Show my 7-day email recap",
+    "Show my two-week email recap",
+    "Give me a two-week recap of my mail",
+    "Give me an email overview for a calendar week",
+    "Give me an email summary for a business week",
+    "Give me an email digest for the forthcoming month",
+    "Ge mig en 7-dagars sammanfattning av mina mejl",
+    "Sammanfatta mina mejl under ett par dagar",
+    "Sammanfatta mina mejl inom 48 timmar",
+    "Sammanfatta mina mejl för de nästa två arbetsdagarna",
+    "Sammanfatta mina mejl för rullande 7 dagars period",
+    "Summarize my mail from 2026-07-15",
+    "Summarize the email dated 2026-07-15",
+    "Categorize every email dated July 15th, 2026",
+    "Categorize every email dated July the 15th, 2026",
+    "Categorize every email dated 15-Jul-2026",
+    "Categorize every email dated the fifteenth of July 2026",
+    "Categorize every email dated Jul-15-2026",
+    "Categorize every email dated 2026-Jul-15",
+    "Categorize every email dated Jul. 15, 2026",
+    "Categorize every email dated July, 15 2026",
+    "Categorize every email dated 2026 July 15",
+    "Categorize every email dated 15 July, 2026",
+    "Categorize every email dated July 15 '26",
+    "Kategorisera varje mejl daterat femtonde juli 2026",
+    "Kategorisera varje mejl daterat juli den 15:e 2026",
+    "Kategorisera varje mejl daterat den 15 juli 2026",
+    "Kategorisera varje mejl daterat 15:e juli 2026",
+  ])("fails closed instead of reinterpreting an unsupported Mail window: %s", (utterance) => {
+    expect(routeFoundationCommand(utterance)).toMatchObject({
+      kind: "unsupported_local_context",
+      adapter: "mail_intent_guard",
+      payload: { reasonCode: "mail_search_unsupported_time_scope" },
+    });
+    expect(routeFoundationCommand(utterance)).not.toMatchObject({ kind: "summarize_latest_email" });
+  });
+
   it("keeps Mail search read-only without weakening mutation and draft guards", () => {
     expect(routeFoundationCommand("Show recent emails")?.kind).toBe("show_recent_emails");
     expect(routeFoundationCommand("Find the email from legal and forward it")?.kind).toBe("unsupported_email_action");
@@ -190,6 +264,18 @@ describe("foundation command router", () => {
     expect(routeFoundationCommand("Looking across the relevant apps, files, and records, track progress, risks, and exceptions for inbox triage, and show me the sources, assumptions, and gaps you relied on.")?.payload.mode).toBe("track_status");
     expect(routeFoundationCommand("I need a reliable status and exception view for inbox triage. Track progress, risks, and exceptions for inbox triage.")?.payload.mode).toBe("track_status");
     expect(routeFoundationCommand("Track progress, risks, and exceptions for inbox triage, but preview the result and ask before any external, irreversible, or high-impact step.")?.payload.mode).toBe("track_status");
+  });
+
+  it("keeps Mail as evidence for a non-Mail decision instead of stealing the task", () => {
+    expect(routeFoundationCommand(
+      "Compare our three launch plans using cost, deadline, risk, and Sarah's latest email.",
+    )).toBeNull();
+    expect(routeFoundationCommand(
+      "Compare the available options for inbox triage using the latest email.",
+    )?.kind).toBe("create_email_triage_artifact");
+    expect(routeFoundationCommand("Compare the emails using sender and deadline.")?.kind).toBe(
+      "unsupported_email_action",
+    );
   });
 
   it("keeps local context phrases in the foundation path even when unsupported", () => {
@@ -285,6 +371,19 @@ describe("foundation command router", () => {
     expect(routeFoundationCommand("Show me what I’m being asked to approve.")?.kind).toBe("unsupported_email_action");
     expect(routeFoundationCommand("Approve it, provided legal signs off first.")?.kind).toBe("unsupported_email_action");
     expect(routeFoundationCommand("approve")?.kind).toBe("approve_pending_action");
+    expect(routeFoundationCommand("approve it")?.kind).toBe("approve_pending_action");
+  });
+
+  it("fails closed on an ambiguous deictic action", () => {
+    expect(routeFoundationCommand("do that")).toMatchObject({
+      kind: "clarify_voice_referent",
+      adapter: "voice_referent",
+      requiresApproval: false,
+      payload: {
+        reasonCode: "ambiguous_deictic_action",
+        externalWrite: false,
+      },
+    });
   });
 
   it("routes unsupported email stories to a visible non-mutating guard", () => {

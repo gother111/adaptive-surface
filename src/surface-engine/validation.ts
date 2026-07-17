@@ -10,6 +10,7 @@ import type {
   SurfaceVisibility,
 } from "@/surface-engine/blueprint";
 import type { SurfacePatch } from "@/surface-engine/patch-types";
+import { isSurfaceDisclosureTier } from "@/surface-engine/disclosure";
 
 const KNOWN_COMPONENT_TYPES = new Set<SurfaceComponentType>([
   "surface_frame",
@@ -36,6 +37,7 @@ const KNOWN_COMPONENT_TYPES = new Set<SurfaceComponentType>([
   "email_draft_surface",
   "email_body",
   "calendar_context",
+  "data_visualization",
 ]);
 
 const MODES = new Set<SurfaceMode>(["draft", "streaming", "stable", "needs_approval", "error"]);
@@ -212,6 +214,7 @@ function isRenderableSurfaceNode(value: unknown): value is SurfaceNode {
     typeof value.id === "string" &&
     typeof value.type === "string" &&
     isRecord(value.props) &&
+    (value.disclosure === undefined || isSurfaceDisclosureTier(value.disclosure)) &&
     (children === undefined || (Array.isArray(children) && children.every(isRenderableSurfaceNode)))
   );
 }
@@ -226,6 +229,7 @@ function isApprovedSurfaceNode(value: unknown): value is SurfaceNode {
     typeof value.id === "string" &&
     isKnownComponentType(value.type) &&
     isRecord(value.props) &&
+    (value.disclosure === undefined || isSurfaceDisclosureTier(value.disclosure)) &&
     (children === undefined || (Array.isArray(children) && children.every(isApprovedSurfaceNode)))
   );
 }

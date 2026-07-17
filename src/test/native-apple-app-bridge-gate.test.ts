@@ -81,7 +81,10 @@ describe("native Apple app bridge gate", () => {
     );
     const app = readFileSync(path.join(root, "src/App.tsx"), "utf8");
 
-    expect(nativeEntry).toContain("let apple_app_bridge_gate = AppleAppBridgeGate::default();");
+    expect(nativeEntry).toContain("let (apple_consent_epoch, apple_consent_enabled) = context_capsule_service");
+    expect(nativeEntry).toContain("AppleAppBridgeGate::with_consent_authority(");
+    expect(nativeEntry.indexOf("ContextCapsuleService::new_app"))
+      .toBeLessThan(nativeEntry.indexOf("AppleAppBridgeGate::with_consent_authority("));
     expect(nativeEntry).toContain("ControlPlaneService::new_app(apple_app_bridge_gate.clone())");
     expect(nativeEntry).toContain(".manage(apple_app_bridge_gate)");
     expect(nativeEntry).toContain("set_apple_app_bridge_enabled,");

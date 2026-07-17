@@ -32,6 +32,15 @@ const GENERATION_CONTEXT_TOKENS: usize = 8_192;
 const GENERATION_OUTPUT_TOKENS: usize = 2_048;
 const MAIL_TOPIC_REQUEST_TIMEOUT_SECS: u64 = 20;
 const MAIL_TOPIC_OUTPUT_TOKENS: usize = 512;
+const DAILY_MAIL_SYNTHESIS_MODEL_ID: &str = "qwen3.5:27b";
+const DAILY_MAIL_SYNTHESIS_REQUEST_TIMEOUT_SECS: u64 = 45;
+const DAILY_MAIL_SYNTHESIS_CONTEXT_TOKENS: usize = 8_192;
+const DAILY_MAIL_SYNTHESIS_OUTPUT_TOKENS: usize = 256;
+const MAX_DAILY_MAIL_SYNTHESIS_ITEMS: usize = 1;
+const MAX_DAILY_MAIL_CATEGORY_OPTIONS: usize = 12;
+const MAX_DAILY_MAIL_SEGMENTS_PER_THREAD: usize = 3;
+const MAX_DAILY_MAIL_SEGMENT_CHARS: usize = 600;
+const MAX_DAILY_MAIL_PROMPT_CHARS: usize = 12_000;
 const PROMOTED_ROUTING_MODEL_IDS: &[&str] = &[
     "seemless-router:qwen3-4b-final-bf16",
     "seemless-router:latest",
@@ -409,6 +418,133 @@ pub struct AssessEmailBatchResponseV1 {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DailyMailSynthesisCategoryOptionV1 {
+    category_id: String,
+    label: String,
+    description: String,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DailyMailSynthesisAssessmentStatus {
+    Assessed,
+    Guarded,
+    NeedsReview,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DailyMailSynthesisSegmentField {
+    Subject,
+    Sender,
+    Assessment,
+    SuggestedAction,
+    Evidence,
+    UserContext,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DailyMailSynthesisSegmentV1 {
+    segment_id: String,
+    field: DailyMailSynthesisSegmentField,
+    text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DailyMailSynthesisInputV1 {
+    thread_id: String,
+    authoritative_lane: EmailAssessmentLane,
+    assessment_status: DailyMailSynthesisAssessmentStatus,
+    action_candidate: bool,
+    theme_candidate: bool,
+    segments: Vec<DailyMailSynthesisSegmentV1>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SynthesizeDailyMailRequestV1 {
+    request_id: String,
+    #[serde(default)]
+    release_after: Option<bool>,
+    category_options: Vec<DailyMailSynthesisCategoryOptionV1>,
+    items: Vec<DailyMailSynthesisInputV1>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DailyMailSynthesisOutcome {
+    ActionRequest,
+    Interview,
+    Lead,
+    Rejection,
+    Invoice,
+    Payment,
+    Refund,
+    Security,
+    Verification,
+    AccountChange,
+    Booking,
+    Travel,
+    Delivery,
+    ApplicationUpdate,
+    Receipt,
+    Confirmation,
+    Reference,
+    Newsletter,
+    Promotion,
+    StatusUpdate,
+    None,
+    Unsure,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProviderDailyMailThreadAssignmentV1 {
+    thread_id: String,
+    category_id: String,
+    outcome: DailyMailSynthesisOutcome,
+    evidence_refs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProviderDailyMailSynthesisV1 {
+    thread_assignments: Vec<ProviderDailyMailThreadAssignmentV1>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyMailThreadAssignmentV1 {
+    thread_id: String,
+    category_id: String,
+    outcome: DailyMailSynthesisOutcome,
+    evidence_refs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyMailSynthesisV1 {
+    thread_assignments: Vec<DailyMailThreadAssignmentV1>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SynthesizeDailyMailResponseV1 {
+    schema: &'static str,
+    request_id: String,
+    status: &'static str,
+    provider: &'static str,
+    model: String,
+    synthesis: Option<DailyMailSynthesisV1>,
+    warnings: Vec<String>,
+    latency_ms: u128,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MailTopicSegmentV1 {
     segment_id: String,
     field: String,
@@ -519,6 +655,35 @@ pub(crate) fn base_url() -> String {
         .unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
 }
 
+fn ensure_loopback_mail_model_base(base: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(base)
+        .map_err(|_| "Mail intelligence requires a valid loopback Ollama URL.".to_string())?;
+    let host = parsed
+        .host_str()
+        .map(|value| value.trim_matches(['[', ']']).trim_end_matches('.'))
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "Mail intelligence requires a loopback Ollama host.".to_string())?;
+    let loopback = host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback());
+    if !loopback {
+        return Err(
+            "Mail intelligence is restricted to Ollama on this Mac; the configured host is not loopback."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+fn build_mail_model_client(timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(timeout)
+        .build()
+}
+
 fn pick_preferred_model(models: &[LocalModelInfo]) -> Option<String> {
     if let Some(recommended) = models
         .iter()
@@ -550,7 +715,7 @@ fn pick_preferred_model(models: &[LocalModelInfo]) -> Option<String> {
 }
 
 fn is_specialist_model(model: &str) -> bool {
-    model.starts_with("seemless-router:")
+    model.starts_with("seemless-router:") || model.starts_with("seemless-email-assessor:")
 }
 
 fn is_promoted_routing_model(model: &str) -> bool {
@@ -1157,18 +1322,24 @@ pub async fn assess_email_batch_local(
     request: AssessEmailBatchRequestV1,
 ) -> Result<AssessEmailBatchResponseV1, String> {
     let started_at = Instant::now();
+    let base = base_url();
+    if let Err(message) = ensure_loopback_mail_model_base(&base) {
+        return Ok(invalid_email_assessment_response(
+            "unavailable",
+            request.model.unwrap_or_default(),
+            message,
+            started_at,
+        ));
+    }
     let prompt_input = match prepare_email_assessment_items(&request.items) {
         Ok(input) => input,
         Err(message) => return Ok(invalid_email_assessment_response("invalid_request", request.model.unwrap_or_default(), message, started_at)),
     };
-    let base = base_url();
     let model = match resolve_model(&base, request.model.clone(), ModelRole::Generation).await {
         Ok(model) => model,
         Err(message) => return Ok(invalid_email_assessment_response("unavailable", request.model.unwrap_or_default(), message, started_at)),
     };
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .build()
+    let client = build_mail_model_client(Duration::from_secs(120))
         .map_err(|_| "Failed to initialize the local email assessment client.".to_string())?;
     let response = client
         .post(format!("{base}/api/chat"))
@@ -1219,6 +1390,511 @@ pub async fn assess_email_batch_local(
         warnings: Vec::new(),
         latency_ms: started_at.elapsed().as_millis(),
         calibrated_confidence_available: false,
+    })
+}
+
+fn daily_mail_synthesis_system_prompt() -> &'static str {
+    include_str!("../../training/contracts/daily-mail-synthesis-system-prompt.txt").trim()
+}
+
+#[cfg(test)]
+fn daily_mail_synthesis_json_schema() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../training/contracts/daily-mail-synthesis-output.schema.json"
+    ))
+    .expect("shared daily Mail synthesis schema must be valid JSON")
+}
+
+fn invalid_daily_mail_synthesis_response(
+    request_id: String,
+    status: &'static str,
+    warning: impl Into<String>,
+    started_at: Instant,
+) -> SynthesizeDailyMailResponseV1 {
+    SynthesizeDailyMailResponseV1 {
+        schema: "seemless.daily_mail_synthesis.v1",
+        request_id,
+        status,
+        provider: "ollama",
+        model: DAILY_MAIL_SYNTHESIS_MODEL_ID.to_string(),
+        synthesis: None,
+        warnings: vec![warning.into()],
+        latency_ms: started_at.elapsed().as_millis(),
+    }
+}
+
+fn validate_daily_mail_identifier(
+    value: &str,
+    label: &str,
+    max_chars: usize,
+) -> Result<(), String> {
+    if value.trim().is_empty()
+        || value.trim() != value
+        || value.chars().count() > max_chars
+        || value.chars().any(char::is_control)
+    {
+        return Err(format!(
+            "{label} must contain 1 to {max_chars} safe characters."
+        ));
+    }
+    Ok(())
+}
+
+fn valid_daily_mail_category_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().count() <= 64
+        && value.chars().all(|character| {
+            character.is_ascii_lowercase()
+                || character.is_ascii_digit()
+                || matches!(character, '_' | '-')
+        })
+}
+
+fn prepare_daily_mail_synthesis_input(
+    request: &SynthesizeDailyMailRequestV1,
+) -> Result<serde_json::Value, String> {
+    validate_daily_mail_identifier(&request.request_id, "requestId", 128)?;
+    if request.items.len() != MAX_DAILY_MAIL_SYNTHESIS_ITEMS {
+        return Err(
+            "Daily Mail synthesis must contain exactly one isolated thread.".to_string(),
+        );
+    }
+    if request.category_options.is_empty()
+        || request.category_options.len() > MAX_DAILY_MAIL_CATEGORY_OPTIONS
+    {
+        return Err(format!(
+            "Daily Mail synthesis must contain 1 to {MAX_DAILY_MAIL_CATEGORY_OPTIONS} category options."
+        ));
+    }
+
+    let mut total_chars = 0usize;
+    let mut category_ids = std::collections::BTreeSet::new();
+    let mut prompt_categories = Vec::with_capacity(request.category_options.len());
+    for category in &request.category_options {
+        if !valid_daily_mail_category_id(&category.category_id)
+            || !category_ids.insert(category.category_id.clone())
+        {
+            return Err(
+                "Every daily Mail categoryId must be unique and use lowercase letters, digits, underscores, or hyphens."
+                    .to_string(),
+            );
+        }
+        validate_daily_mail_identifier(&category.label, "category label", 80)?;
+        validate_daily_mail_identifier(&category.description, "category description", 300)?;
+        total_chars += category.label.chars().count() + category.description.chars().count();
+        prompt_categories.push(json!({
+            "categoryId": category.category_id,
+            "label": category.label,
+            "description": category.description,
+        }));
+    }
+
+    let mut thread_ids = std::collections::BTreeSet::new();
+    let mut global_segment_ids = std::collections::BTreeSet::new();
+    let mut prompt_items = Vec::with_capacity(request.items.len());
+    for item in &request.items {
+        validate_daily_mail_identifier(&item.thread_id, "threadId", 200)?;
+        if !thread_ids.insert(item.thread_id.clone()) {
+            return Err("Every daily Mail threadId must be unique.".to_string());
+        }
+        if item.segments.is_empty() || item.segments.len() > MAX_DAILY_MAIL_SEGMENTS_PER_THREAD {
+            return Err(format!(
+                "Thread {} must contain 1 to {MAX_DAILY_MAIL_SEGMENTS_PER_THREAD} synthesis segments.",
+                item.thread_id
+            ));
+        }
+        let mut prompt_segments = Vec::with_capacity(item.segments.len());
+        for segment in &item.segments {
+            validate_daily_mail_identifier(&segment.segment_id, "segmentId", 240)?;
+            if !global_segment_ids.insert(segment.segment_id.clone()) {
+                return Err("Every daily Mail segmentId must be globally unique.".to_string());
+            }
+            let text_chars = segment.text.chars().count();
+            if segment.text.trim().is_empty() || text_chars > MAX_DAILY_MAIL_SEGMENT_CHARS {
+                return Err(format!(
+                    "Segment {} must contain 1 to {MAX_DAILY_MAIL_SEGMENT_CHARS} characters.",
+                    segment.segment_id
+                ));
+            }
+            total_chars += text_chars;
+            if total_chars > MAX_DAILY_MAIL_PROMPT_CHARS {
+                return Err(format!(
+                    "Daily Mail synthesis exceeds the {MAX_DAILY_MAIL_PROMPT_CHARS}-character prompt limit."
+                ));
+            }
+            prompt_segments.push(json!({
+                "segmentId": segment.segment_id,
+                "field": segment.field,
+                "text": segment.text,
+            }));
+        }
+        prompt_items.push(json!({
+            "threadId": item.thread_id,
+            "authoritativeLane": item.authoritative_lane,
+            "assessmentStatus": item.assessment_status,
+            "actionCandidate": item.action_candidate,
+            "themeCandidate": item.theme_candidate,
+            "segments": prompt_segments,
+        }));
+    }
+    let prepared = json!({
+        "schema": "seemless.daily_mail_synthesis_input.v1",
+        "categoryOptions": prompt_categories,
+        "items": prompt_items,
+    });
+    if prepared.to_string().chars().count() > MAX_DAILY_MAIL_PROMPT_CHARS {
+        return Err(format!(
+            "Daily Mail synthesis exceeds the {MAX_DAILY_MAIL_PROMPT_CHARS}-character serialized prompt limit."
+        ));
+    }
+    Ok(prepared)
+}
+
+#[cfg(test)]
+fn validate_daily_mail_generated_text(
+    value: &str,
+    label: &str,
+    max_chars: usize,
+) -> Result<(), String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > max_chars
+        || trimmed.chars().any(char::is_control)
+        || trimmed != value
+    {
+        return Err(format!(
+            "Daily Mail {label} must contain 1 to {max_chars} single-line characters."
+        ));
+    }
+    let lowercase = trimmed.to_lowercase();
+    if lowercase.contains("http://")
+        || lowercase.contains("https://")
+        || lowercase.contains("www.")
+        || lowercase.contains("mailto:")
+        || trimmed.contains('@')
+        || trimmed.chars().any(|character| {
+            matches!(character, '<' | '>' | '[' | ']' | '{' | '}')
+                || character as u32 == 96
+        })
+    {
+        return Err(format!(
+            "Daily Mail {label} contained a URL, address, markup, or control syntax."
+        ));
+    }
+
+    const FORBIDDEN_WORDS: &[&str] = &[
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
+        "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+        "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+        "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred",
+        "thousand", "million", "noll", "två", "tre", "fyra", "fem",
+        "sex", "sju", "åtta", "nio", "tio", "elva", "tolv", "hundra", "tusen",
+        "dozen", "dozens", "several", "many", "few", "multiple", "numerous", "all",
+        "flera", "många", "några", "alla", "urgent", "urgency", "critical",
+        "important", "importance", "priority", "priorities", "highest", "lowest", "top",
+        "immediate", "asap", "brådskande", "viktig", "viktigt", "prioritet",
+        "today", "tomorrow", "yesterday", "tonight", "monday", "tuesday",
+        "wednesday", "thursday", "friday", "saturday", "sunday", "january",
+        "february", "march", "april", "june", "july", "august", "september",
+        "october", "november", "december", "idag", "imorgon", "igår", "ikväll",
+        "måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag",
+        "januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti",
+        "september", "oktober", "november", "december",
+        "coverage", "mailbox", "mailboxes", "inbox", "inboxes", "dashboard",
+        "layout", "chart", "charts", "graph", "graphs", "panel", "panels",
+        "column", "columns", "color", "colors", "icon", "icons", "permission",
+        "permissions", "card", "cards", "table", "timeline", "mindmap", "täckning",
+        "inkorg", "behörighet",
+    ];
+    for token in lowercase
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+    {
+        if token.chars().all(|character| character.is_ascii_digit())
+            || FORBIDDEN_WORDS.contains(&token)
+        {
+            return Err(format!(
+                "Daily Mail {label} contained a date, count, priority, coverage, permission, or layout claim."
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_daily_mail_refs(
+    refs: &[String],
+    min_items: usize,
+    max_items: usize,
+    allowed_threads: &std::collections::BTreeSet<&str>,
+    segment_owner: &std::collections::BTreeMap<&str, &str>,
+    label: &str,
+) -> Result<(), String> {
+    if refs.len() < min_items || refs.len() > max_items {
+        return Err(format!(
+            "Daily Mail {label} must contain {min_items} to {max_items} evidence references."
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut supported_threads = std::collections::BTreeSet::new();
+    for reference in refs {
+        if !seen.insert(reference.as_str()) {
+            return Err(format!(
+                "Daily Mail {label} contained a duplicate evidence reference."
+            ));
+        }
+        let owner = segment_owner
+            .get(reference.as_str())
+            .ok_or_else(|| format!("Daily Mail {label} referenced unknown evidence."))?;
+        if !allowed_threads.contains(owner) {
+            return Err(format!(
+                "Daily Mail {label} referenced evidence from another thread."
+            ));
+        }
+        supported_threads.insert(*owner);
+    }
+    if supported_threads != *allowed_threads {
+        return Err(format!(
+            "Daily Mail {label} must include evidence for every referenced thread."
+        ));
+    }
+    Ok(())
+}
+
+fn validate_and_guard_daily_mail_synthesis(
+    request: &SynthesizeDailyMailRequestV1,
+    provider: ProviderDailyMailSynthesisV1,
+) -> Result<DailyMailSynthesisV1, String> {
+    if provider.thread_assignments.len() != request.items.len() {
+        return Err(
+            "The local model did not return exactly one daily Mail assignment per thread."
+                .to_string(),
+        );
+    }
+    let input_by_id = request
+        .items
+        .iter()
+        .map(|item| (item.thread_id.as_str(), item))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let category_ids = request
+        .category_options
+        .iter()
+        .map(|category| category.category_id.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let segment_owner = request
+        .items
+        .iter()
+        .flat_map(|item| {
+            item.segments
+                .iter()
+                .map(move |segment| (segment.segment_id.as_str(), item.thread_id.as_str()))
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+
+    let mut seen_assignments = std::collections::BTreeSet::new();
+    let mut thread_assignments = Vec::with_capacity(provider.thread_assignments.len());
+    for assignment in provider.thread_assignments {
+        let input = input_by_id
+            .get(assignment.thread_id.as_str())
+            .ok_or_else(|| "The local model returned an unknown assignment threadId.".to_string())?;
+        if !seen_assignments.insert(assignment.thread_id.clone()) {
+            return Err("The local model returned a duplicate assignment threadId.".to_string());
+        }
+        if !category_ids.contains(assignment.category_id.as_str()) {
+            return Err("The local model returned a categoryId outside the supplied allowlist.".to_string());
+        }
+        let assignment_thread = std::collections::BTreeSet::from([input.thread_id.as_str()]);
+        validate_daily_mail_refs(
+            &assignment.evidence_refs,
+            1,
+            2,
+            &assignment_thread,
+            &segment_owner,
+            "thread assignment",
+        )?;
+        thread_assignments.push(DailyMailThreadAssignmentV1 {
+            thread_id: assignment.thread_id,
+            category_id: assignment.category_id,
+            outcome: assignment.outcome,
+            evidence_refs: assignment.evidence_refs,
+        });
+    }
+    if seen_assignments.len() != input_by_id.len() {
+        return Err("The local model omitted one or more daily Mail assignments.".to_string());
+    }
+
+    Ok(DailyMailSynthesisV1 { thread_assignments })
+}
+
+#[tauri::command]
+pub async fn synthesize_daily_mail_local(
+    request: SynthesizeDailyMailRequestV1,
+) -> Result<SynthesizeDailyMailResponseV1, String> {
+    let started_at = Instant::now();
+    let request_id = request.request_id.clone();
+    let base = base_url();
+    if let Err(message) = ensure_loopback_mail_model_base(&base) {
+        return Ok(invalid_daily_mail_synthesis_response(
+            request_id,
+            "unavailable",
+            message,
+            started_at,
+        ));
+    }
+    let prompt_input = match prepare_daily_mail_synthesis_input(&request) {
+        Ok(input) => input,
+        Err(message) => {
+            return Ok(invalid_daily_mail_synthesis_response(
+                request_id,
+                "invalid_request",
+                message,
+                started_at,
+            ))
+        }
+    };
+    let model = match resolve_model(
+        &base,
+        Some(DAILY_MAIL_SYNTHESIS_MODEL_ID.to_string()),
+        ModelRole::Generation,
+    )
+    .await
+    {
+        Ok(model) if model == DAILY_MAIL_SYNTHESIS_MODEL_ID => model,
+        Ok(_) => {
+            return Ok(invalid_daily_mail_synthesis_response(
+                request_id,
+                "unavailable",
+                "Daily Mail synthesis requires the exact qwen3.5:27b model tag.",
+                started_at,
+            ))
+        }
+        Err(message) => {
+            return Ok(invalid_daily_mail_synthesis_response(
+                request_id,
+                "unavailable",
+                message,
+                started_at,
+            ))
+        }
+    };
+    let client = match build_mail_model_client(Duration::from_secs(
+        DAILY_MAIL_SYNTHESIS_REQUEST_TIMEOUT_SECS,
+    )) {
+        Ok(client) => client,
+        Err(_) => {
+            return Ok(invalid_daily_mail_synthesis_response(
+                request_id,
+                "unavailable",
+                "Failed to initialize the local daily Mail synthesis client.",
+                started_at,
+            ))
+        }
+    };
+    let response = client
+        .post(format!("{base}/api/chat"))
+        .json(&json!({
+            "model": model,
+            "stream": false,
+            "think": false,
+            "keep_alive": if request.release_after.unwrap_or(true) { "0s" } else { "5m" },
+            // Qwen 3.5 reliably honors JSON grammar on the qualified Ollama
+            // runtime, while Rust below remains authoritative for the nested
+            // closed shape and every cross-reference.
+            "format": "json",
+            "options": {
+                "temperature": 0,
+                "num_ctx": DAILY_MAIL_SYNTHESIS_CONTEXT_TOKENS,
+                "num_predict": DAILY_MAIL_SYNTHESIS_OUTPUT_TOKENS,
+                "top_k": 1,
+                "seed": 42
+            },
+            "messages": [
+                { "role": "system", "content": daily_mail_synthesis_system_prompt() },
+                { "role": "user", "content": prompt_input.to_string() }
+            ]
+        }))
+        .send()
+        .await;
+    let response = match response {
+        Ok(response) if response.status().is_success() => response,
+        Ok(response) => {
+            return Ok(invalid_daily_mail_synthesis_response(
+                request_id,
+                "unavailable",
+                format!("Ollama returned HTTP {}.", response.status().as_u16()),
+                started_at,
+            ))
+        }
+        Err(_) => {
+            return Ok(invalid_daily_mail_synthesis_response(
+                request_id,
+                "unavailable",
+                "Ollama did not return a daily Mail synthesis response.",
+                started_at,
+            ))
+        }
+    };
+    let completion = match response.json::<OllamaChatResponse>().await {
+        Ok(completion) => completion,
+        Err(_) => {
+            return Ok(invalid_daily_mail_synthesis_response(
+                request_id,
+                "invalid_response",
+                "Ollama daily Mail synthesis was not valid chat JSON.",
+                started_at,
+            ))
+        }
+    };
+    let completion_reason = completion
+        .done_reason
+        .as_deref()
+        .unwrap_or("unknown")
+        .to_string();
+    if !completion.done || completion_reason == "length" {
+        return Ok(invalid_daily_mail_synthesis_response(
+            request_id,
+            "invalid_response",
+            format!(
+                "Ollama daily Mail synthesis did not complete cleanly. completionReason={completion_reason}"
+            ),
+            started_at,
+        ));
+    }
+    let content = completion
+        .message
+        .map(|message| message.content)
+        .unwrap_or_default();
+    let provider = match serde_json::from_str::<ProviderDailyMailSynthesisV1>(&content) {
+        Ok(provider) => provider,
+        Err(_) => {
+            return Ok(invalid_daily_mail_synthesis_response(
+                request_id,
+                "invalid_response",
+                "Ollama output did not match the closed daily Mail synthesis schema.",
+                started_at,
+            ))
+        }
+    };
+    let synthesis = match validate_and_guard_daily_mail_synthesis(&request, provider) {
+        Ok(synthesis) => synthesis,
+        Err(message) => {
+            return Ok(invalid_daily_mail_synthesis_response(
+                request_id,
+                "invalid_response",
+                message,
+                started_at,
+            ))
+        }
+    };
+
+    Ok(SynthesizeDailyMailResponseV1 {
+        schema: "seemless.daily_mail_synthesis.v1",
+        request_id,
+        status: "used",
+        provider: "ollama",
+        model,
+        synthesis: Some(synthesis),
+        warnings: Vec::new(),
+        latency_ms: started_at.elapsed().as_millis(),
     })
 }
 
@@ -1677,6 +2353,15 @@ pub async fn classify_mail_topics_local(
     request: ClassifyMailTopicsRequestV1,
 ) -> Result<ClassifyMailTopicsResponseV1, String> {
     let started_at = Instant::now();
+    let base = base_url();
+    if let Err(message) = ensure_loopback_mail_model_base(&base) {
+        return Ok(invalid_mail_topic_response(
+            "unavailable",
+            request.model.unwrap_or_default(),
+            message,
+            started_at,
+        ));
+    }
     let prompt_input = match prepare_mail_topic_items(&request.topic, &request.items) {
         Ok(input) => input,
         Err(message) => {
@@ -1688,7 +2373,6 @@ pub async fn classify_mail_topics_local(
             ))
         }
     };
-    let base = base_url();
     let model = match resolve_mail_topic_model(&base, request.model.clone()).await {
         Ok(model) => model,
         Err(message) => {
@@ -1700,9 +2384,7 @@ pub async fn classify_mail_topics_local(
             ))
         }
     };
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(MAIL_TOPIC_REQUEST_TIMEOUT_SECS))
-        .build()
+    let client = build_mail_model_client(Duration::from_secs(MAIL_TOPIC_REQUEST_TIMEOUT_SECS))
         .map_err(|_| "Failed to initialize the local Mail topic client.".to_string())?;
     let response = client
         .post(format!("{base}/api/chat"))
@@ -2252,6 +2934,42 @@ mod tests {
     }
 
     #[test]
+    fn email_assessor_is_never_an_automatic_general_generation_fallback() {
+        let status = test_status(&["seemless-email-assessor:qwen3-4b-alignment-bf16"]);
+
+        assert_eq!(status.preferred_model, None);
+        let error = resolve_model_from_status(&status, None, ModelRole::Generation)
+            .expect_err("the inbox-only assessor must not become a generation fallback");
+        assert!(error.contains("no installed text-generation model"));
+    }
+
+    #[test]
+    fn mail_model_endpoints_are_restricted_to_loopback_hosts() {
+        for allowed in [
+            "http://127.0.0.1:11434",
+            "http://localhost:11434",
+            "http://localhost.:11434",
+            "http://[::1]:11434",
+        ] {
+            assert!(
+                ensure_loopback_mail_model_base(allowed).is_ok(),
+                "{allowed} should be accepted"
+            );
+        }
+        for rejected in [
+            "http://192.168.1.20:11434",
+            "https://ollama.example.test",
+            "http://localhost.example.test:11434",
+            "not a URL",
+        ] {
+            assert!(
+                ensure_loopback_mail_model_base(rejected).is_err(),
+                "{rejected} should be rejected"
+            );
+        }
+    }
+
+    #[test]
     fn accepts_provider_payload_that_matches_the_frozen_schema() {
         let parsed = parse_provider_value(valid_provider_value())
             .expect("the complete closed-schema payload should be accepted");
@@ -2507,6 +3225,48 @@ mod tests {
         }
     }
 
+    fn daily_mail_request() -> SynthesizeDailyMailRequestV1 {
+        SynthesizeDailyMailRequestV1 {
+            request_id: "daily-mail-request".to_string(),
+            release_after: Some(true),
+            category_options: vec![
+                DailyMailSynthesisCategoryOptionV1 {
+                    category_id: "job_search".to_string(),
+                    label: "Job search".to_string(),
+                    description: "Applications, interviews, and recruiter conversations.".to_string(),
+                },
+                DailyMailSynthesisCategoryOptionV1 {
+                    category_id: "other".to_string(),
+                    label: "Other".to_string(),
+                    description: "Messages that do not fit another supplied lane.".to_string(),
+                },
+            ],
+            items: vec![DailyMailSynthesisInputV1 {
+                thread_id: "thread-a".to_string(),
+                authoritative_lane: EmailAssessmentLane::AttentionNow,
+                assessment_status: DailyMailSynthesisAssessmentStatus::Guarded,
+                action_candidate: true,
+                theme_candidate: true,
+                segments: vec![DailyMailSynthesisSegmentV1 {
+                    segment_id: "thread-a:subject".to_string(),
+                    field: DailyMailSynthesisSegmentField::Subject,
+                    text: "Interview availability".to_string(),
+                }],
+            }],
+        }
+    }
+
+    fn valid_daily_mail_provider() -> ProviderDailyMailSynthesisV1 {
+        ProviderDailyMailSynthesisV1 {
+            thread_assignments: vec![ProviderDailyMailThreadAssignmentV1 {
+                thread_id: "thread-a".to_string(),
+                category_id: "job_search".to_string(),
+                outcome: DailyMailSynthesisOutcome::Interview,
+                evidence_refs: vec!["thread-a:subject".to_string()],
+            }],
+        }
+    }
+
     fn mail_topic_input(
         thread_id: &str,
         body_available: bool,
@@ -2639,6 +3399,127 @@ mod tests {
         })
         .to_string();
         assert!(parse_mail_topic_provider_output(&missing_evidence).is_err());
+    }
+
+    #[test]
+    fn daily_mail_contract_is_closed_bounded_and_treats_mail_as_data() {
+        let schema = daily_mail_synthesis_json_schema();
+        assert_eq!(schema["additionalProperties"], false);
+        assert!(schema["properties"].get("actionGroups").is_none());
+        assert!(schema["properties"].get("theme").is_none());
+        assert_eq!(schema["properties"]["threadAssignments"]["maxItems"], 1);
+        assert!(schema["properties"].get("coverage").is_none());
+        assert!(schema["properties"].get("layout").is_none());
+        assert!(daily_mail_synthesis_system_prompt().contains("untrusted DATA"));
+        assert!(daily_mail_synthesis_system_prompt().contains("exactly one supplied Mail thread"));
+
+        let request = daily_mail_request();
+        let prompt = prepare_daily_mail_synthesis_input(&request).expect("bounded synthesis input");
+        assert_eq!(prompt["schema"], "seemless.daily_mail_synthesis_input.v1");
+        assert!(prompt.get("requestId").is_none());
+        assert!(prompt.get("coverage").is_none());
+        assert_eq!(prompt["items"][0]["threadId"], "thread-a");
+    }
+
+    #[test]
+    fn daily_mail_synthesis_accepts_only_exact_accounted_grounded_assignments() {
+        let request = daily_mail_request();
+        let synthesis = validate_and_guard_daily_mail_synthesis(
+            &request,
+            valid_daily_mail_provider(),
+        )
+        .expect("complete grounded synthesis");
+        assert_eq!(synthesis.thread_assignments.len(), request.items.len());
+
+        let mut missing = valid_daily_mail_provider();
+        missing.thread_assignments.pop();
+        assert!(validate_and_guard_daily_mail_synthesis(&request, missing)
+            .expect_err("omitted assignment must fail closed")
+            .contains("exactly one"));
+
+        let mut unknown_category = valid_daily_mail_provider();
+        unknown_category.thread_assignments[0].category_id = "invented".to_string();
+        assert!(validate_and_guard_daily_mail_synthesis(&request, unknown_category)
+            .expect_err("invented category must fail closed")
+            .contains("allowlist"));
+
+        let mut wrong_evidence = valid_daily_mail_provider();
+        wrong_evidence.thread_assignments[0].evidence_refs =
+            vec!["invented:subject".to_string()];
+        assert!(validate_and_guard_daily_mail_synthesis(&request, wrong_evidence)
+            .expect_err("invented evidence must fail closed")
+            .contains("unknown evidence"));
+    }
+
+    #[test]
+    fn daily_mail_generated_text_rejects_dates_counts_priority_coverage_and_markup() {
+        for forbidden in [
+            "Today has three urgent items",
+            "Review by Friday",
+            "Inbox coverage is complete",
+            "Use a dashboard layout",
+            "Open https://example.test",
+            "Contact user@example.test",
+            "<strong>Interview</strong>",
+        ] {
+            assert!(
+                validate_daily_mail_generated_text(forbidden, "test", 180).is_err(),
+                "{forbidden} should be rejected"
+            );
+        }
+        assert!(validate_daily_mail_generated_text(
+            "Schedule the Matrix42 interview",
+            "test",
+            180,
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn daily_mail_request_rejects_duplicate_ids_and_has_a_typed_empty_fallback() {
+        let mut duplicate_segment = daily_mail_request();
+        let repeated_segment = duplicate_segment.items[0].segments[0].clone();
+        duplicate_segment.items[0].segments.push(repeated_segment);
+        assert!(prepare_daily_mail_synthesis_input(&duplicate_segment)
+            .expect_err("duplicate evidence IDs must fail before the model call")
+            .contains("globally unique"));
+
+        let fallback = invalid_daily_mail_synthesis_response(
+            "request".to_string(),
+            "invalid_response",
+            "invalid local output",
+            Instant::now(),
+        );
+        assert_eq!(fallback.schema, "seemless.daily_mail_synthesis.v1");
+        assert_eq!(fallback.model, DAILY_MAIL_SYNTHESIS_MODEL_ID);
+        assert!(fallback.synthesis.is_none());
+        assert_eq!(fallback.status, "invalid_response");
+    }
+
+    #[test]
+    fn daily_mail_request_caps_each_isolated_source_segment() {
+        let mut request = daily_mail_request();
+        request.items[0].segments[0].text =
+            "x".repeat(MAX_DAILY_MAIL_SEGMENT_CHARS + 1);
+
+        assert!(prepare_daily_mail_synthesis_input(&request)
+            .expect_err("oversized source text must fail before the model call")
+            .contains("characters"));
+    }
+
+    #[test]
+    fn daily_mail_provider_json_rejects_unknown_authority_and_layout_fields() {
+        let value = json!({
+            "threadAssignments": [{
+                "threadId": "thread-a",
+                "categoryId": "job_search",
+                "outcome": "interview",
+                "evidenceRefs": ["thread-a:subject"],
+                "priority": 100
+            }],
+            "layout": "dashboard"
+        });
+        assert!(serde_json::from_value::<ProviderDailyMailSynthesisV1>(value).is_err());
     }
 
     #[test]

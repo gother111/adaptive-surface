@@ -526,7 +526,11 @@ struct AcceptedRun {
     events: Vec<RuntimeEventEnvelope>,
 }
 
-fn default_sqlite_path() -> PathBuf {
+pub(crate) fn default_sqlite_path() -> PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(root) = std::env::var_os("ADAPTIVE_SURFACE_TEST_DATA_DIR") {
+        return PathBuf::from(root).join("control-plane.sqlite3");
+    }
     std::env::var("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir())

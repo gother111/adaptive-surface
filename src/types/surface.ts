@@ -16,7 +16,8 @@ export type SurfaceKind =
   | "email_draft"
   | "calendar"
   | "mail"
-  | "notes";
+  | "notes"
+  | "visualization_toolbox";
 
 export type StreamStatus = "idle" | "thinking" | "streaming" | "complete" | "error";
 

@@ -1,0 +1,808 @@
+:root {
+  --viz-primary: var(--cosmic-blue, var(--accent));
+  --viz-accent-text: var(--accent);
+  --viz-comparison: var(--success);
+  --viz-attention: var(--cosmic-amber, var(--warning));
+  --viz-selection: var(--m3-tertiary, var(--selection));
+  --viz-neutral: var(--text-tertiary);
+  --viz-grid: color-mix(in srgb, var(--border-strong) 46%, transparent);
+  --viz-risk: var(--error);
+  --viz-success: var(--success);
+}
+
+.visualization-toolbox,
+.viz-renderer {
+  --viz-role-primary: var(--viz-primary);
+  --viz-role-comparison: var(--viz-comparison);
+  --viz-role-attention: var(--viz-attention);
+  --viz-role-selection: var(--viz-selection);
+  --viz-role-neutral: var(--viz-neutral);
+  --viz-role-risk: var(--viz-risk);
+  --viz-role-success: var(--viz-success);
+  --viz-chart-grid: var(--viz-grid);
+  --viz-chart-label: var(--text-secondary);
+  --viz-chart-label-strong: var(--text-primary);
+  --viz-chart-surface: color-mix(in srgb, var(--surface-2) 76%, transparent);
+}
+
+.viz-card {
+  container-type: inline-size;
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--m3-shape-lg, 20px);
+  background: var(--glass-elevated-fill, var(--surface-elevated));
+  box-shadow: var(--shadow-surface);
+  color: var(--text-primary);
+  isolation: isolate;
+  -webkit-backdrop-filter: blur(10px) saturate(118%);
+  backdrop-filter: blur(10px) saturate(118%);
+}
+
+.viz-card::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 1px 0 var(--glass-specular);
+  content: "";
+  opacity: 0.2;
+  pointer-events: none;
+}
+
+.viz-card-header {
+  display: grid;
+  gap: 14px;
+  padding: 20px 22px 0;
+}
+
+.viz-card-heading {
+  min-width: 0;
+}
+
+.viz-card-meta-row {
+  display: flex;
+  min-height: 22px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.viz-kind-label {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.13em;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.viz-status {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--glass-row-fill);
+  padding: 3px 9px;
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+.viz-status-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--viz-role-neutral);
+}
+
+.viz-status[data-status="ready"] .viz-status-dot,
+.viz-status[data-status="live"] .viz-status-dot {
+  background: var(--viz-role-success);
+}
+
+.viz-status[data-status="stale"] .viz-status-dot,
+.viz-status[data-status="partial"] .viz-status-dot {
+  background: var(--viz-role-attention);
+}
+
+.viz-status[data-status="error"] .viz-status-dot {
+  background: var(--viz-role-risk);
+}
+
+.viz-status[data-status="loading"] .viz-status-dot {
+  background: var(--viz-role-primary);
+  animation: viz-status-pulse 1.2s var(--ease-standard) infinite;
+}
+
+.viz-card h3 {
+  margin: 9px 0 0;
+  color: var(--text-primary);
+  font-family: var(--display-font-family);
+  font-size: clamp(17px, 3cqi, 22px);
+  font-weight: 580;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
+  text-wrap: balance;
+}
+
+.viz-card-subtitle {
+  margin: 5px 0 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.viz-takeaway {
+  align-self: end;
+  margin: 0;
+  border-inline-start: 2px solid color-mix(in srgb, var(--viz-role-primary) 68%, transparent);
+  padding-inline-start: 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.viz-card-canvas {
+  min-height: 0;
+  padding: 8px 14px 4px;
+}
+
+.viz-renderer {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  color: var(--text-primary);
+  font-family: var(--m3-font-family);
+}
+
+.viz-card[data-visualization-size="compact"] {
+  min-height: 286px;
+}
+
+.viz-card[data-visualization-size="standard"] {
+  min-height: 410px;
+}
+
+.viz-card[data-visualization-size="expanded"] {
+  min-height: 520px;
+}
+
+.viz-card[data-visualization-size="compact"] .viz-card-header {
+  padding: 16px 16px 0;
+}
+
+.viz-card[data-visualization-size="compact"] .viz-takeaway {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.viz-card[data-visualization-size="expanded"] .viz-card-header {
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 0.62fr);
+  align-items: end;
+  padding: 24px 26px 0;
+}
+
+.viz-card[data-visualization-size="expanded"] .viz-card-canvas {
+  padding: 14px 20px 8px;
+}
+
+.viz-card-footer {
+  display: grid;
+  gap: 8px;
+  margin-top: auto;
+  border-top: 1px solid var(--border-subtle);
+  padding: 12px 20px 14px;
+  background: color-mix(in srgb, var(--surface-2) 42%, transparent);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.viz-source {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.viz-source-label {
+  color: var(--text-secondary);
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.viz-source time::before {
+  content: "Updated ";
+}
+
+.viz-source-detail {
+  flex-basis: 100%;
+}
+
+.viz-caveat {
+  margin: 0;
+  color: var(--text-tertiary);
+}
+
+.viz-grid line {
+  stroke: var(--viz-chart-grid);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-line {
+  fill: none;
+  stroke: var(--viz-mark-color);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-hit-line {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 18;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-area {
+  fill: color-mix(in srgb, var(--viz-mark-color) 17%, transparent);
+  stroke: none;
+}
+
+.viz-point {
+  fill: var(--viz-mark-color);
+  stroke: var(--surface-elevated);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-hit-area {
+  fill: transparent;
+  stroke: none;
+}
+
+.viz-metric-value {
+  fill: var(--text-primary);
+  font-family: var(--display-font-family);
+  font-size: clamp(28px, 8cqi, 52px);
+  font-weight: 590;
+  letter-spacing: -0.045em;
+}
+
+.viz-metric-label,
+.viz-label-secondary,
+.viz-axis-label,
+.viz-axis-title {
+  fill: var(--viz-chart-label);
+}
+
+.viz-metric-label {
+  font-size: 11px;
+  font-weight: 540;
+}
+
+.viz-delta {
+  fill: var(--viz-mark-color);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.viz-label-secondary {
+  font-size: 9px;
+  font-weight: 500;
+}
+
+.viz-axis-label {
+  font-size: 9px;
+  font-weight: 520;
+}
+
+.viz-axis-title {
+  font-size: 9px;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.viz-direct-label,
+.viz-reference-label {
+  fill: var(--viz-chart-label-strong);
+  font-size: 9px;
+  font-weight: 630;
+}
+
+.viz-direct-value,
+.viz-bar-value,
+.viz-map-value,
+.viz-heat-value,
+.viz-timeline-date {
+  fill: var(--viz-chart-label);
+  font-size: 8px;
+  font-weight: 560;
+}
+
+.viz-reference-line {
+  stroke: var(--viz-mark-color);
+  stroke-dasharray: 3 5;
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-reference-label {
+  fill: var(--viz-chart-label-strong);
+}
+
+.viz-bar,
+.viz-funnel-stage,
+.viz-heat-cell {
+  fill: var(--viz-mark-color);
+}
+
+.viz-key-swatch,
+.viz-key-dot {
+  fill: var(--viz-mark-color);
+}
+
+.viz-donut-track {
+  fill: none;
+  stroke: var(--viz-chart-grid);
+  stroke-width: 18;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-donut-arc {
+  fill: none;
+  stroke: var(--viz-mark-color);
+  stroke-linecap: round;
+  stroke-width: 18;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-donut-center {
+  fill: var(--viz-chart-label);
+  font-size: 9px;
+  font-weight: 530;
+}
+
+.viz-donut-total {
+  fill: var(--text-primary);
+  font-size: 15px;
+  font-weight: 660;
+}
+
+.viz-funnel-stage {
+  opacity: 0.78;
+  stroke: color-mix(in srgb, var(--viz-mark-color) 80%, var(--text-primary));
+  stroke-width: 0.7;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-funnel-label,
+.viz-funnel-value {
+  fill: var(--text-primary);
+  font-size: 10px;
+  font-weight: 620;
+  pointer-events: none;
+}
+
+.viz-funnel-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.viz-network-edges line {
+  stroke: var(--viz-chart-grid);
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-network-halo,
+.viz-scatter-halo {
+  fill: color-mix(in srgb, var(--viz-mark-color) 14%, transparent);
+  stroke: none;
+}
+
+.viz-network-node,
+.viz-scatter-point,
+.viz-timeline-node {
+  fill: color-mix(in srgb, var(--viz-mark-color) 82%, var(--surface-elevated));
+  stroke: var(--viz-mark-color);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-network-label,
+.viz-scatter-label,
+.viz-timeline-label {
+  fill: var(--text-secondary);
+  font-size: 9px;
+  font-weight: 580;
+  pointer-events: none;
+}
+
+.viz-map-graticule {
+  fill: none;
+  stroke: var(--viz-chart-grid);
+  stroke-dasharray: 2 7;
+  stroke-width: 0.8;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-map-region {
+  fill: color-mix(in srgb, var(--viz-mark-color) 74%, var(--surface-2));
+  stroke: color-mix(in srgb, var(--surface-elevated) 76%, var(--border-strong));
+  stroke-linejoin: round;
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-map-label {
+  fill: var(--text-primary);
+  font-size: 8px;
+  font-weight: 630;
+  pointer-events: none;
+}
+
+.viz-map-value {
+  fill: var(--text-secondary);
+}
+
+.viz-scatter-point {
+  opacity: 0.84;
+}
+
+.viz-heat-cell {
+  stroke: color-mix(in srgb, var(--surface-elevated) 72%, transparent);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-heat-value {
+  fill: var(--text-primary);
+  font-size: 9px;
+  pointer-events: none;
+}
+
+.viz-timeline-line,
+.viz-timeline-stem {
+  stroke: var(--viz-chart-grid);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-timeline-stem {
+  stroke: var(--viz-mark-color);
+  stroke-dasharray: 2 3;
+}
+
+.viz-timeline-label {
+  fill: var(--text-primary);
+}
+
+.viz-empty-state rect {
+  fill: var(--viz-chart-surface);
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-empty-state line {
+  stroke: var(--viz-role-neutral);
+  stroke-linecap: round;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.viz-empty-state text {
+  fill: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 590;
+}
+
+.viz-mark {
+  --viz-mark-color: var(--viz-role-neutral);
+}
+
+.viz-selectable {
+  cursor: pointer;
+  outline: none;
+}
+
+[data-color-role="primary"] { --viz-mark-color: var(--viz-role-primary); }
+[data-color-role="comparison"] { --viz-mark-color: var(--viz-role-comparison); }
+[data-color-role="attention"] { --viz-mark-color: var(--viz-role-attention); }
+[data-color-role="selection"] { --viz-mark-color: var(--viz-role-selection); }
+[data-color-role="neutral"] { --viz-mark-color: var(--viz-role-neutral); }
+[data-color-role="risk"] { --viz-mark-color: var(--viz-role-risk); }
+[data-color-role="success"] { --viz-mark-color: var(--viz-role-success); }
+
+.viz-selectable .viz-line,
+.viz-selectable .viz-point,
+.viz-selectable .viz-bar,
+.viz-selectable .viz-donut-arc,
+.viz-selectable .viz-funnel-stage,
+.viz-selectable .viz-network-node,
+.viz-selectable .viz-map-region,
+.viz-selectable .viz-scatter-point,
+.viz-selectable .viz-heat-cell,
+.viz-selectable .viz-timeline-node,
+.viz-selectable .viz-reference-line {
+  transition:
+    opacity var(--motion-control-feedback, 110ms) var(--ease-standard),
+    stroke-width var(--motion-control-feedback, 110ms) var(--ease-standard),
+    filter var(--motion-control-feedback, 110ms) var(--ease-standard);
+}
+
+.viz-selectable:hover .viz-line,
+.viz-selectable:hover .viz-bar,
+.viz-selectable:hover .viz-donut-arc,
+.viz-selectable:hover .viz-funnel-stage,
+.viz-selectable:hover .viz-network-node,
+.viz-selectable:hover .viz-map-region,
+.viz-selectable:hover .viz-scatter-point,
+.viz-selectable:hover .viz-heat-cell,
+.viz-selectable:hover .viz-timeline-node,
+.viz-selectable:hover .viz-reference-line,
+.viz-selectable:focus-visible .viz-line,
+.viz-selectable:focus-visible .viz-bar,
+.viz-selectable:focus-visible .viz-donut-arc,
+.viz-selectable:focus-visible .viz-funnel-stage,
+.viz-selectable:focus-visible .viz-network-node,
+.viz-selectable:focus-visible .viz-map-region,
+.viz-selectable:focus-visible .viz-scatter-point,
+.viz-selectable:focus-visible .viz-heat-cell,
+.viz-selectable:focus-visible .viz-timeline-node,
+.viz-selectable:focus-visible .viz-reference-line,
+.viz-mark[data-selected="true"] .viz-line,
+.viz-mark[data-selected="true"] .viz-bar,
+.viz-mark[data-selected="true"] .viz-donut-arc,
+.viz-mark[data-selected="true"] .viz-funnel-stage,
+.viz-mark[data-selected="true"] .viz-network-node,
+.viz-mark[data-selected="true"] .viz-map-region,
+.viz-mark[data-selected="true"] .viz-scatter-point,
+.viz-mark[data-selected="true"] .viz-heat-cell,
+.viz-mark[data-selected="true"] .viz-timeline-node,
+.viz-mark[data-selected="true"] .viz-reference-line {
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--viz-mark-color) 54%, transparent));
+  stroke-width: 2.5;
+}
+
+.viz-selectable:focus-visible .viz-point,
+.viz-mark[data-selected="true"] .viz-point {
+  stroke: var(--focus-ring);
+  stroke-width: 3;
+}
+
+.viz-selectable:focus-visible .viz-reference-line,
+.viz-mark[data-selected="true"] .viz-reference-line {
+  stroke-dasharray: 7 3;
+  stroke-width: 3;
+}
+
+.viz-selectable:focus-visible .viz-reference-label,
+.viz-mark[data-selected="true"] .viz-reference-label {
+  fill: var(--viz-chart-label-strong);
+  font-weight: 750;
+  text-decoration: underline;
+}
+
+.viz-data-equivalent {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+}
+
+.viz-mobile-summary {
+  display: none;
+}
+
+@container (max-width: 440px) {
+  .viz-card-header {
+    display: block;
+    padding: 16px 16px 0;
+  }
+
+  .viz-takeaway {
+    margin-top: 10px;
+    font-size: 11px;
+  }
+
+  .viz-card-canvas {
+    padding-inline: 8px;
+  }
+
+  .viz-mobile-summary {
+    display: block;
+    margin: 4px 6px 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--m3-shape-md, 14px);
+    padding: 10px;
+    background: var(--viz-chart-surface);
+    color: var(--text-primary);
+  }
+
+  .viz-mobile-summary h4 {
+    margin: 0 0 8px;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 680;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+  }
+
+  .viz-mobile-summary dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0;
+  }
+
+  .viz-mobile-summary dl > div {
+    min-width: 0;
+    border-inline-start: 2px solid var(--border-strong);
+    padding-inline-start: 8px;
+  }
+
+  .viz-mobile-summary dt,
+  .viz-mobile-summary dd {
+    overflow-wrap: anywhere;
+  }
+
+  .viz-mobile-summary dt {
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 570;
+    line-height: 1.35;
+  }
+
+  .viz-mobile-summary dd {
+    margin: 3px 0 0;
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 680;
+    line-height: 1.35;
+  }
+
+  .viz-mobile-summary p {
+    margin: 8px 0 0;
+    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 1.35;
+  }
+
+  .viz-renderer .viz-axis-label,
+  .viz-renderer .viz-axis-title,
+  .viz-renderer .viz-metric-label,
+  .viz-renderer .viz-label-secondary,
+  .viz-renderer .viz-delta,
+  .viz-renderer .viz-direct-label,
+  .viz-renderer .viz-direct-value,
+  .viz-renderer .viz-reference-label,
+  .viz-renderer .viz-bar-value,
+  .viz-renderer .viz-donut-center,
+  .viz-renderer .viz-donut-total,
+  .viz-renderer .viz-funnel-label,
+  .viz-renderer .viz-funnel-value,
+  .viz-renderer .viz-map-label,
+  .viz-renderer .viz-map-value,
+  .viz-renderer .viz-network-label,
+  .viz-renderer .viz-scatter-label,
+  .viz-renderer .viz-heat-value,
+  .viz-renderer .viz-timeline-label,
+  .viz-renderer .viz-timeline-date {
+    display: none;
+  }
+
+  .viz-card-footer {
+    padding-inline: 16px;
+  }
+
+  .viz-source-detail {
+    display: none;
+  }
+}
+
+@keyframes viz-status-pulse {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viz-status[data-status="loading"] .viz-status-dot {
+    animation: none;
+  }
+
+  .viz-selectable .viz-line,
+  .viz-selectable .viz-point,
+  .viz-selectable .viz-bar,
+  .viz-selectable .viz-donut-arc,
+  .viz-selectable .viz-funnel-stage,
+  .viz-selectable .viz-network-node,
+  .viz-selectable .viz-map-region,
+  .viz-selectable .viz-scatter-point,
+  .viz-selectable .viz-heat-cell,
+  .viz-selectable .viz-timeline-node,
+  .viz-selectable .viz-reference-line {
+    transition-duration: 0.01ms;
+  }
+}
+
+@media (forced-colors: active) {
+  .viz-renderer,
+  .viz-mobile-summary {
+    forced-color-adjust: auto;
+  }
+
+  .viz-selectable:focus-visible .viz-reference-line,
+  .viz-mark[data-selected="true"] .viz-reference-line {
+    stroke: Highlight;
+    stroke-dasharray: none;
+    stroke-width: 3;
+  }
+
+  .viz-selectable:focus-visible .viz-reference-label,
+  .viz-mark[data-selected="true"] .viz-reference-label {
+    fill: Highlight;
+  }
+
+  .viz-selectable:focus-visible .viz-line,
+  .viz-selectable:focus-visible .viz-point,
+  .viz-selectable:focus-visible .viz-bar,
+  .viz-selectable:focus-visible .viz-donut-arc,
+  .viz-selectable:focus-visible .viz-funnel-stage,
+  .viz-selectable:focus-visible .viz-network-node,
+  .viz-selectable:focus-visible .viz-map-region,
+  .viz-selectable:focus-visible .viz-scatter-point,
+  .viz-selectable:focus-visible .viz-heat-cell,
+  .viz-selectable:focus-visible .viz-timeline-node,
+  .viz-mark[data-selected="true"] .viz-line,
+  .viz-mark[data-selected="true"] .viz-point,
+  .viz-mark[data-selected="true"] .viz-bar,
+  .viz-mark[data-selected="true"] .viz-donut-arc,
+  .viz-mark[data-selected="true"] .viz-funnel-stage,
+  .viz-mark[data-selected="true"] .viz-network-node,
+  .viz-mark[data-selected="true"] .viz-map-region,
+  .viz-mark[data-selected="true"] .viz-scatter-point,
+  .viz-mark[data-selected="true"] .viz-heat-cell,
+  .viz-mark[data-selected="true"] .viz-timeline-node {
+    filter: none;
+    stroke: Highlight;
+    stroke-width: 3;
+  }
+
+  .viz-mobile-summary {
+    border-color: CanvasText;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .viz-card {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--surface-elevated);
+  }
+}

@@ -34,6 +34,7 @@ export type FoundationCommandKind =
   | "open_file_summary"
   | "unsupported_local_context"
   | "unsupported_email_action"
+  | "clarify_voice_referent"
   | "cancel_pending_action"
   | "approve_pending_action";
 
@@ -47,11 +48,17 @@ export interface FoundationCommand {
   layoutPreference?: "primary" | "supporting" | "temporary";
 }
 
-export type PendingApproval =
+export interface PendingApprovalBinding {
+  referentId: string;
+  previewRevision: string;
+}
+
+export type PendingApproval = PendingApprovalBinding & (
   | { kind: "create_calendar_event"; request: CreateCalendarEventRequest; utterance: string }
   | { kind: "create_reminder"; request: CreateReminderRequest; utterance: string }
   | { kind: "create_note"; request: CreateNoteRequest; utterance: string }
-  | { kind: "open_mail_compose"; request: MailComposeRequest; utterance: string };
+  | { kind: "open_mail_compose"; request: MailComposeRequest; utterance: string }
+);
 
 export interface FoundationCommandMemory {
   latestEmailId?: string;

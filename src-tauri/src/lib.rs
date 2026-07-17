@@ -1,6 +1,7 @@
 pub mod control_plane;
 pub mod contextd;
 mod apple;
+mod context_capsules;
 mod desktop_control;
 mod local_files;
 mod ollama;
@@ -16,9 +17,14 @@ use apple::{
 };
 use control_plane::{OperationCommand, RuntimeEventsAfterInput, SubmitObjectiveInput};
 use contextd::PermissionGrantRequest;
+use context_capsules::{
+    clear_context_capsules, delete_context_capsule, list_context_capsule_headers,
+    load_context_capsule, save_context_capsule, ContextCapsuleService,
+};
 use ollama::{
     assess_email_batch_local, cancel_surface_generation, classify_mail_topics_local,
     generate_surface_text, load_local_model_status, refine_intent_local,
+    synthesize_daily_mail_local,
 };
 use speech::{
     speech_poll_events, speech_reset_segment, speech_start_dictation, speech_status,
@@ -246,7 +252,7 @@ async fn load_external_auth_requirements() -> Result<Vec<ExternalAuthRequirement
 }
 
 #[tauri::command]
-fn load_native_permission_debug() -> Result<serde_json::Value, String> {
+fn load_native_permission_debug(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
     let calendar_status = providers::eventkit_bridge::eventkit_status_json(false, "EventKitCalendarProvider")
         .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).map_err(|error| {
             providers::provider_status::ProviderError::new(
@@ -278,7 +284,7 @@ fn load_native_permission_debug() -> Result<serde_json::Value, String> {
     let notes = providers::notes_provider::notes_diagnostics();
 
     Ok(json!({
-        "appBundleIdentifier": "com.adaptivesurface.desktop",
+        "appBundleIdentifier": app.config().identifier,
         "executablePath": std::env::current_exe().ok().map(|path| path.display().to_string()),
         "calendar": calendar_status,
         "reminders": reminders_status,
@@ -713,7 +719,15 @@ fn context_search_files(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let apple_app_bridge_gate = AppleAppBridgeGate::default();
+    let context_capsule_service = ContextCapsuleService::new_app(control_plane::default_sqlite_path())
+        .expect("context-capsule SQLite repository should initialize");
+    let (apple_consent_epoch, apple_consent_enabled) = context_capsule_service
+        .load_apple_consent_authority()
+        .expect("Apple consent authority should initialize");
+    let apple_app_bridge_gate = AppleAppBridgeGate::with_consent_authority(
+        apple_consent_epoch,
+        apple_consent_enabled,
+    );
     let control_plane_service =
         control_plane::ControlPlaneService::new_app(apple_app_bridge_gate.clone())
             .expect("control-plane SQLite repository should initialize");
@@ -722,6 +736,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(control_plane_service)
+        .manage(context_capsule_service)
         .manage(contextd_service)
         .manage(apple_app_bridge_gate)
         .plugin(tauri_plugin_window_state::Builder::default().build())
@@ -731,6 +746,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             load_local_context_preview,
+            save_context_capsule,
+            list_context_capsule_headers,
+            load_context_capsule,
+            delete_context_capsule,
+            clear_context_capsules,
             set_apple_app_bridge_enabled,
             load_calendar_events,
             create_calendar_event,
@@ -754,6 +774,7 @@ pub fn run() {
             load_local_model_status,
             assess_email_batch_local,
             classify_mail_topics_local,
+            synthesize_daily_mail_local,
             refine_intent_local,
             generate_surface_text,
             cancel_surface_generation,

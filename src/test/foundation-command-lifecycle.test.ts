@@ -1,4 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { routeFoundationCommand } from "@/local-context/work-command-router";
+import {
+  bindPendingApprovalCommand,
+  readExactVisibleApprovalBinding,
+} from "@/local-context/approval-binding";
+import { createApprovalPresentationAcknowledgement } from "@/local-context/approval-presentation-acknowledgement";
 import { runFoundationCommand as runFoundationCommandWithPolicy } from "@/local-context/work-command-runner";
 import type { FoundationCommand, FoundationCommandMemory } from "@/local-context/work-command-types";
 import type { AppleCalendarEvent, AppleMailMessage, AppleMailMessageDetail, AppleNotePreview, AppleReminder } from "@/types/context";
@@ -47,7 +53,25 @@ function runFoundationCommand(
   session: WorkspaceSession,
   memory: FoundationCommandMemory,
 ) {
-  return runFoundationCommandWithPolicy(command, session, memory, { appleAppBridgeEnabled: true });
+  const workspaceGeneration = 1;
+  const visibleApproval = memory.pendingApproval
+    ? readExactVisibleApprovalBinding(session)
+    : null;
+  const acknowledgement = visibleApproval
+    ? createApprovalPresentationAcknowledgement(
+        visibleApproval,
+        memory.pendingApproval,
+        session,
+        workspaceGeneration,
+      )
+    : null;
+  return runFoundationCommandWithPolicy(command, session, memory, {
+    appleAppBridgeEnabled: true,
+    // Successful lifecycle cases model the approval surface after the test UI
+    // mounted it in the immediate Action Dock. Missing/stale previews still
+    // fail closed because no acknowledgement can be created.
+    approvalPresentation: { workspaceGeneration, acknowledgement },
+  });
 }
 
 function surface(id: string, kind: SurfaceInstance["kind"], role: SurfaceInstance["role"]): SurfaceInstance {
@@ -571,9 +595,12 @@ describe("foundation command lifecycle", () => {
     expect(surface?.kind).toBe("approval");
     expect(surface?.props.status).toBe("needs_approval");
     expect(surface?.props.approval).toMatchObject({ actionId: "create_reminder" });
+    expect(surface?.props.approval).toMatchObject({
+      preview: { title: "follow up", dueAt: "tomorrow at 10:00 AM" },
+    });
   });
 
-  it("approves exactly the pending local write and then clears it", async () => {
+  it("asks one bounded clarification for an ambiguous referent without clearing or executing the pending preview", async () => {
     const pending = await runFoundationCommand({
       kind: "create_reminder",
       utterance: "create a reminder to follow up tomorrow",
@@ -583,14 +610,55 @@ describe("foundation command lifecycle", () => {
       payload: { title: "follow up", dueAt: "tomorrow at 10:00 AM" },
     }, createInitialWorkspaceSession(), {});
 
-    const approved = await runFoundationCommand({
+    const clarified = await runFoundationCommand({
+      kind: "clarify_voice_referent",
+      utterance: "do that",
+      surfaceKind: "command_error",
+      adapter: "voice_referent",
+      requiresApproval: false,
+      payload: {
+        reasonCode: "ambiguous_deictic_action",
+        prompt: "Which visible action should I review?",
+        externalWrite: false,
+      },
+    }, createInitialWorkspaceSession(), pending.memory);
+    const next = applyWorkspacePatches(createInitialWorkspaceSession(), clarified.patches);
+    const surface = next.surfaces[0];
+
+    expect(contextMocks.createReminder).not.toHaveBeenCalled();
+    expect(clarified.memory.pendingApproval).toEqual(pending.memory.pendingApproval);
+    expect(surface?.props).toMatchObject({
+      title: "Clarification needed",
+      summary: "Which visible action should I review?",
+      detail: {
+        reasonCode: "ambiguous_deictic_action",
+        externalWrite: false,
+        writesToDisk: false,
+        actionExecuted: false,
+      },
+    });
+  });
+
+  it("approves exactly the pending local write and then clears it", async () => {
+    const initial = createInitialWorkspaceSession();
+    const pending = await runFoundationCommand({
+      kind: "create_reminder",
+      utterance: "create a reminder to follow up tomorrow",
+      surfaceKind: "approval",
+      adapter: "create_reminder",
+      requiresApproval: true,
+      payload: { title: "follow up", dueAt: "tomorrow at 10:00 AM" },
+    }, initial, {});
+    const pendingSession = applyWorkspacePatches(initial, pending.patches);
+
+    const approved = await runFoundationCommand(bindPendingApprovalCommand({
       kind: "approve_pending_action",
       utterance: "approve",
       surfaceKind: "approval",
       adapter: "approval",
       requiresApproval: false,
       payload: {},
-    }, createInitialWorkspaceSession(), pending.memory);
+    }, pending.memory.pendingApproval), pendingSession, pending.memory);
     const next = applyWorkspacePatches(createInitialWorkspaceSession(), approved.patches);
     const surface = next.surfaces[0];
 
@@ -600,6 +668,66 @@ describe("foundation command lifecycle", () => {
     expect(surface?.kind).toBe("reminder_list");
     expect(surface?.props.title).toBe("Approved action completed");
     expect(surface?.props.summary).toBe("Reminder created.");
+  });
+
+  it("routes exact 'approve it' through the same single pending-approval executor", async () => {
+    const initial = createInitialWorkspaceSession();
+    const pending = await runFoundationCommand({
+      kind: "create_reminder",
+      utterance: "create a reminder to follow up tomorrow",
+      surfaceKind: "approval",
+      adapter: "create_reminder",
+      requiresApproval: true,
+      payload: { title: "follow up", dueAt: "tomorrow at 10:00 AM" },
+    }, initial, {});
+    const pendingSession = applyWorkspacePatches(initial, pending.patches);
+    const command = routeFoundationCommand("approve it");
+
+    expect(command?.kind).toBe("approve_pending_action");
+    const approved = await runFoundationCommand(
+      bindPendingApprovalCommand(command!, pending.memory.pendingApproval),
+      pendingSession,
+      pending.memory,
+    );
+
+    expect(contextMocks.createReminder).toHaveBeenCalledTimes(1);
+    expect(contextMocks.createReminder).toHaveBeenCalledWith({
+      title: "follow up",
+      dueAt: "tomorrow at 10:00 AM",
+    });
+    expect(approved.memory.pendingApproval).toBeUndefined();
+  });
+
+  it("fails closed when approval memory no longer has its exact visible preview", async () => {
+    const initial = createInitialWorkspaceSession();
+    const pending = await runFoundationCommand({
+      kind: "create_reminder",
+      utterance: "create a reminder to follow up tomorrow",
+      surfaceKind: "approval",
+      adapter: "create_reminder",
+      requiresApproval: true,
+      payload: { title: "follow up", dueAt: "tomorrow at 10:00 AM" },
+    }, initial, {});
+    const command = bindPendingApprovalCommand({
+      kind: "approve_pending_action",
+      utterance: "approve it",
+      surfaceKind: "approval",
+      adapter: "approval",
+      requiresApproval: false,
+      payload: {},
+    }, pending.memory.pendingApproval);
+
+    const rejected = await runFoundationCommand(command, initial, pending.memory);
+    const next = applyWorkspacePatches(initial, rejected.patches);
+
+    expect(contextMocks.createReminder).not.toHaveBeenCalled();
+    expect(rejected.memory.pendingApproval).toBeUndefined();
+    expect(next.surfaces[0]?.props.title).toBe("Approval preview is no longer current");
+    expect(next.surfaces[0]?.props.detail).toMatchObject({
+      actionExecuted: false,
+      externalWrite: false,
+      staleApprovalCleared: true,
+    });
   });
 
   it("does not approve anything when there is no pending local write", async () => {

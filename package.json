@@ -8,6 +8,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "m3:tokens": "node scripts/generate-m3-tokens.mjs",
+    "atlas:build": "node scripts/build-workflow-atlas-catalog.mjs",
+    "atlas:check": "node scripts/build-workflow-atlas-catalog.mjs --check",
     "test": "vitest run",
     "eval:golden": "tsx src/evals/run-golden-tasks.ts",
     "eval:model-intent": "tsx src/evals/run-model-intent-live.ts",

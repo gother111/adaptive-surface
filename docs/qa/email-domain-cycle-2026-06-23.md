@@ -1,5 +1,12 @@
 # Email Domain Cycle - 2026-06-23
 
+> Evidence refresh, 2026-07-16: this document preserves the historical June
+> cycle. The canonical workbook now contains 67 `Email Manual 9000`
+> observations. All five `VJ-04-01-10` variations are logged as failures, so
+> the older 63-row and “next prompt” statements below are superseded. The
+> installed-app results in this file are historical and were not re-verified in
+> the current worktree.
+
 ## Current Manual QA State
 
 - Source journey file: `<local-workflow-atlas>/voice_first_user_journeys_master_9000.md`
@@ -7,12 +14,12 @@
 - Sheet: `Email Manual 9000`
 - Queue: `docs/qa/email-domain-journey-test-queue.json`
 - Domain queue size: 100 journeys / 500 utterances
-- Logged manual rows: 63
+- Logged manual observations: 67
 - Completed manual journeys through current cycle: 9 (`VJ-04-01-01` through `VJ-04-01-09`, including post-fix retest rows)
-- Current incomplete journey: none in the inbox-triage set through `VJ-04-01-09`
-- Next manual prompt: `Close the work and capture lessons for inbox triage.`
+- Current failing journey: `VJ-04-01-10` (all five logged variations fail)
+- Next step: diagnose the closeout-family failures before adding more manual observations
 
-Manual UI execution is unblocked. The installed app is available for prompt-by-prompt manual testing through Computer Use.
+Current installed-app execution status is not asserted by this historical report.
 
 ## Failure Pattern From Logged Rows
 
@@ -317,6 +324,6 @@ Manual installed-app retests logged in `docs/qa/adaptive-surface-user-stories.xl
 
 Remaining work:
 
-- Continue `VJ-04-01-10`, starting with `Close the work and capture lessons for inbox triage.`
+- Diagnose and correct the five logged `VJ-04-01-10` failures before re-test.
 - Continue the remaining Email domain queue after the inbox-triage status/exception family.
 - Verify Ollama-backed behavior on prompt families that actually require model synthesis rather than deterministic local routing.

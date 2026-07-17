@@ -89,6 +89,13 @@ export function classifyFoundationIntent(utterance: string): FoundationIntentRes
     return null;
   }
 
+  // A Mail reference can be evidence for a non-Mail decision. Let the
+  // objective router retain that cross-domain task instead of turning the
+  // entire request into an inbox-triage artifact.
+  if (isMailEvidenceForNonMailDecision(original)) {
+    return null;
+  }
+
   const connector = scaffoldedConnectorFor(original);
   if (connector) {
     return {
@@ -238,6 +245,13 @@ function isInboxTriageWork(text: string) {
   if (!/\b(triage|catch up|catch|decisions?|records?|requests?|organize|context|compare|options?|plan|next steps?|actionable|sources?|assumptions?|gaps?|draft|artifact|version|configuration|calculation|review|approve|approved|approval|proposed work|quality|risk|risks?|criteria|defects?|omissions?|uncertainty|corrections?|coordinate|carry out|requested action|completed correctly|execute|execution|scope|targets?|recipients?|permissions?|timing|confirm|confirmation|rollback|external|irreversible|high impact|track|progress|exceptions?|status|signals?|thresholds?|trends?|follow-?ups?|stale|noise|alerts?|remediation|close|closing|closeout|capture lessons?|lessons?|lifecycle|completion|dependencies|retention|access rules?|evidence|preserv(?:e|es|ed|ing)|archives?|archiving|restores?|cancels?|retires?|disposes?|disposal|hold|recoverable|recoverability)\b/.test(text)) return false;
 
   return /\b(catch up|catch|find|key|organize|compare|plan|next steps?|actionable|looking across|show.*sources?|assumptions?|gaps?|draft|artifact|version|configuration|calculation|review|approve|approved|approval|proposed work|quality|risk|risks?|criteria|defects?|omissions?|uncertainty|corrections?|coordinate|carry out|requested action|completed correctly|execute|execution|scope|targets?|recipients?|permissions?|timing|confirm|confirmation|rollback|external|irreversible|high impact|track|progress|exceptions?|status|signals?|thresholds?|trends?|follow-?ups?|stale|noise|alerts?|remediation|close|closing|closeout|capture lessons?|lessons?|lifecycle|completion|dependencies|retention|access rules?|evidence|preserv(?:e|es|ed|ing)|archives?|archiving|restores?|cancels?|retires?|disposes?|disposal|hold|recoverable|recoverability)\b/.test(text);
+}
+
+function isMailEvidenceForNonMailDecision(text: string) {
+  if (/\b(inbox|email|mail)\s+triage\b/.test(text)) return false;
+  const namesNonMailDecisionObject = /\b(compare|choose|evaluate|decide|select|assess)\b[^.!?]{0,120}\b(plans?|options?|proposals?|vendors?|suppliers?|candidates?|approaches?|scenarios?)\b/.test(text);
+  const namesMailAsEvidence = /\b(using|based on|according to|considering|taking into account)\b[^.!?]{0,180}\b(email|emails|mail|message|messages)\b/.test(text);
+  return namesNonMailDecisionObject && namesMailAsEvidence;
 }
 
 function extractRoot(text: string): FoundationIntentResult["root"] {

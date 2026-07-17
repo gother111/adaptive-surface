@@ -1,3 +1,5 @@
+import type { VisualizationSize, VisualizationSpec } from "@/visualizations";
+
 export type SurfaceMode = "draft" | "streaming" | "stable" | "needs_approval" | "error";
 
 export type SurfaceLayout =
@@ -32,11 +34,14 @@ export type SurfaceComponentType =
   | "context_source_chip"
   | "email_draft_surface"
   | "email_body"
-  | "calendar_context";
+  | "calendar_context"
+  | "data_visualization";
 
 export type SurfaceNodeStatus = "idle" | "forming" | "streaming" | "ready" | "blocked" | "error";
 
 export type SurfaceNodePriority = "low" | "normal" | "high" | "critical";
+
+export type SurfaceDisclosureTier = "essential" | "supporting" | "inspection" | "ambient";
 
 export type SurfaceNodeRole =
   | "primary_work_object"
@@ -269,6 +274,12 @@ export interface CalendarContextProps {
   status?: "loading" | "planned" | "available" | "empty" | "warning";
 }
 
+export interface DataVisualizationProps {
+  spec: VisualizationSpec;
+  size?: VisualizationSize;
+  selectedId?: string;
+}
+
 export interface SurfaceComponentPropsMap {
   surface_frame: SurfaceFrameProps;
   panel: PanelProps;
@@ -294,6 +305,7 @@ export interface SurfaceComponentPropsMap {
   email_draft_surface: EmailDraftSurfaceProps;
   email_body: EmailBodyProps;
   calendar_context: CalendarContextProps;
+  data_visualization: DataVisualizationProps;
 }
 
 export interface SurfaceNode<TType extends SurfaceComponentType = SurfaceComponentType> {
@@ -303,6 +315,7 @@ export interface SurfaceNode<TType extends SurfaceComponentType = SurfaceCompone
   name?: string;
   description?: string;
   role?: SurfaceNodeRole;
+  disclosure?: SurfaceDisclosureTier;
   tags?: string[];
   semanticText?: string;
   geometry?: SurfaceGeometry;

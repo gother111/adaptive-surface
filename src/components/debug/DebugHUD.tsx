@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 import { useUiDiagnosticsStore } from "@/stores/useUiDiagnosticsStore";
+import { redactAppleMailDebugValue } from "@/components/debug/debug-redaction";
 
 export function DebugHUD() {
   const open = useSurfaceStore((state) => state.debugHudOpen);
@@ -176,19 +177,19 @@ export function DebugHUD() {
 
           <DebugBlock title="Workspace session">
             <pre className="whitespace-pre-wrap break-words text-muted-foreground">
-              {JSON.stringify(workspaceSession, null, 2)}
+              {JSON.stringify(redactAppleMailDebugValue(workspaceSession), null, 2)}
             </pre>
           </DebugBlock>
 
           <DebugBlock title="Workspace patches">
             <pre className="whitespace-pre-wrap break-words text-muted-foreground">
-              {JSON.stringify(workspacePatches, null, 2)}
+              {JSON.stringify(redactAppleMailDebugValue(workspacePatches), null, 2)}
             </pre>
           </DebugBlock>
 
           <DebugBlock title="Legacy patches">
             <pre className="whitespace-pre-wrap break-words text-muted-foreground">
-              {JSON.stringify(emittedPatches, null, 2)}
+              {JSON.stringify(redactAppleMailDebugValue(emittedPatches), null, 2)}
             </pre>
           </DebugBlock>
         </div>

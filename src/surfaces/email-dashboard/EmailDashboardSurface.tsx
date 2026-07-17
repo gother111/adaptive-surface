@@ -16,29 +16,66 @@ import {
   type EmailDashboardSurfacePropsV1,
   type EmailDashboardThreadV1,
 } from "@/surfaces/email-dashboard/email-dashboard-contract";
+import { MailCommandCenterView } from "@/surfaces/email-dashboard/MailCommandCenterView";
 import type { InboxLaneId } from "@/email-intelligence";
 
 interface EmailDashboardSurfaceProps {
   surfaceId: string;
   props: unknown;
+  allowCorrections?: boolean;
+  selectionSync?: EmailDashboardSelectionSync | null;
 }
 
-export function EmailDashboardSurface({ surfaceId, props: rawProps }: EmailDashboardSurfaceProps) {
+export interface EmailDashboardSelectionSync {
+  key: string;
+  threadId: string | null;
+}
+
+export function EmailDashboardSurface({
+  surfaceId,
+  props: rawProps,
+  allowCorrections = true,
+  selectionSync = null,
+}: EmailDashboardSurfaceProps) {
   const validation = validateEmailDashboardSurfaceProps(rawProps);
   if (!validation.ok) {
     return <InvalidDashboard errors={validation.errors} />;
   }
-  return <ValidatedEmailDashboard surfaceId={surfaceId} props={rawProps as EmailDashboardSurfacePropsV1} />;
+  const props = rawProps as EmailDashboardSurfacePropsV1;
+  if (props.presentation.mode === "command_center") {
+    return <MailCommandCenterView surfaceId={surfaceId} props={props} />;
+  }
+  return (
+    <ValidatedEmailDashboard
+      surfaceId={surfaceId}
+      props={props}
+      allowCorrections={allowCorrections}
+      selectionSync={selectionSync}
+    />
+  );
 }
 
-function ValidatedEmailDashboard({ surfaceId, props }: { surfaceId: string; props: EmailDashboardSurfacePropsV1 }) {
+function ValidatedEmailDashboard({
+  surfaceId,
+  props,
+  allowCorrections,
+  selectionSync,
+}: {
+  surfaceId: string;
+  props: EmailDashboardSurfacePropsV1;
+  allowCorrections: boolean;
+  selectionSync: EmailDashboardSelectionSync | null;
+}) {
   const ensureDashboard = useEmailDashboardPresentationStore((state) => state.ensureDashboard);
   const presentation = useEmailDashboardPresentationStore((state) => state.dashboards[surfaceId]);
   const selectThread = useEmailDashboardPresentationStore((state) => state.selectThread);
   const toggleLane = useEmailDashboardPresentationStore((state) => state.toggleLane);
   const setCorrectionThread = useEmailDashboardPresentationStore((state) => state.setCorrectionThread);
+  const [appliedSelectionSyncKey, setAppliedSelectionSyncKey] = useState<string | null>(
+    () => selectionSync?.key ?? null,
+  );
   const [correctedThreadIds, setCorrectedThreadIds] = useState<Set<string>>(() => {
-    if (typeof window === "undefined" || !window.localStorage) return new Set();
+    if (!allowCorrections || typeof window === "undefined" || !window.localStorage) return new Set();
     return new Set(
       loadEmailDashboardCorrections(window.localStorage)
         .map((correction) => correction.threadId)
@@ -47,11 +84,23 @@ function ValidatedEmailDashboard({ surfaceId, props }: { surfaceId: string; prop
   });
 
   useEffect(() => ensureDashboard(surfaceId), [ensureDashboard, surfaceId]);
+  useEffect(() => {
+    const nextKey = selectionSync?.key ?? null;
+    if (nextKey === appliedSelectionSyncKey) return;
+    if (selectionSync) {
+      selectThread(surfaceId, selectionSync.threadId);
+    }
+    setAppliedSelectionSyncKey(nextKey);
+  }, [appliedSelectionSyncKey, selectThread, selectionSync, surfaceId]);
 
   const selectedThread = useMemo(() => {
-    const selectedId = presentation?.selectedThreadId;
+    const selectedId = resolveEmailDashboardSelectedThreadId({
+      presentationSelectedThreadId: presentation?.selectedThreadId ?? null,
+      selectionSync,
+      appliedSelectionSyncKey,
+    });
     return props.threads.find((thread) => thread.threadId === selectedId) ?? null;
-  }, [presentation?.selectedThreadId, props.threads]);
+  }, [appliedSelectionSyncKey, presentation?.selectedThreadId, props.threads, selectionSync]);
 
   return (
     <section className="surface-panel flex h-full min-h-[620px] flex-col overflow-hidden" aria-labelledby={`${surfaceId}-title`}>
@@ -71,6 +120,10 @@ function ValidatedEmailDashboard({ surfaceId, props }: { surfaceId: string; prop
         <CoverageStrip props={props} />
       </header>
 
+      <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {selectedThread ? `Evidence view updated for ${selectedThread.subject || "the selected Mail thread"}.` : ""}
+      </p>
+
       <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.38fr)]">
         <div className="min-h-0 overflow-auto p-4" aria-label="Inbox priority lanes">
           <div className="space-y-3">
@@ -83,11 +136,11 @@ function ValidatedEmailDashboard({ surfaceId, props }: { surfaceId: string; prop
                 <section key={lane.id} aria-labelledby={`${surfaceId}-${lane.id}-title`} className="surface-subpanel overflow-hidden">
                   <button
                     type="button"
-                    className="flex w-full items-start gap-3 px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="flex w-full items-start gap-3 px-4 py-3 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-expanded={expanded}
                     onClick={() => toggleLane(surfaceId, lane.id)}
                   >
-                    {expanded ? <ChevronDown className="mt-0.5 size-4 text-muted-foreground" /> : <ChevronRight className="mt-0.5 size-4 text-muted-foreground" />}
+                    {expanded ? <ChevronDown className="mt-0.5 size-4 text-muted-foreground" /> : <ChevronRight className="mail-disclosure-chevron mt-0.5 size-4 text-muted-foreground" />}
                     <span className="min-w-0 flex-1">
                       <span id={`${surfaceId}-${lane.id}-title`} className="block text-sm font-medium">{lane.title}</span>
                       <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{lane.description}</span>
@@ -101,7 +154,7 @@ function ValidatedEmailDashboard({ surfaceId, props }: { surfaceId: string; prop
                           key={thread.threadId}
                           thread={thread}
                           selected={selectedThread?.threadId === thread.threadId}
-                          corrected={correctedThreadIds.has(thread.threadId)}
+                          corrected={allowCorrections && correctedThreadIds.has(thread.threadId)}
                           onSelect={() => selectThread(surfaceId, thread.threadId)}
                         />
                       )) : (
@@ -115,13 +168,14 @@ function ValidatedEmailDashboard({ surfaceId, props }: { surfaceId: string; prop
           </div>
         </div>
 
-        <aside className="min-h-0 overflow-auto border-t border-border-subtle bg-surface-2/35 p-4 lg:border-l lg:border-t-0" aria-labelledby={`${surfaceId}-evidence-title`}>
+        <aside className="min-h-0 overflow-auto border-t border-border-subtle bg-surface-2/35 p-4 lg:border-s lg:border-t-0" aria-labelledby={`${surfaceId}-evidence-title`}>
           <h3 id={`${surfaceId}-evidence-title`} className="text-sm font-semibold">Why and evidence</h3>
           {selectedThread ? (
             <EvidencePanel
               props={props}
               thread={selectedThread}
-              correctionOpen={presentation?.correctionThreadId === selectedThread.threadId}
+              allowCorrections={allowCorrections}
+              correctionOpen={allowCorrections && presentation?.correctionThreadId === selectedThread.threadId}
               onOpenCorrection={() => setCorrectionThread(surfaceId, selectedThread.threadId)}
               onCloseCorrection={() => setCorrectionThread(surfaceId, null)}
               onCorrected={() => setCorrectedThreadIds((current) => new Set(current).add(selectedThread.threadId))}
@@ -139,6 +193,21 @@ function ValidatedEmailDashboard({ surfaceId, props }: { surfaceId: string; prop
       </div>
     </section>
   );
+}
+
+export function resolveEmailDashboardSelectedThreadId({
+  presentationSelectedThreadId,
+  selectionSync,
+  appliedSelectionSyncKey,
+}: {
+  presentationSelectedThreadId: string | null;
+  selectionSync: EmailDashboardSelectionSync | null;
+  appliedSelectionSyncKey: string | null;
+}): string | null {
+  if (selectionSync && selectionSync.key !== appliedSelectionSyncKey) {
+    return selectionSync.threadId;
+  }
+  return presentationSelectedThreadId ?? selectionSync?.threadId ?? null;
 }
 
 function CoverageStrip({ props }: { props: EmailDashboardSurfacePropsV1 }) {
@@ -169,7 +238,7 @@ function ThreadRow({ thread, selected, corrected, onSelect }: { thread: EmailDas
   return (
     <button
       type="button"
-      className="surface-row mb-2 w-full px-3 py-3 text-left last:mb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="surface-row mb-2 w-full px-3 py-3 text-start last:mb-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       aria-pressed={selected}
       onClick={onSelect}
     >
@@ -188,9 +257,10 @@ function ThreadRow({ thread, selected, corrected, onSelect }: { thread: EmailDas
   );
 }
 
-function EvidencePanel({ props, thread, correctionOpen, onOpenCorrection, onCloseCorrection, onCorrected, onUndone }: {
+function EvidencePanel({ props, thread, allowCorrections, correctionOpen, onOpenCorrection, onCloseCorrection, onCorrected, onUndone }: {
   props: EmailDashboardSurfacePropsV1;
   thread: EmailDashboardThreadV1;
+  allowCorrections: boolean;
   correctionOpen: boolean;
   onOpenCorrection: () => void;
   onCloseCorrection: () => void;
@@ -226,17 +296,23 @@ function EvidencePanel({ props, thread, correctionOpen, onOpenCorrection, onClos
       {thread.confidence.reasons.length ? (
         <div className="surface-row p-3 text-xs leading-5 text-muted-foreground">
           <div className="font-medium text-foreground">Uncertainty and safeguards</div>
-          <ul className="mt-2 list-disc space-y-1 pl-4">
+          <ul className="mt-2 list-disc space-y-1 ps-4">
             {thread.confidence.reasons.map((reason) => <li key={reason}>{reason}</li>)}
           </ul>
         </div>
       ) : null}
-      {correctionOpen ? (
-        <CorrectionComposer props={props} thread={thread} onClose={onCloseCorrection} onCorrected={onCorrected} onUndone={onUndone} />
+      {allowCorrections ? (
+        correctionOpen ? (
+          <CorrectionComposer props={props} thread={thread} onClose={onCloseCorrection} onCorrected={onCorrected} onUndone={onUndone} />
+        ) : (
+          <button type="button" className="w-full rounded-md border border-border-subtle px-3 py-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onOpenCorrection}>
+            Correct this assessment
+          </button>
+        )
       ) : (
-        <button type="button" className="w-full rounded-md border border-border-subtle px-3 py-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onOpenCorrection}>
-          Correct this assessment
-        </button>
+        <p className="text-xs leading-5 text-muted-foreground">
+          Assessment corrections are unavailable in this read-only comparison inspection.
+        </p>
       )}
       <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
         <ShieldCheck className="size-3.5" aria-hidden="true" />
@@ -291,7 +367,7 @@ function CorrectionComposer({ props, thread, onClose, onCorrected, onUndone }: {
 }
 
 function CorrectionButton({ label, onClick }: { label: string; onClick: () => void }) {
-  return <button type="button" className="rounded-md border border-border-subtle px-3 py-2 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onClick}>{label}</button>;
+  return <button type="button" className="rounded-md border border-border-subtle px-3 py-2 text-start text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onClick}>{label}</button>;
 }
 
 function confidenceLabel(thread: EmailDashboardThreadV1) {
@@ -305,7 +381,7 @@ function InvalidDashboard({ errors }: { errors: string[] }) {
     <section className="surface-panel p-5" role="alert">
       <div className="flex items-center gap-2 text-sm font-semibold"><RotateCcw className="size-4 text-warning" />Inbox dashboard unavailable</div>
       <p className="mt-2 text-xs leading-5 text-muted-foreground">The typed dashboard failed validation, so no incomplete or misleading result was rendered.</p>
-      <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-muted-foreground">{errors.map((error) => <li key={error}>{error}</li>)}</ul>
+      <ul className="mt-3 list-disc space-y-1 ps-5 text-xs text-muted-foreground">{errors.map((error) => <li key={error}>{error}</li>)}</ul>
     </section>
   );
 }

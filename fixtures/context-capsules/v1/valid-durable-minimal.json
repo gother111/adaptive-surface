@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "id": "context-capsule:durable:1000",
+  "capturedAt": 1000,
+  "taskIdentity": {
+    "workflowObjectKind": "decision",
+    "objectiveKind": "compare_options",
+    "itemCount": 0,
+    "hasMore": false,
+    "criterionKinds": [],
+    "sourceKinds": [],
+    "resumeMode": "orientation_requires_refresh"
+  },
+  "workspace": {
+    "sessionId": "workspace:durable:1000",
+    "active": true,
+    "primarySurfaceId": "surface:durable:1",
+    "currentGoal": "Compare available information",
+    "mode": "reviewing",
+    "surfaces": [
+      {
+        "id": "surface:durable:1",
+        "kind": "table",
+        "role": "primary",
+        "zone": "main",
+        "status": "active",
+        "createdAt": 900,
+        "updatedAt": 1000
+      }
+    ]
+  },
+  "semantic": {
+    "operation": "compare",
+    "planId": null,
+    "presentationId": "surface:durable:1",
+    "focusedSemanticId": null,
+    "selectedSemanticIds": []
+  },
+  "continuity": {
+    "scopeLabels": [
+      "Workspace scope retained"
+    ],
+    "filterLabels": [
+      "Filters were active"
+    ],
+    "assumptionLabels": [
+      "Assumptions need review"
+    ],
+    "unresolvedLabels": [
+      "Open questions remain"
+    ],
+    "lastCompletedAction": {
+      "id": "action:durable:completed",
+      "label": "Previous step completed",
+      "completedAt": 950
+    },
+    "nextIntendedAction": {
+      "id": "action:durable:next",
+      "label": "Review the comparison"
+    },
+    "sourceReferences": [],
+    "pendingApprovalIds": [],
+    "reversibleHistory": []
+  }
+}

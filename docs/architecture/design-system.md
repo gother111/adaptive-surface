@@ -76,3 +76,10 @@ M3 elevation aliases remain available for legacy components, but new product sur
 | `--m3-elevation-2` | `--m3-surface-container` |
 | `--m3-elevation-3` | `--m3-surface-container-high` |
 | `--m3-elevation-4` | `--m3-surface-container-highest` |
+
+## Visualization semantics
+
+The dashboard component foundation uses the `--viz-*` roles documented in
+`docs/architecture/visualization-toolbox.md`. Visualization components must keep
+data geometry code-native, preserve direct labels and provenance, and use the
+same role meaning across maps, charts, diagrams, sizes, and themes.

@@ -30,7 +30,25 @@ export interface PresentationState {
   pinnedNodeIds: string[];
   manuallySizedNodeIds: string[];
   interactionState: InteractionState;
-  scrollByNodeId: Record<string, number>;
+  scrollByNodeId: Record<string, PresentationScrollPosition>;
+}
+
+export interface PresentationScrollPosition {
+  /** Non-negative logical inline distance from the scroll region's inline start. */
+  x: number;
+  /** Non-negative block-axis distance from the scroll region's top edge. */
+  y: number;
+}
+
+/** Compatibility shape used by the existing vertical Stage and rail callers. */
+export interface PresentationScrollOffset {
+  top: number;
+  left: number;
+}
+
+export interface PresentationScrollBounds {
+  maxX: number;
+  maxY: number;
 }
 
 export interface ReconciliationResult {
@@ -66,6 +84,82 @@ export function createInitialPresentationState(
 
 export function shouldFreezeStructuralAdaptation(state: PresentationState) {
   return protectedInteractionStates.includes(state.interactionState);
+}
+
+export function readPresentationScroll(
+  state: PresentationState,
+  nodeId: string,
+): PresentationScrollOffset {
+  const position = readPresentationScrollPosition(state, nodeId);
+  return { top: position.y, left: position.x };
+}
+
+export function readPresentationScrollPosition(
+  state: PresentationState,
+  nodeId: string,
+): PresentationScrollPosition {
+  const value = state.scrollByNodeId[nodeId];
+  return value
+    && Number.isFinite(value.x)
+    && value.x >= 0
+    && Number.isFinite(value.y)
+    && value.y >= 0
+    ? value
+    : { x: 0, y: 0 };
+}
+
+export function recordPresentationScroll(
+  state: PresentationState,
+  nodeId: string,
+  offset: PresentationScrollOffset,
+): PresentationState {
+  return recordPresentationScrollPosition(state, nodeId, {
+    x: offset.left,
+    y: offset.top,
+  });
+}
+
+export function recordPresentationScrollPosition(
+  state: PresentationState,
+  nodeId: string,
+  position: PresentationScrollPosition,
+): PresentationState {
+  if (
+    !nodeId.trim()
+    || !Number.isFinite(position.x)
+    || position.x < 0
+    || !Number.isFinite(position.y)
+    || position.y < 0
+  ) {
+    return state;
+  }
+
+  const current = state.scrollByNodeId[nodeId];
+  if (current?.x === position.x && current.y === position.y) {
+    return state;
+  }
+
+  return {
+    ...state,
+    scrollByNodeId: {
+      ...state.scrollByNodeId,
+      [nodeId]: { ...position },
+    },
+  };
+}
+
+export function clampPresentationScrollPosition(
+  position: PresentationScrollPosition,
+  bounds: PresentationScrollBounds,
+): PresentationScrollPosition {
+  const maxX = Number.isFinite(bounds.maxX) && bounds.maxX > 0 ? bounds.maxX : 0;
+  const maxY = Number.isFinite(bounds.maxY) && bounds.maxY > 0 ? bounds.maxY : 0;
+  const x = Number.isFinite(position.x) && position.x > 0 ? position.x : 0;
+  const y = Number.isFinite(position.y) && position.y > 0 ? position.y : 0;
+  return {
+    x: Math.min(x, maxX),
+    y: Math.min(y, maxY),
+  };
 }
 
 export function adaptationClassForOperation(operation: SurfacePatchOperation): AdaptationClass {
@@ -136,7 +230,11 @@ function shouldDeferOperation(
     return true;
   }
 
-  if (operation.type !== "moveNode" && operation.type !== "removeNode") {
+  if (
+    operation.type !== "moveNode" &&
+    operation.type !== "collapseNode" &&
+    operation.type !== "removeNode"
+  ) {
     return false;
   }
 

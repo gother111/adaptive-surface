@@ -12,6 +12,9 @@ export interface EmailTriageMessage {
   id: string;
   threadId: string;
   accountId: string;
+  identityStatus?: "complete" | "degraded";
+  exactDuplicateGroupId?: string | null;
+  mailboxId?: string;
   mailbox: string;
   mailboxRole: MailboxRole;
   subject: string;

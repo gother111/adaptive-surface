@@ -25,7 +25,9 @@ use notes::load_notes as load_notes_impl;
 use notes::{create_note as create_note_impl, read_note as read_note_impl};
 use permissions::capability_diagnostics as capability_diagnostics_impl;
 use reminders::{create_reminder as create_reminder_impl, load_reminders as load_reminders_impl, update_reminder as update_reminder_impl};
+use crate::context_capsules::ContextCapsuleService;
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -37,6 +39,7 @@ pub use models::{
 
 const APPLE_APP_BRIDGE_DISABLED: &str =
     "Apple app bridge is disabled. Enable it in Settings before reading Apple app data.";
+const MAX_TRACKED_OFF_REVISIONS: usize = 4_096;
 
 /// Process-local authorization state for renderer-initiated Apple data reads.
 ///
@@ -48,10 +51,30 @@ pub struct AppleAppBridgeGate {
     state: Arc<Mutex<AppleAppBridgeGateState>>,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct AppleAppBridgeGateState {
     enabled: bool,
     revision: u64,
+    consent_epoch: u64,
+    durable_enabled: bool,
+    pending_authority: Option<PendingAppleConsentAuthority>,
+    seen_off_revisions: BTreeSet<u64>,
+    authority_blocked: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingAppleConsentAuthority {
+    expected: (u64, bool),
+    desired: (u64, bool),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AppleAppBridgeGateSnapshot {
+    pub enabled: bool,
+    pub revision: u64,
+    pub consent_epoch: u64,
+    pub durable_enabled: bool,
+    pub settled: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -72,35 +95,190 @@ pub struct AppleAppBridgeGateUpdate {
 pub(crate) struct AppleAppBridgeReadLease {
     gate: AppleAppBridgeGate,
     revision: u64,
+    consent_epoch: u64,
 }
 
 impl AppleAppBridgeGate {
-    pub(crate) fn is_enabled(&self) -> bool {
-        self.lock_state().enabled
+    pub(crate) fn with_consent_authority(consent_epoch: u64, durable_enabled: bool) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(AppleAppBridgeGateState {
+                enabled: false,
+                revision: 0,
+                consent_epoch,
+                durable_enabled,
+                pending_authority: None,
+                seen_off_revisions: BTreeSet::new(),
+                authority_blocked: apple_consent_epoch_exhausted(consent_epoch),
+            })),
+        }
     }
 
+    #[cfg(test)]
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.permission_snapshot().enabled
+    }
+
+    /// Returns one atomic authorization generation for permission binding.
+    ///
+    /// The transport revision orders renderer acknowledgements within a native
+    /// process. `consent_epoch` is the durable authorization generation that
+    /// survives restart and changes only when OFF is acknowledged.
+    pub(crate) fn permission_snapshot(&self) -> AppleAppBridgeGateSnapshot {
+        let state = self.lock_state();
+        AppleAppBridgeGateSnapshot {
+            enabled: state.enabled,
+            revision: state.revision,
+            consent_epoch: state.consent_epoch,
+            durable_enabled: state.durable_enabled,
+            settled: state.pending_authority.is_none() && !state.authority_blocked,
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_enabled(
         &self,
         enabled: bool,
         requested_revision: u64,
     ) -> AppleAppBridgeGateUpdate {
+        self.set_enabled_with_consent_epoch(enabled, requested_revision, |_, _| Ok(()))
+            .expect("infallible consent epoch persistence")
+    }
+
+    pub(crate) fn set_enabled_with_consent_epoch(
+        &self,
+        enabled: bool,
+        requested_revision: u64,
+        mut persist_consent_authority: impl FnMut(
+            (u64, bool),
+            (u64, bool),
+        ) -> Result<(), String>,
+    ) -> Result<AppleAppBridgeGateUpdate, String> {
         let mut state = self.lock_state();
+        if state.authority_blocked {
+            state.enabled = false;
+            return Err("Apple consent authority is blocked.".to_string());
+        }
+        if let Some(pending) = state.pending_authority {
+            persist_consent_authority(pending.expected, pending.desired)?;
+            state.consent_epoch = pending.desired.0;
+            state.durable_enabled = pending.desired.1;
+            state.pending_authority = None;
+            state.enabled = pending.desired.1;
+            if apple_consent_epoch_exhausted(state.consent_epoch) {
+                state.authority_blocked = true;
+                state.enabled = false;
+                return Err("Apple consent epoch is exhausted.".to_string());
+            }
+        }
+
+        if !enabled {
+            if state.seen_off_revisions.contains(&requested_revision) {
+                return Ok(AppleAppBridgeGateUpdate {
+                    requested_revision,
+                    effective_revision: state.revision,
+                    enabled: state.enabled,
+                    accepted: requested_revision == state.revision && !state.enabled,
+                });
+            }
+
+            // Every unseen OFF is a revocation intent, even when a newer ON
+            // transport update arrived first. Fail closed before any fallible
+            // epoch derivation or persistence. A late OFF advances the durable
+            // generation while restoring the newer effective ON only after the
+            // authority commit succeeds.
+            let enabled_before_off = state.enabled;
+            state.enabled = false;
+            if state.seen_off_revisions.len() >= MAX_TRACKED_OFF_REVISIONS {
+                state.authority_blocked = true;
+                return Err("Apple consent revision history is exhausted.".to_string());
+            }
+
+            if state.durable_enabled {
+                let desired_enabled = if requested_revision <= state.revision {
+                    enabled_before_off
+                } else {
+                    false
+                };
+                let expected = (state.consent_epoch, true);
+                let desired_epoch = match next_apple_consent_epoch(state.consent_epoch) {
+                    Ok(epoch) => epoch,
+                    Err(error) => {
+                        state.authority_blocked = true;
+                        return Err(error);
+                    }
+                };
+                let desired = (desired_epoch, desired_enabled);
+                if requested_revision > state.revision {
+                    state.revision = requested_revision;
+                }
+                state.pending_authority = Some(PendingAppleConsentAuthority {
+                    expected,
+                    desired,
+                });
+                state.seen_off_revisions.insert(requested_revision);
+                persist_consent_authority(expected, desired)?;
+                state.consent_epoch = desired.0;
+                state.durable_enabled = desired.1;
+                state.pending_authority = None;
+                state.enabled = desired.1;
+                if apple_consent_epoch_exhausted(state.consent_epoch) {
+                    state.authority_blocked = true;
+                    state.enabled = false;
+                    return Err("Apple consent epoch is exhausted.".to_string());
+                }
+            } else {
+                state.seen_off_revisions.insert(requested_revision);
+            }
+        }
+
         let accepted = requested_revision > state.revision
             || (requested_revision == state.revision && enabled == state.enabled);
         if requested_revision > state.revision {
+            if enabled != state.durable_enabled {
+                let expected = (state.consent_epoch, state.durable_enabled);
+                let desired_epoch = if state.durable_enabled && !enabled {
+                    match next_apple_consent_epoch(state.consent_epoch) {
+                        Ok(epoch) => epoch,
+                        Err(error) => {
+                            state.enabled = false;
+                            state.authority_blocked = true;
+                            return Err(error);
+                        }
+                    }
+                } else {
+                    state.consent_epoch
+                };
+                let desired = (desired_epoch, enabled);
+                state.enabled = false;
+                state.revision = requested_revision;
+                state.pending_authority = Some(PendingAppleConsentAuthority {
+                    expected,
+                    desired,
+                });
+                persist_consent_authority(expected, desired)?;
+                state.consent_epoch = desired.0;
+                state.durable_enabled = desired.1;
+                state.pending_authority = None;
+                if apple_consent_epoch_exhausted(state.consent_epoch) {
+                    state.authority_blocked = true;
+                    state.enabled = false;
+                    return Err("Apple consent epoch is exhausted.".to_string());
+                }
+            }
             state.enabled = enabled;
             state.revision = requested_revision;
         }
-        AppleAppBridgeGateUpdate {
+        Ok(AppleAppBridgeGateUpdate {
             requested_revision,
             effective_revision: state.revision,
             enabled: state.enabled,
             accepted,
-        }
+        })
     }
 
     pub(crate) fn ensure_read_enabled(&self) -> Result<(), String> {
-        if self.is_enabled() {
+        let snapshot = self.permission_snapshot();
+        if snapshot.enabled && snapshot.settled {
             Ok(())
         } else {
             Err(APPLE_APP_BRIDGE_DISABLED.to_string())
@@ -126,12 +304,13 @@ impl AppleAppBridgeGate {
 
     fn read_lease(&self) -> Result<AppleAppBridgeReadLease, String> {
         let state = self.lock_state();
-        if !state.enabled {
+        if !state.enabled || state.pending_authority.is_some() || state.authority_blocked {
             return Err(APPLE_APP_BRIDGE_DISABLED.to_string());
         }
         Ok(AppleAppBridgeReadLease {
             gate: self.clone(),
             revision: state.revision,
+            consent_epoch: state.consent_epoch,
         })
     }
 
@@ -145,7 +324,12 @@ impl AppleAppBridgeGate {
 impl AppleAppBridgeReadLease {
     pub(crate) fn ensure_current(&self) -> Result<(), String> {
         let state = self.gate.lock_state();
-        if state.enabled && state.revision == self.revision {
+        if state.enabled
+            && state.pending_authority.is_none()
+            && !state.authority_blocked
+            && state.revision == self.revision
+            && state.consent_epoch == self.consent_epoch
+        {
             Ok(())
         } else {
             Err(APPLE_APP_BRIDGE_DISABLED.to_string())
@@ -153,13 +337,29 @@ impl AppleAppBridgeReadLease {
     }
 }
 
+fn next_apple_consent_epoch(current: u64) -> Result<u64, String> {
+    current
+        .checked_add(1)
+        .filter(|next| *next < u64::MAX)
+        .ok_or_else(|| "Apple consent epoch is exhausted.".to_string())
+}
+
+fn apple_consent_epoch_exhausted(epoch: u64) -> bool {
+    epoch >= u64::MAX - 1
+}
+
 #[tauri::command]
 pub fn set_apple_app_bridge_enabled(
     gate: tauri::State<'_, AppleAppBridgeGate>,
+    context_capsules: tauri::State<'_, ContextCapsuleService>,
     enabled: bool,
     revision: u64,
-) -> AppleAppBridgeGateUpdate {
-    gate.set_enabled(enabled, revision)
+) -> Result<AppleAppBridgeGateUpdate, String> {
+    gate.set_enabled_with_consent_epoch(enabled, revision, |expected, desired| {
+        context_capsules
+            .store_apple_consent_authority(expected, desired)
+            .map_err(|_| "Could not persist the Apple consent authority.".to_string())
+    })
 }
 
 #[tauri::command]
@@ -406,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn apple_app_bridge_gate_ignores_out_of_order_updates() {
+    fn apple_app_bridge_gate_preserves_newer_transport_state_for_out_of_order_updates() {
         let gate = AppleAppBridgeGate::default();
 
         let enabled = gate.set_enabled(true, 20);
@@ -417,6 +617,7 @@ mod tests {
         assert_eq!(stale_off.effective_revision, 20);
         assert!(stale_off.enabled);
         assert!(gate.is_enabled());
+        assert_eq!(gate.permission_snapshot().consent_epoch, 1);
     }
 
     #[test]
@@ -433,5 +634,228 @@ mod tests {
 
         assert_eq!(result, Err(APPLE_APP_BRIDGE_DISABLED.to_string()));
         assert!(gate.is_enabled());
+    }
+
+    #[test]
+    fn permission_snapshot_preserves_the_off_on_generation_change() {
+        let gate = AppleAppBridgeGate::default();
+        gate.set_enabled(true, 7);
+        let before = gate.permission_snapshot();
+
+        gate.set_enabled(false, 8);
+        gate.set_enabled(true, 9);
+        let after = gate.permission_snapshot();
+
+        assert_eq!(
+            before,
+            AppleAppBridgeGateSnapshot {
+                enabled: true,
+                revision: 7,
+                consent_epoch: 0,
+                durable_enabled: true,
+                settled: true,
+            },
+        );
+        assert_eq!(
+            after,
+            AppleAppBridgeGateSnapshot {
+                enabled: true,
+                revision: 9,
+                consent_epoch: 1,
+                durable_enabled: true,
+                settled: true,
+            },
+        );
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn duplicate_and_out_of_order_off_updates_advance_consent_once() {
+        let gate = AppleAppBridgeGate::default();
+        let persisted = Mutex::new(Vec::new());
+        gate.set_enabled_with_consent_epoch(true, 10, |expected, desired| {
+            persisted.lock().unwrap().push((expected, desired));
+            Ok(())
+        })
+        .unwrap();
+        gate.set_enabled_with_consent_epoch(false, 11, |expected, desired| {
+            persisted.lock().unwrap().push((expected, desired));
+            Ok(())
+        })
+        .unwrap();
+        gate.set_enabled_with_consent_epoch(false, 12, |expected, desired| {
+            persisted.lock().unwrap().push((expected, desired));
+            Ok(())
+        })
+        .unwrap();
+        gate.set_enabled_with_consent_epoch(false, 9, |expected, desired| {
+            persisted.lock().unwrap().push((expected, desired));
+            Ok(())
+        })
+        .unwrap();
+
+        let snapshot = gate.permission_snapshot();
+        assert_eq!(snapshot.consent_epoch, 1);
+        assert!(!snapshot.enabled);
+        assert_eq!(
+            persisted
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(expected, desired)| expected.1 && !desired.1)
+                .count(),
+            1,
+        );
+    }
+
+    #[test]
+    fn late_off_advances_epoch_without_overwriting_a_newer_on() {
+        let gate = AppleAppBridgeGate::default();
+        gate.set_enabled(true, 100);
+        gate.set_enabled(true, 102);
+        let persisted = Mutex::new(Vec::new());
+
+        let late_off = gate
+            .set_enabled_with_consent_epoch(false, 101, |expected, desired| {
+                persisted.lock().unwrap().push((expected, desired));
+                Ok(())
+            })
+            .unwrap();
+        assert!(!late_off.accepted);
+        assert!(late_off.enabled);
+        assert_eq!(late_off.effective_revision, 102);
+        assert_eq!(gate.permission_snapshot().consent_epoch, 1);
+        assert_eq!(
+            persisted.lock().unwrap().as_slice(),
+            &[((0, true), (1, true))],
+        );
+
+        gate.set_enabled_with_consent_epoch(false, 101, |_, _| {
+            panic!("duplicate late OFF must not advance the epoch twice")
+        })
+        .unwrap();
+        assert_eq!(gate.permission_snapshot().consent_epoch, 1);
+    }
+
+    #[test]
+    fn late_off_invalidates_an_in_flight_read_even_when_newer_on_remains_effective() {
+        let gate = AppleAppBridgeGate::default();
+        gate.set_enabled(true, 100);
+        gate.set_enabled(true, 102);
+        let gate_during_read = gate.clone();
+
+        let result = gate.with_read(|| {
+            let late_off = gate_during_read.set_enabled(false, 101);
+            assert!(!late_off.accepted);
+            assert!(late_off.enabled);
+            Ok::<_, String>("stale private provider result")
+        });
+
+        assert_eq!(result, Err(APPLE_APP_BRIDGE_DISABLED.to_string()));
+        let snapshot = gate.permission_snapshot();
+        assert!(snapshot.enabled);
+        assert_eq!(snapshot.revision, 102);
+        assert_eq!(snapshot.consent_epoch, 1);
+    }
+
+    #[test]
+    fn failed_late_off_is_repaired_by_the_next_serialized_on() {
+        let gate = AppleAppBridgeGate::default();
+        gate.set_enabled(true, 100);
+        gate.set_enabled(true, 102);
+
+        let failed = gate.set_enabled_with_consent_epoch(false, 101, |_, _| {
+            Err("synthetic persistence failure".to_string())
+        });
+        assert!(failed.is_err());
+        let unsettled = gate.permission_snapshot();
+        assert!(!unsettled.enabled);
+        assert!(!unsettled.settled);
+        assert_eq!(unsettled.revision, 102);
+        assert_eq!(unsettled.consent_epoch, 0);
+
+        let repaired = Mutex::new(Vec::new());
+        let update = gate
+            .set_enabled_with_consent_epoch(true, 103, |expected, desired| {
+                repaired.lock().unwrap().push((expected, desired));
+                Ok(())
+            })
+            .unwrap();
+        assert!(update.accepted);
+        assert!(update.enabled);
+        let settled = gate.permission_snapshot();
+        assert!(settled.enabled);
+        assert!(settled.settled);
+        assert_eq!(settled.revision, 103);
+        assert_eq!(settled.consent_epoch, 1);
+        assert_eq!(
+            repaired.lock().unwrap().as_slice(),
+            &[((0, true), (1, true))],
+        );
+    }
+
+    #[test]
+    fn exhausted_epoch_and_revision_history_fail_closed() {
+        let exhausted_epoch =
+            AppleAppBridgeGate::with_consent_authority(u64::MAX - 1, true);
+        let epoch_result = exhausted_epoch.set_enabled_with_consent_epoch(true, 1, |_, _| {
+            panic!("an exhausted authority must not be persisted")
+        });
+        assert!(epoch_result.is_err());
+        let epoch_snapshot = exhausted_epoch.permission_snapshot();
+        assert!(!epoch_snapshot.enabled);
+        assert!(!epoch_snapshot.settled);
+
+        let exhausted_history = AppleAppBridgeGate::default();
+        exhausted_history.set_enabled(true, 1);
+        {
+            let mut state = exhausted_history.lock_state();
+            state.seen_off_revisions.extend(0..MAX_TRACKED_OFF_REVISIONS as u64);
+        }
+        let history_result = exhausted_history.set_enabled_with_consent_epoch(
+            false,
+            MAX_TRACKED_OFF_REVISIONS as u64,
+            |_, _| panic!("an exhausted revision history must not be persisted"),
+        );
+        assert!(history_result.is_err());
+        let history_snapshot = exhausted_history.permission_snapshot();
+        assert!(!history_snapshot.enabled);
+        assert!(!history_snapshot.settled);
+        assert!(exhausted_history.ensure_read_enabled().is_err());
+    }
+
+    #[test]
+    fn failed_epoch_persistence_keeps_gate_off_until_repaired() {
+        let gate = AppleAppBridgeGate::default();
+        gate.set_enabled(true, 1);
+
+        let failed = gate.set_enabled_with_consent_epoch(false, 2, |_, _| {
+            Err("synthetic persistence failure".to_string())
+        });
+        assert!(failed.is_err());
+        let unsettled = gate.permission_snapshot();
+        assert!(!unsettled.enabled);
+        assert!(!unsettled.settled);
+        assert!(gate.ensure_read_enabled().is_err());
+
+        let reenable_while_unrepaired = gate.set_enabled_with_consent_epoch(true, 3, |_, _| {
+            Err("synthetic persistence failure".to_string())
+        });
+        assert!(reenable_while_unrepaired.is_err());
+        assert!(!gate.permission_snapshot().enabled);
+
+        let repaired = Mutex::new(Vec::new());
+        let result = gate
+            .set_enabled_with_consent_epoch(true, 4, |expected, desired| {
+                repaired.lock().unwrap().push((expected, desired));
+                Ok(())
+            })
+            .unwrap();
+        assert!(result.enabled);
+        let settled = gate.permission_snapshot();
+        assert!(settled.enabled);
+        assert!(settled.settled);
+        assert_eq!(settled.consent_epoch, 1);
+        assert_eq!(repaired.lock().unwrap().len(), 2);
     }
 }

@@ -93,6 +93,13 @@ pub struct ContextdService {
     watcher_manager: fs_events::WatcherManager,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct SourcePermissionSnapshot {
+    pub source: SourceRecord,
+    pub effective_level: PermissionLevel,
+    pub active_grants: Vec<PermissionGrantRecord>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderSourceRegistration {
@@ -142,6 +149,29 @@ impl ContextdService {
     pub fn list_sources(&self) -> ContextdResult<Vec<SourceWithGrantLevel>> {
         let index = self.index()?;
         source_registry::list_sources_with_grants(index.connection())
+    }
+
+    pub(crate) fn permission_snapshot(&self) -> ContextdResult<Vec<SourcePermissionSnapshot>> {
+        let index = self.index()?;
+        let sources = source_registry::list_sources_with_grants(index.connection())?;
+        sources
+            .into_iter()
+            .map(|source| {
+                let mut active_grants = permission_ledger::list_grants(
+                    index.connection(),
+                    &source.source.id,
+                )?
+                .into_iter()
+                .filter(|grant| grant.revoked_at.is_none())
+                .collect::<Vec<_>>();
+                active_grants.sort_by(|left, right| left.id.cmp(&right.id));
+                Ok(SourcePermissionSnapshot {
+                    source: source.source,
+                    effective_level: source.effective_level,
+                    active_grants,
+                })
+            })
+            .collect()
     }
 
     pub fn readiness_map(&self) -> ContextdResult<ReadinessMap> {
@@ -521,6 +551,10 @@ pub(crate) fn new_id(prefix: &str) -> String {
 }
 
 pub fn default_context_db_path() -> PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(root) = std::env::var_os("ADAPTIVE_SURFACE_TEST_DATA_DIR") {
+        return PathBuf::from(root).join("context.db");
+    }
     std::env::var("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir())

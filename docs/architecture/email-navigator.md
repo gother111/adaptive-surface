@@ -11,6 +11,19 @@ from drafting, sending, filing, or deleting mail.
   counts. Every discovered message must reach exactly one terminal bucket.
 - Inbox, Junk, and Trash are requested explicitly. Recoverable Junk and Trash
   messages always remain visible in the dedicated recovery lane.
+- Mailbox roles are recognized only from exact normalized terminal folder
+  aliases, including common English and Swedish names. A custom folder whose
+  name merely contains `Junk`, `Trash`, or `Inbox` is never widened into scope.
+- Daily command-center requests use an exact machine-local
+  `[midnight, next midnight)` interval, including daylight-saving transitions,
+  and request all configured accounts. Account-by-role coverage distinguishes a
+  present empty folder from a role that Mail did not expose.
+- Opaque account IDs derive from the non-path authority of the local Mailbox URL.
+  Conversation IDs provide the thread key when the schema supports them, and
+  `global_message_id` provides exact-copy grouping. Degraded fallbacks are
+  explicit. Raw account locators never enter the frontend contract.
+- Exact copies remain separate physical messages in folder and total counts,
+  even when the presentation groups them for comprehension.
 - Missing bodies, provider failures, conflicting evidence, and invalid model
   output fail into `Unsure`; they are never silently deprioritized.
 - The dashboard shows evidence references and says `not calibrated` until a
@@ -29,19 +42,45 @@ from drafting, sending, filing, or deleting mail.
    mode and maps current `messages.ROWID` values to local `.emlx` and
    `.partial.emlx` files. Both file forms use the same MIME-safe decoder.
 4. `mail-parser` decodes RFC 5322 and MIME bodies locally. Attachments are not
-   analyzed in this version and are counted as not analyzed when that metadata
-   becomes available.
+   analyzed in this version. Raw `.emlx` reads are capped at 8 MiB before MIME
+   parsing, and the frontend retains at most 2,000,000 body characters across a
+   scan. Later bodies become explicitly unavailable and later pages switch to
+   metadata-only reads after that budget is exhausted.
 5. Deterministic safety gates protect unavailable bodies, recovery mailboxes,
    and explicit high-risk requests before any model output is considered.
-6. A local Ollama generation model may assess bounded batches under the closed
+6. In detailed mode, a local Ollama generation model may assess bounded batches under the closed
    `seemless.email_assessment_output.v1` schema. Invalid batches are retried one
    item at a time; remaining invalid results fall back to deterministic `Unsure`.
-7. The typed `seemless.email_dashboard.v1` validator rejects incomplete
-   accounting, duplicate thread assignments, or broken evidence references.
+7. In daily command-center mode, deterministic categorization renders after the
+   complete native scan. At most one unresolved thread then receives one
+   isolated, non-streaming review using the exact `qwen3.5:27b` tag. Rust
+   requires loopback Ollama, a 45-second request ceiling, exactly one input
+   thread, exactly one category/outcome assignment, an allowlisted personal
+   category ID, and evidence references owned by that thread. The model cannot
+   emit themes, labels, suggested actions, dates, counts, priority, coverage,
+   permissions, mailbox actions, or layout. Other unresolved threads remain
+   visibly deterministic; invalid or unavailable output leaves the complete
+   deterministic command center intact.
+8. The typed `seemless.email_dashboard.v1` validator rejects incomplete
+   accounting, duplicate thread assignments, broken evidence references,
+   widened account/folder/date scope, or a model-created action candidate.
 
-Raw subject, sender, body, and evidence text exist only in the live in-memory
-surface. `rawAppleContentPersisted` is always false, and the dashboard provenance
-declares `writesToMailbox=false`. No cloud subscription receives Mail content.
+Adaptive Surface retains raw subject, sender, body, and evidence text only in
+the live in-memory surface. The Debug HUD replaces Apple Mail surface content
+with accounting-only summaries, and this flow does not create a temporary
+categorization file. `rawAppleContentPersisted=false` attests only that Adaptive
+Surface does not persist that raw content; it does not attest the behavior of a
+model recipient. Dashboard provenance separately declares
+`writesToMailbox=false`.
+
+Enabling the Apple app bridge authorizes bounded Mail excerpts to be sent to the
+user-configured loopback Ollama listener for local classification. Mail-content
+model calls fail closed when `ADAPTIVE_SURFACE_OLLAMA_BASE_URL` is not loopback,
+bypass proxies, and do not follow redirects. Those controls constrain network
+location but cannot authenticate the process listening on that endpoint or
+attest whether it logs or persists received content. The configured listener is
+therefore an explicit trusted local data recipient, not a persistence-proof
+boundary.
 
 ## Metadata keyword search
 
@@ -115,13 +154,26 @@ visible as `Needs review`.
 
 The surface distinguishes confirmed matches, honest zero, incomplete scan,
 model unavailable, partial model output, and ambiguous evidence. A zero is shown
-only after complete native coverage and no unresolved classifications. Raw Mail
-content stays in memory, is sent only to Ollama on localhost, is not persisted,
-and is never used to authorize a Mail mutation.
+only after complete native coverage and no unresolved classifications. Adaptive
+Surface keeps raw Mail content in process memory and never uses it to authorize
+a Mail mutation. Bounded excerpts may be sent to the configured trusted
+loopback Ollama recipient; the app cannot authenticate that listener or verify
+its persistence behavior.
 
 ## Presentation
 
-The renderer always exposes six stable lanes:
+Natural requests such as `What happened in today's mail?`, `Give me a visual
+recap of today's email`, and Swedish equivalents default to a compact command
+center. It shows authoritative received/Inbox/Junk/Trash/account totals, no more
+than six primary review groups, personal project and life lanes, detected
+outcome types, exact-copy grouping, and a visible coverage/read-only footer.
+The isolated Qwen review may refine only one unresolved thread's allowlisted
+personal lane and closed outcome. Themes and primary-action membership, order,
+labels, and suggested review steps are app-owned. Folder totals, percentages,
+and coverage are always derived from the validated native contract. A partial
+review is disclosed rather than described as whole-dashboard model synthesis.
+
+Detailed or evidence/audit wording selects the six stable lanes:
 
 1. Needs attention now
 2. Awaiting or tracking
@@ -133,6 +185,64 @@ The renderer always exposes six stable lanes:
 The coverage strip and all six lanes remain visible even when empty. Selecting a
 thread reveals its facts, inferences, uncertainty, suggested human review step,
 and read-only boundary.
+
+The native daily scan continues through cursor completion. A defensive ceiling
+of 10,000 physical messages never produces a false complete state: any remainder
+is explicitly excluded and the surface becomes `complete_with_gaps`. Qwen never
+receives a multi-thread batch; all messages retain deterministic accounting.
+
+This contract supports the exact current local calendar day only. Absolute
+dates, yesterday, partial-day ranges, single-message wording, and unsupported
+future/month windows fail closed instead of being silently rewritten to today
+or a rolling 24-hour scan.
+
+### Explicit action-group comparison
+
+A narrow explicit request such as `Compare the Mail action groups` changes the
+dominant operation from orienting to comparing. The authority must come from
+the user's original words; a model semantic hint may choose command-center or
+detailed presentation but cannot invent comparison mode. Ordinary recap and
+triage requests therefore remain the command center described above.
+
+The comparison producer attaches `surfaceCompilerMetadata` only when the
+deterministic command center proves complete exact-day, all-account Inbox,
+Junk, and Trash coverage with no unavailable, failed, excluded, or degraded
+roles. It also requires two to six groups, exactly one complete stable thread
+identity per group, app-owned safe labels and review steps, and available
+evidence owned by that thread. Every discovered message ID must be nonblank,
+uniquely owned by one dashboard thread, and represented exactly once. Any
+missing fact or invalid domain contract causes the producer to abstain; the
+compiled matrix is never shown on partial or untrusted data.
+
+The comparison uses opaque, rank-independent semantic IDs and dashboard-scoped
+spoken aliases so repeated categories remain distinguishable without exposing
+a long machine token. Columns
+remain in stable semantic order while the app-owned attention rank records
+priority, recency, and stable-identity ordering. Attention rank is the only
+weighted criterion. Priority, latest receipt time, message count, unread count,
+and mailbox are informational so they explain the rank without silently
+becoming a second recommendation policy. The typed read-only objective declares
+no planned actions and requires exact policy, scan, and per-alternative source
+bindings before the compiler can select the matrix. If more than six actionable
+candidates exist, the matrix covers the six primary groups and the context
+explicitly counts the remainder available in the full evidence view.
+
+Compiler metadata excludes subjects, senders, excerpts, account IDs, thread
+IDs, and evidence IDs. V1 provenance appears at criterion and alternative
+headers, not at individual cells. A compact adjacent context block keeps date
+and scope, coverage, snapshot freshness, synthesis status, and the read-only
+guarantee visible. Alternative headers use native radio semantics for a single
+operable selection. The presentation-only `Inspect review candidates` action
+carries that selection, or the recommendation when none is selected, into the
+full read-only Email Dashboard evidence path, where every thread remains
+available in its stable lane, without declaring a capability or an approval.
+This comparison path does not send, move, delete, mark, or edit Mail. Its
+inspection variant also suppresses assessment-correction controls and skips
+loading or persisting local correction records. The ordinary detailed dashboard
+continues to support instance-only corrections outside comparison inspection.
+When a matrix selection changes while inspection is open, the spoken alias and
+evidence thread switch together through a stable alternative key; the user can
+then continue inspecting any other visible thread.
 
 ## Evaluation and promotion
 
@@ -173,3 +283,6 @@ npm run eval:email-assessment -- --model <candidate-tag>
 Native acceptance additionally requires a read-only scan through the development
 app with visible coverage for Inbox, Junk, and Trash. Do not use the installed
 app or replace `/Applications/Adaptive Surface.app` for this verification.
+The explicit comparison producer is covered by browser-path integration tests,
+but its live Apple Mail matrix still requires this protected native acceptance
+step before release.

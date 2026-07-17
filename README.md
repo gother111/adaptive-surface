@@ -23,15 +23,34 @@ tldraw.
   only-if-running AppleScript fallback, and "send" hand-back that opens a
   pre-filled draft in Apple Mail (nothing is ever sent by the app).
 - Zustand store wired to live runtime-event projection and catch-up.
+- Deterministic cognitive surface compiler with eight stable grammars, a
+  1-1-4-1 goal/operation/support/action policy, four disclosure tiers, typed
+  representation selection, stable morph anchors, delta summaries, explicit
+  Focus/Standard/Dense modes, and a structural Surface Complexity Index.
+- Context Capsules with exact same-launch workspace restoration plus encrypted
+  cross-launch orientation. Durable capsules use authenticated encryption and
+  a Keychain-backed app key, retain at most eight records for seven days, and
+  expose only private headers before explicit selection. They keep closed task
+  metadata, not render props, transcripts, message bodies, recipients, or
+  paths. Cross-launch recovery requires an explicit source refresh before live
+  details are trusted.
 - Rust control-plane service for finalized objective increments, durable
   accepted-run responses, dependency-aware task scheduling, runtime events,
   SQLite-backed request/session recovery, and the migrated read-only
   inbox-triage slice.
 - Trust-first email navigator with fixed-snapshot Inbox, Junk, and Trash
-  accounting, local MIME body decoding, deterministic safety gates, guarded
-  Ollama assessment, evidence-backed six-lane dashboard output, and reversible
-  instance-only corrections. Raw Mail content stays in memory and Mail remains
-  unchanged.
+  accounting across every configured account, local MIME body decoding,
+  deterministic safety gates, guarded Ollama assessment, and reversible
+  instance-only corrections. Natural daily-recap requests render a compact
+  command center, then permit one isolated unresolved thread to receive a
+  closed category/outcome assignment from loopback `qwen3.5:27b`. Themes,
+  actions, counts, and coverage remain app-owned. An explicit request to compare
+  Mail action groups can compile complete, privacy-bounded command-center facts
+  into a stable read-only comparison matrix; ordinary triage remains unchanged.
+  The detailed six-lane evidence view remains available. Adaptive Surface keeps
+  raw Mail content in process memory and does not create a categorization file,
+  while bounded excerpts may be sent to the configured trusted loopback Ollama
+  recipient. Mail remains unchanged.
 - Rust `run_applescript` command placeholder for future approval-gated macOS
   automation.
 - Dark-first Tailwind v4 token system compatible with shadcn/ui conventions.
@@ -127,10 +146,9 @@ recording script live under `docs/build-week/`.
 
 ## Set up local intelligence (Ollama)
 
-Adaptive Surface is local-first: all model calls go to an Ollama server on
-this Mac. Every flow degrades gracefully to deterministic templates when
-Ollama is not running, but drafting and intent refinement are much better
-with it.
+Adaptive Surface is local-first: model calls go to the configured Ollama
+server. Every flow degrades gracefully to deterministic templates when Ollama
+is not running, but drafting and intent refinement are much better with it.
 
 ```bash
 brew install ollama        # or download from https://ollama.com
@@ -144,6 +162,12 @@ drafting selector. Embeddings-only models remain available to semantic search
 but are never used as chat models. Override the
 server address with `ADAPTIVE_SURFACE_OLLAMA_BASE_URL` if it is not on
 `http://127.0.0.1:11434`.
+
+Mail-content calls are stricter than general routing and drafting: the endpoint
+must be loopback, the HTTP client bypasses proxies, and redirects are rejected.
+These controls constrain network location but do not authenticate the process
+listening on that port or prove what it does with received content. Treat the
+configured loopback Ollama listener as a trusted local data recipient.
 
 ### Choose a local-intelligence preset
 
@@ -211,18 +235,28 @@ See `docs/architecture/email-navigator.md` for the inbox coverage contract,
 privacy boundary, local-model promotion gates, and native verification path.
 The promoted inbox-only specialist is
 `seemless-email-assessor:qwen3-4b-alignment-bf16`; it does not replace the
-general router or the 27B drafting model.
+general router or the 27B drafting model. Daily Mail command-center synthesis
+uses the exact general tag `qwen3.5:27b` under a separate closed contract; it
+can classify at most one isolated unresolved thread and cannot set copy, themes,
+actions, counts, scope, coverage, priority, or layout.
 
 Local and Apple context previews are explicit user actions. Opening Settings
 does not scan configured folders. Apple previews additionally require the
 `Apple app bridge` toggle; disabling it clears Apple-derived cached context and
 prevents that context from reaching local generation. Native authorization is
-revision ordered and fail-closed until the newest renderer request is
-acknowledged. An ordinary local email draft has no default Apple context even
+revision ordered, renderer-serialized, retried, and fail-closed until the newest
+request is acknowledged. Apple-derived durable capsules also bind a
+native-owned consent epoch, so an acknowledged off/on cycle invalidates older
+saved continuity without breaking an unchanged app restart. An ordinary local
+email draft has no default Apple context even
 when the bridge is enabled; reply, summary, or explicit supporting-context work
 must request that access. New Apple Mail control-plane persistence stores only
 allowlisted counts and provenance. Existing pre-hardening SQLite rows are not
 deleted or migrated, but are scrubbed before snapshot or catch-up replay.
+Enabling the bridge also authorizes bounded Mail excerpts to be sent to the
+user-configured loopback Ollama listener for local classification. Adaptive
+Surface does not persist those excerpts itself, but it cannot authenticate that
+listener or attest whether the receiving process persists them.
 
 ## Run in development
 

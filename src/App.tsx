@@ -7,6 +7,7 @@ import { MotionProvider } from "@/components/motion/MotionProvider";
 import { FloatingMicButton } from "@/components/voice/FloatingMicButton";
 import { contextGetReadinessMap } from "@/context-fabric/fabric-api";
 import { reconcileUnindexedSources } from "@/context-fabric/index-reconcile";
+import { ContextCapsulePersistenceProvider } from "@/context-capsules/tauri-lifecycle";
 import {
   readContextOnboardingDismissed,
   shouldShowContextOnboarding,
@@ -15,9 +16,15 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { GazeProviderRoot } from "@/gaze/react/GazeContext";
 import { useDebugShortcut } from "@/hooks/useDebugShortcut";
 import { useGlobalShortcut } from "@/hooks/useGlobalShortcut";
-import { setAppleAppBridgeEnabled } from "@/lib/context-api";
+import {
+  isAppleAppBridgeGateSynchronized,
+  setAppleAppBridgeEnabled,
+} from "@/lib/context-api";
 import { isTauriRuntime } from "@/lib/tauri";
-import { isProjectCatchUpJudgeMode } from "@/project-catchup/judge-workspace";
+import {
+  isProjectCatchUpJudgeMode,
+  resolveProjectCatchUpJudgeDirection,
+} from "@/project-catchup/judge-workspace";
 import { PerceptionProviderRoot } from "@/perception/react/PerceptionContext";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 import { ThemePreferenceProvider, useThemePreference } from "@/surface-system/theme";
@@ -28,6 +35,7 @@ export function App() {
   useGlobalShortcut(!judgeMode);
   useDebugShortcut(!judgeMode);
   useAppleAppBridgeGateSync();
+  useJudgeDocumentDirection(judgeMode);
 
   return (
     <ThemePreferenceProvider>
@@ -38,6 +46,26 @@ export function App() {
   );
 }
 
+function useJudgeDocumentDirection(enabled: boolean) {
+  useLayoutEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
+    const root = document.documentElement;
+    const previousDirection = root.getAttribute("dir");
+    root.setAttribute("dir", resolveProjectCatchUpJudgeDirection());
+
+    return () => {
+      if (previousDirection === null) {
+        root.removeAttribute("dir");
+      } else {
+        root.setAttribute("dir", previousDirection);
+      }
+    };
+  }, [enabled]);
+}
+
 function useAppleAppBridgeGateSync() {
   const appleAppBridgeEnabled = useSurfaceStore((state) => state.settings.appleScriptEnabled);
 
@@ -46,11 +74,37 @@ function useAppleAppBridgeGateSync() {
       return;
     }
 
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    const retryDelaysMs = [250, 1_000, 3_000, 10_000] as const;
+
     // The native read gate starts off on every process launch. The context API
     // fails closed synchronously here, before paint, then waits for the native
     // revision acknowledgement. This changes no macOS permission and performs
-    // no Apple data read.
-    void setAppleAppBridgeEnabled(appleAppBridgeEnabled).catch(() => undefined);
+    // no Apple data read. Failed acknowledgements remain visible in Settings
+    // and retry while this desired state is current; renderer reads and durable
+    // recovery stay blocked throughout the unsettled interval.
+    const synchronize = async () => {
+      try {
+        const status = await setAppleAppBridgeEnabled(appleAppBridgeEnabled);
+        if (cancelled || isAppleAppBridgeGateSynchronized(appleAppBridgeEnabled, status)) {
+          return;
+        }
+      } catch {
+        if (cancelled) return;
+      }
+
+      const delay = retryDelaysMs[Math.min(attempt, retryDelaysMs.length - 1)];
+      attempt += 1;
+      retryTimer = setTimeout(() => void synchronize(), delay);
+    };
+
+    void synchronize();
+    return () => {
+      cancelled = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+    };
   }, [appleAppBridgeEnabled]);
 }
 
@@ -65,15 +119,17 @@ function AppContent({ judgeMode }: { judgeMode: boolean }) {
         {judgeMode ? (
           <AppShell judgeMode />
         ) : (
-          <PerceptionProviderRoot>
-            <GazeProviderRoot>
-              <VoiceController />
-              <AppShell />
-              <CommandPalette />
-              <DebugHUD />
-              <FloatingMicButton />
-            </GazeProviderRoot>
-          </PerceptionProviderRoot>
+          <ContextCapsulePersistenceProvider>
+            <PerceptionProviderRoot>
+              <GazeProviderRoot>
+                <VoiceController />
+                <AppShell />
+                <CommandPalette />
+                <DebugHUD />
+                <FloatingMicButton />
+              </GazeProviderRoot>
+            </PerceptionProviderRoot>
+          </ContextCapsulePersistenceProvider>
         )}
         <Toaster
           theme={resolvedTheme}

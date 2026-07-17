@@ -112,6 +112,87 @@ export interface AssessEmailBatchResponseV1 {
   calibratedConfidenceAvailable: false;
 }
 
+export type DailyMailSynthesisAssessmentStatus =
+  | "assessed"
+  | "guarded"
+  | "needs_review"
+  | "unavailable";
+
+export type DailyMailSynthesisSegmentField =
+  | "subject"
+  | "sender"
+  | "assessment"
+  | "suggested_action"
+  | "evidence"
+  | "user_context";
+
+export type DailyMailSynthesisOutcome =
+  | "action_request"
+  | "interview"
+  | "lead"
+  | "rejection"
+  | "invoice"
+  | "payment"
+  | "refund"
+  | "security"
+  | "verification"
+  | "account_change"
+  | "booking"
+  | "travel"
+  | "delivery"
+  | "application_update"
+  | "receipt"
+  | "confirmation"
+  | "reference"
+  | "newsletter"
+  | "promotion"
+  | "status_update"
+  | "none"
+  | "unsure";
+
+export interface SynthesizeDailyMailRequestV1 {
+  requestId: string;
+  /** Keep the local model warm between isolated items, then release it. */
+  releaseAfter?: boolean;
+  categoryOptions: Array<{
+    categoryId: string;
+    label: string;
+    description: string;
+  }>;
+  items: Array<{
+    threadId: string;
+    authoritativeLane: EmailAssessmentLane;
+    assessmentStatus: DailyMailSynthesisAssessmentStatus;
+    actionCandidate: boolean;
+    themeCandidate: boolean;
+    segments: Array<{
+      segmentId: string;
+      field: DailyMailSynthesisSegmentField;
+      text: string;
+    }>;
+  }>;
+}
+
+export interface DailyMailSynthesisV1 {
+  threadAssignments: Array<{
+    threadId: string;
+    categoryId: string;
+    outcome: DailyMailSynthesisOutcome;
+    evidenceRefs: string[];
+  }>;
+}
+
+export interface SynthesizeDailyMailResponseV1 {
+  schema: "seemless.daily_mail_synthesis.v1";
+  requestId: string;
+  status: "used" | "unavailable" | "invalid_request" | "invalid_response";
+  provider: "ollama";
+  model: "qwen3.5:27b";
+  synthesis: DailyMailSynthesisV1 | null;
+  warnings: string[];
+  latencyMs: number;
+}
+
 export type MailTopicRelevance = "relevant" | "not_relevant" | "unsure";
 
 export type MailTopicCategory =

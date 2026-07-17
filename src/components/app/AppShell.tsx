@@ -10,6 +10,7 @@ import { getMotionPresetVariants, useJustInTimeWillChange } from "@/components/m
 import { WorkspaceStage } from "@/components/workspace/WorkspaceStage";
 import { GazeSettingsPanel } from "@/gaze/react/GazeSettingsPanel";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
+import { createVoiceDraftWorkspaceSession } from "@/workspace/voice-draft-workspace";
 
 export function AppShell({ judgeMode = false }: { judgeMode?: boolean }) {
   const [devDrawerOpen, setDevDrawerOpen] = useState(false);
@@ -22,8 +23,18 @@ export function AppShell({ judgeMode = false }: { judgeMode?: boolean }) {
   const activeSurfaceId = useSurfaceStore((state) => state.activeSurfaceId);
   const surfaces = useSurfaceStore((state) => state.surfaces);
   const draftSurface = useSurfaceStore((state) => state.draftSurface);
+  const partialTranscript = useSurfaceStore((state) => state.partialTranscript);
+  const activeIntent = useSurfaceStore((state) => state.activeIntent);
   const workspaceSession = useSurfaceStore((state) => state.workspaceSession);
-  const hasWorkspaceSurfaces = workspaceSession.surfaces.some(
+  const presentedWorkspaceSession = draftSurface && activeIntent && partialTranscript.trim()
+    ? createVoiceDraftWorkspaceSession(
+        workspaceSession,
+        draftSurface,
+        activeIntent,
+        partialTranscript,
+      )
+    : workspaceSession;
+  const hasWorkspaceSurfaces = presentedWorkspaceSession.surfaces.some(
     (surface) => surface.status !== "hidden" && surface.role !== "debug",
   );
   const showWorkspaceStage = hasWorkspaceSurfaces || activeSurfaceId === "blank";
@@ -74,7 +85,7 @@ export function AppShell({ judgeMode = false }: { judgeMode?: boolean }) {
             onAnimationStart={stageWillChange.onAnimationStart}
             onAnimationComplete={stageWillChange.onAnimationComplete}
           >
-            <WorkspaceStage session={workspaceSession} />
+            <WorkspaceStage session={presentedWorkspaceSession} />
           </m.div>
         ) : (
           <m.div

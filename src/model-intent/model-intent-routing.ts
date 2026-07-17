@@ -944,7 +944,8 @@ function isAutomaticGeneralModel(modelId: string) {
   // Specialist tags are opt-in only unless they are explicitly allowlisted by
   // a preset above. This prevents pilot, base, alignment, and rejected
   // quantization tags from silently becoming an automatic drafting fallback.
-  return !modelId.startsWith("seemless-router:");
+  return !modelId.startsWith("seemless-router:")
+    && !modelId.startsWith("seemless-email-assessor:");
 }
 
 export function isSelectableRoutingModelId(modelId: string) {

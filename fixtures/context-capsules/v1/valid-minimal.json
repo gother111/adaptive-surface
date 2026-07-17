@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "id": "capsule:launch-review",
+  "capturedAt": 1000,
+  "workspace": {
+    "sessionId": "workspace:launch-review",
+    "active": true,
+    "primarySurfaceId": "surface:comparison",
+    "currentGoal": "Choose a launch plan",
+    "mode": "reviewing",
+    "surfaces": [
+      {
+        "id": "surface:comparison",
+        "kind": "table",
+        "role": "primary",
+        "zone": "main",
+        "status": "active",
+        "createdAt": 900,
+        "updatedAt": 1000
+      }
+    ]
+  },
+  "semantic": {
+    "operation": "compare",
+    "planId": "plan:launch",
+    "presentationId": "surface:comparison",
+    "focusedSemanticId": "plan:b",
+    "selectedSemanticIds": [
+      "plan:a",
+      "plan:b"
+    ]
+  },
+  "continuity": {
+    "scopeLabels": [
+      "September launch"
+    ],
+    "filterLabels": [
+      "Approved sources only"
+    ],
+    "assumptionLabels": [
+      "Budget remains fixed"
+    ],
+    "unresolvedLabels": [
+      "Confirm revised cost"
+    ],
+    "lastCompletedAction": {
+      "id": "action:compare",
+      "label": "Compared launch plans",
+      "completedAt": 950
+    },
+    "nextIntendedAction": {
+      "id": "action:review",
+      "label": "Review the recommendation"
+    },
+    "sourceReferences": [
+      {
+        "id": "source:budget",
+        "label": "Budget record"
+      }
+    ],
+    "pendingApprovalIds": [],
+    "reversibleHistory": []
+  }
+}

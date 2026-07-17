@@ -7,12 +7,52 @@ import {
   PanelLeftClose,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useReducedMotion } from "motion/react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { HomeComposition } from "@/components/home/HomeComposition";
+import {
+  markInjectedCognitiveStudySurface,
+  type CognitiveStudyController,
+} from "@/cognitive-metrics";
+import { stableMailActionAlternativeId } from "@/email-intelligence/mail-action-ranking";
+import {
+  ContextCapsuleResumeCard,
+  sortContextCapsulesNewestFirst,
+} from "@/components/workspace/ContextCapsuleResumeCard";
+import { DurableContextCapsuleRecoveryCard } from "@/components/workspace/DurableContextCapsuleRecoveryCard";
+import { CompiledClaimSourceMatrix } from "@/components/workspace/CompiledClaimSourceMatrix";
+import { CompiledAlignedTable } from "@/components/workspace/CompiledAlignedTable";
+import { CompiledCapabilityExceptionDashboard } from "@/components/workspace/CompiledCapabilityExceptionDashboard";
+import { CompiledComparisonMatrix } from "@/components/workspace/CompiledComparisonMatrix";
+import { CompiledConsequencePreview } from "@/components/workspace/CompiledConsequencePreview";
+import { CompiledDecisionBrief } from "@/components/workspace/CompiledDecisionBrief";
+import { CompiledDependencyMap } from "@/components/workspace/CompiledDependencyMap";
+import {
+  CompiledDocumentEditor,
+  type CompiledDocumentEditorModel,
+} from "@/components/workspace/CompiledDocumentEditor";
+import { CompiledResumeSummary } from "@/components/workspace/CompiledResumeSummary";
+import { CompiledSequenceFlow } from "@/components/workspace/CompiledSequenceFlow";
+import {
+  resolveWorkspaceRepresentation,
+  type WorkspaceRepresentationContext,
+} from "@/components/workspace/workspace-representation-registry";
+import {
+  readContextResumeBrief,
+  type ContextCapsuleV1,
+  type ContextResumeBriefV1,
+} from "@/context-capsules";
+import { useContextCapsulePersistenceLifecycle } from "@/context-capsules/tauri-lifecycle";
+import {
+  CONTROL_PLANE_DEPENDENCY_SURFACE_ID,
+  readWorkflowDependencyMapV1,
+  workflowDependencyAuthorityMatches,
+  type WorkflowDependencyMapV1,
+} from "@/control-plane/workflow-dependency-map";
 import { GazeTarget } from "@/gaze/react/GazeTarget";
 import {
   isProjectCatchUpJudgeReceiptSurface,
@@ -23,8 +63,25 @@ import {
 import { isProjectCatchUpJudgeMode } from "@/project-catchup/judge-workspace";
 import { SearchWorkspace } from "@/surfaces/search/SearchWorkspace";
 import { EmailDashboardSurface } from "@/surfaces/email-dashboard/EmailDashboardSurface";
+import { MailComparisonContext } from "@/surfaces/email-dashboard/MailComparisonContext";
+import {
+  validateEmailDashboardSurfaceProps,
+  type EmailDashboardSurfacePropsV1,
+} from "@/surfaces/email-dashboard/email-dashboard-contract";
 import { WorkspaceGrid } from "@/components/workspace/WorkspaceGrid";
+import { deriveWorkspaceProgressLabel } from "@/components/workspace/workspace-continuity-progress";
+import { getSurfaceComponent } from "@/surface-engine/component-registry";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
+import { useEmailDashboardPresentationStore } from "@/stores/useEmailDashboardPresentationStore";
+import {
+  advanceSurfaceCompilerRevision,
+  adaptWorkspaceToCompilerInput,
+  compileCognitiveSurface,
+  createWorkspaceCompilerFingerprint,
+  deriveObjectiveFamiliarity,
+  type CompiledSurfacePlanV1,
+  type SurfaceCompilerRevisionState,
+} from "@/surface-compiler";
 import type {
   CalendarPanelProps,
   ChartFrameProps,
@@ -38,18 +95,348 @@ import type {
   TableFrameProps,
   WorkspaceSession,
 } from "@/workspace/types";
+import { readEditableWorkspaceEmailDraftSurface } from "@/workspace/email-draft-state";
 
 const FOUNDATION_LOADING_ROW_WIDTHS = ["78%", "100%", "64%"] as const;
 
 interface WorkspaceStageProps {
   session: WorkspaceSession;
+  /** Explicit development/test injection. The production shell omits it. */
+  cognitiveStudyController?: CognitiveStudyController;
 }
 
-export function WorkspaceStage({ session }: WorkspaceStageProps) {
+interface CompiledPlanCheckpoint {
+  workspaceGeneration: number;
+  plan: CompiledSurfacePlanV1;
+}
+
+export function WorkspaceStage({
+  session,
+  cognitiveStudyController,
+}: WorkspaceStageProps) {
+  const activeObjectiveId = useSurfaceStore((state) => state.activeObjectiveId);
+  const objectives = useSurfaceStore((state) => state.objectives);
+  const lastObjectiveRoutingDecision = useSurfaceStore(
+    (state) => state.lastObjectiveRoutingDecision,
+  );
+  const density = useSurfaceStore((state) => state.surfaceDensity);
+  const densityPreference = useSurfaceStore((state) => state.surfaceDensityPreference);
+  const setDensity = useSurfaceStore((state) => state.setSurfaceDensity);
+  const workspaceGeneration = useSurfaceStore((state) => state.workspaceGeneration);
+  const contextCapsules = useSurfaceStore((state) => state.contextCapsules);
+  const lastResumedContextCapsuleId = useSurfaceStore((state) => state.lastResumedContextCapsuleId);
+  const resumeContextCapsule = useSurfaceStore((state) => state.resumeContextCapsule);
+  const discardContextCapsule = useSurfaceStore((state) => state.discardContextCapsule);
+  const discardAllContextCapsules = useSurfaceStore((state) => state.discardAllContextCapsules);
+  const durableContext = useContextCapsulePersistenceLifecycle();
+  const rawWorkflowDependencyMap = useSurfaceStore(
+    (state) => state.controlPlane.workflowDependencyMap,
+  );
+  const controlPlaneGraphId = useSurfaceStore(
+    (state) => state.controlPlane.graphId,
+  );
+  const controlPlaneSessionId = useSurfaceStore(
+    (state) => state.controlPlane.sessionId,
+  );
+  const controlPlaneObjectiveId = useSurfaceStore(
+    (state) => state.controlPlane.objectiveId,
+  );
+  const controlPlanePlanRevision = useSurfaceStore(
+    (state) => state.controlPlane.planRevision,
+  );
+  const dependencyInspectionAuthority = useSurfaceStore(
+    (state) => state.controlPlane.dependencyInspectionAuthority,
+  );
+  const controlPlanePhase = useSurfaceStore((state) => state.controlPlane.phase);
+  const pendingApprovalCount = useSurfaceStore(
+    (state) => state.controlPlane.pendingApprovalCount,
+  );
+  const setControlPlaneDependencyInspection = useSurfaceStore(
+    (state) => state.setControlPlaneDependencyInspection,
+  );
+  const reducedMotion = useReducedMotion() === true;
+  const cognitiveStudyActive = cognitiveStudyController?.isTrialActive() === true;
+  const previousPlanRef = useRef<CompiledPlanCheckpoint | null>(null);
+  const consumedResumptionGenerationRef = useRef<number | null>(null);
+  const compilerRevisionRef = useRef<SurfaceCompilerRevisionState>({
+    workspaceGeneration: -1,
+    fingerprint: "",
+    revision: 0,
+  });
   const primarySurface = session.surfaces.find((surface) => surface.id === session.primarySurfaceId && surface.status !== "hidden");
   const hasActiveSurface = session.surfaces.some((surface) => surface.status !== "hidden" && surface.role !== "debug");
+  const workflowDependencyMap = useMemo(() => {
+    const validated = readWorkflowDependencyMapV1(rawWorkflowDependencyMap);
+    return workflowDependencyAuthorityMatches(validated, {
+      sessionId: controlPlaneSessionId ?? "",
+      objectiveId: controlPlaneObjectiveId ?? "",
+      graphId: controlPlaneGraphId,
+      planRevision: controlPlanePlanRevision,
+    })
+      ? validated
+      : null;
+  }, [
+    controlPlaneGraphId,
+    controlPlaneObjectiveId,
+    controlPlanePlanRevision,
+    controlPlaneSessionId,
+    rawWorkflowDependencyMap,
+  ]);
+  const inspectedWorkflowDependencyMap = workflowDependencyMap !== null
+    && workflowDependencyAuthorityMatches(
+      workflowDependencyMap,
+      dependencyInspectionAuthority,
+    )
+    && primarySurface?.id === CONTROL_PLANE_DEPENDENCY_SURFACE_ID
+    && primarySurface.status === "active"
+    ? workflowDependencyMap
+    : null;
+  const activeObjective = objectives.find((objective) => objective.id === activeObjectiveId) ?? null;
+  const completedActionEvidence = useMemo(() => activeObjective === null
+    ? null
+    : {
+        objectiveId: activeObjective.id,
+        actions: activeObjective.completedActions.map((action) => ({
+          id: action.id,
+          label: action.label,
+          completedAt: action.completedAt,
+        })),
+      }, [activeObjective]);
+  const objectiveFamiliarity = useMemo(
+    () => deriveObjectiveFamiliarity(activeObjective, objectives),
+    [activeObjective, objectives],
+  );
+  const resumableContextCapsules = useMemo(
+    () => sortContextCapsulesNewestFirst(contextCapsules),
+    [contextCapsules],
+  );
+  const latestCapsule = resumableContextCapsules[0] ?? null;
+  const resumedContextCapsule = useMemo(
+    () => lastResumedContextCapsuleId === null
+      ? null
+      : contextCapsules.find((capsule) => capsule.id === lastResumedContextCapsuleId) ?? null,
+    [contextCapsules, lastResumedContextCapsuleId],
+  );
+  const resumedContextBrief = useMemo(
+    () => resumedContextCapsule === null
+      ? null
+      : readContextResumeBrief(
+          session.recentContext.contextResumeBrief,
+          resumedContextCapsule,
+        ),
+    [resumedContextCapsule, session.recentContext.contextResumeBrief],
+  );
+  const compilerInterruption = resolveWorkspaceCompilerInterruption(
+    resumedContextBrief !== null,
+    workspaceGeneration,
+    consumedResumptionGenerationRef.current,
+  );
+  const compiledPlan = useMemo(() => {
+    if (!hasActiveSurface) {
+      return null;
+    }
+
+    const previousPlan = previousPlanRef.current?.workspaceGeneration === workspaceGeneration
+      ? previousPlanRef.current.plan
+      : null;
+    const fingerprint = createWorkspaceCompilerFingerprint(session, activeObjective, {
+      densityPreference,
+      familiarity: objectiveFamiliarity,
+      reducedMotion,
+      routingConfidence: lastObjectiveRoutingDecision?.confidence ?? null,
+      workflowDependencyMap: inspectedWorkflowDependencyMap,
+    });
+    const revisionState = advanceSurfaceCompilerRevision(
+      compilerRevisionRef.current,
+      workspaceGeneration,
+      fingerprint,
+    );
+    compilerRevisionRef.current = revisionState;
+    const revision = revisionState.revision;
+    if (previousPlan?.revision === revision) {
+      return previousPlan;
+    }
+    const compilerInput = adaptWorkspaceToCompilerInput(session, activeObjective, {
+      requestId: session.transcriptHistory[0]?.id ?? `request:${session.id}:${revision}`,
+      revision,
+      previousPlan,
+      requestedGrammar: inspectedWorkflowDependencyMap ? "spatialize" : null,
+      representationNeed: inspectedWorkflowDependencyMap
+        ? "understand_dependencies"
+        : null,
+      precisionRequirement: inspectedWorkflowDependencyMap ? "explanation" : null,
+      densityPreference,
+      familiarity: objectiveFamiliarity,
+      interruption: compilerInterruption,
+      reducedMotion,
+      workflowDependencyMap: inspectedWorkflowDependencyMap,
+      routingConfidence: lastObjectiveRoutingDecision?.confidence ?? null,
+    });
+    return compileCognitiveSurface(compilerInput);
+  }, [
+    activeObjective,
+    compilerInterruption,
+    densityPreference,
+    hasActiveSurface,
+    lastObjectiveRoutingDecision,
+    objectiveFamiliarity,
+    reducedMotion,
+    session,
+    inspectedWorkflowDependencyMap,
+    workspaceGeneration,
+  ]);
+
+  useEffect(() => {
+    if (compiledPlan) {
+      previousPlanRef.current = {
+        workspaceGeneration,
+        plan: compiledPlan,
+      };
+      if (compilerInterruption === "resumption") {
+        consumedResumptionGenerationRef.current = workspaceGeneration;
+      }
+    }
+  }, [compiledPlan, compilerInterruption, workspaceGeneration]);
+
+  useEffect(() => {
+    if (!cognitiveStudyActive || !cognitiveStudyController || !compiledPlan) return;
+    markInjectedCognitiveStudySurface(cognitiveStudyController);
+  }, [
+    cognitiveStudyController,
+    cognitiveStudyActive,
+    compiledPlan,
+    workspaceGeneration,
+  ]);
+
+  const continuity = compiledPlan
+    ? {
+        goal: compiledPlan.goal.label,
+        operation: compiledPlan.activeOperationLabel,
+        workflowStep: titleCase(compiledPlan.workflow.lifecycleOperation),
+        progressLabel: deriveWorkspaceProgressLabel({
+          objective: activeObjective,
+          controlPlanePhase,
+          pendingApprovalCount,
+        }),
+        latestChange: compiledPlan.delta.changed ? compiledPlan.delta.summary : null,
+        morphReason: compiledPlan.transition.stages.length > 0
+          ? compiledPlan.transition.explanation
+          : null,
+        primaryActionLabel: compiledPlan.actions.find((action) => (
+          action.role === "primary" && action.controlSurfaceId !== null
+        ))?.label ?? null,
+        changedSurfaceIds: compiledPlan.delta.changedObjectIds.filter((objectId) =>
+          session.surfaces.some((surface) => surface.id === objectId),
+        ),
+      }
+    : undefined;
 
   if (!primarySurface && !hasActiveSurface) {
+    if (latestCapsule) {
+      return (
+        <WorkspaceGrid
+          session={session}
+          density={density}
+          onDensityChange={setDensity}
+          continuity={{
+            goal: latestCapsule.workspace.currentGoal ?? "Resume preserved work",
+            operation: "Orienting to preserved context",
+            workflowStep: "Resume",
+            progressLabel: `${latestCapsule.workspace.surfaces.length} preserved surfaces`,
+            latestChange: "Context preserved in memory",
+            morphReason: null,
+            unresolvedCount: latestCapsule.continuity.unresolvedLabels.length,
+            primaryActionLabel: "Resume this context",
+          }}
+          emptyStageContent={(
+            <ContextCapsuleResumeCard
+              capsules={resumableContextCapsules}
+              onResume={(capsuleId) => {
+                resumeContextCapsule(capsuleId);
+              }}
+              onDiscard={discardContextCapsule}
+              onDiscardAll={discardAllContextCapsules}
+              durableSavePhase={durableContext.savePhase}
+            />
+          )}
+          renderSurface={(surface) => (
+            <WorkspaceSurface
+              surface={surface}
+              debugVisible={session.debugVisible}
+              primary={surface.id === session.primarySurfaceId}
+              compilerPlan={null}
+              resumedContextCapsule={null}
+              resumedContextBrief={null}
+              workflowDependencyMap={null}
+              dependencyInspectionOpen={false}
+              onDependencyInspectionChange={setControlPlaneDependencyInspection}
+            />
+          )}
+        />
+      );
+    }
+
+    if (
+      durableContext.enabled
+      && (durableContext.recovery.headers.length > 0 || durableContext.recovery.error !== null)
+    ) {
+      const recovery = durableContext.recovery;
+      return (
+        <WorkspaceGrid
+          session={session}
+          density={density}
+          onDensityChange={setDensity}
+          continuity={{
+            goal: "Review saved context",
+            operation: "Orienting to encrypted saved context",
+            workflowStep: "Resume",
+            progressLabel: recovery.error
+              ? "Recovery needs attention"
+              : `${recovery.headers.length} saved ${recovery.headers.length === 1 ? "context" : "contexts"}`,
+            latestChange: "Only saved-context availability was checked",
+            morphReason: null,
+            unresolvedCount: recovery.error ? 1 : 0,
+            primaryActionLabel: recovery.headers.length > 0 ? "Review saved context" : null,
+          }}
+          emptyStageContent={(
+            <DurableContextCapsuleRecoveryCard
+              recovery={recovery}
+              onSelect={(capsuleId) => {
+                void durableContext.selectCapsule(capsuleId);
+              }}
+              onDelete={(capsuleId) => {
+                void durableContext.deleteCapsule(capsuleId);
+              }}
+              onClear={() => {
+                void durableContext.clearCapsules();
+              }}
+              onRetry={() => {
+                const retryCapsuleId = recovery.selectedCapsuleId;
+                if (retryCapsuleId && recovery.error?.operation !== "list") {
+                  void durableContext.selectCapsule(retryCapsuleId);
+                } else {
+                  void durableContext.refreshAvailability();
+                }
+              }}
+            />
+          )}
+          renderSurface={(surface) => (
+            <WorkspaceSurface
+              surface={surface}
+              debugVisible={session.debugVisible}
+              primary={surface.id === session.primarySurfaceId}
+              compilerPlan={null}
+              resumedContextCapsule={null}
+              resumedContextBrief={null}
+              workflowDependencyMap={null}
+              dependencyInspectionOpen={false}
+              onDependencyInspectionChange={setControlPlaneDependencyInspection}
+            />
+          )}
+        />
+      );
+    }
+
     return (
       <GazeTarget
         id="surface:workspace-empty"
@@ -72,19 +459,136 @@ export function WorkspaceStage({ session }: WorkspaceStageProps) {
   return (
     <WorkspaceGrid
       session={session}
-      renderSurface={(surface) => (
+      continuity={continuity}
+      density={compiledPlan?.density ?? density}
+      onDensityChange={setDensity}
+      compilerPlan={compiledPlan}
+      completedActionEvidence={completedActionEvidence}
+      renderSurface={(surface, structurallyAcceptedCompilerPlan, structurallyAcceptedPrimary) => (
         <WorkspaceSurface
           surface={surface}
           debugVisible={session.debugVisible}
-          primary={surface.id === session.primarySurfaceId}
+          primary={structurallyAcceptedPrimary}
+          compilerPlan={structurallyAcceptedCompilerPlan}
+          resumedContextCapsule={resumedContextCapsule}
+          resumedContextBrief={resumedContextBrief}
+          workflowDependencyMap={workflowDependencyMap}
+          dependencyInspectionOpen={inspectedWorkflowDependencyMap !== null}
+          onDependencyInspectionChange={setControlPlaneDependencyInspection}
         />
       )}
     />
   );
 }
 
-function WorkspaceSurface({ surface, debugVisible, primary }: { surface: SurfaceInstance; debugVisible: boolean; primary: boolean }) {
-  const content = renderWorkspaceSurface(surface);
+export function selectResumedWorkspaceEmailDraftEditor(
+  surface: SurfaceInstance,
+  compilerPlan: CompiledSurfacePlanV1 | null,
+): CompiledDocumentEditorModel | null {
+  if (
+    compilerPlan === null
+    || compilerPlan.representation.kind !== "resume_summary"
+    || compilerPlan.cognitiveGrammar !== "orient"
+    || compilerPlan.focalObjectId !== surface.id
+    || compilerPlan.approval.required
+  ) {
+    return null;
+  }
+
+  const props = readEditableWorkspaceEmailDraftSurface(surface);
+  if (props === null) return null;
+
+  return {
+    surfaceId: surface.id,
+    planRevision: compilerPlan.revision,
+    contentRevision: props.contentRevision,
+    to: props.to,
+    subject: props.subject,
+    body: props.body,
+    tone: props.tone,
+    editedFields: [...props.editedFields],
+    statusLabel: props.statusLabel ?? null,
+    statusDetail: props.statusDetail ?? null,
+    safetyChecklist: [...(props.safetyChecklist ?? [])],
+  };
+}
+
+export function resolveWorkspaceCompilerInterruption(
+  hasResumeBrief: boolean,
+  workspaceGeneration: number,
+  consumedResumptionGeneration: number | null,
+) {
+  return hasResumeBrief && consumedResumptionGeneration !== workspaceGeneration
+    ? ("resumption" as const)
+    : null;
+}
+
+function titleCase(value: string) {
+  return value
+    .split("_")
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
+    .join(" ");
+}
+
+function WorkspaceSurface({
+  surface,
+  debugVisible,
+  primary,
+  compilerPlan,
+  resumedContextCapsule,
+  resumedContextBrief,
+  workflowDependencyMap,
+  dependencyInspectionOpen,
+  onDependencyInspectionChange,
+}: {
+  surface: SurfaceInstance;
+  debugVisible: boolean;
+  primary: boolean;
+  compilerPlan: CompiledSurfacePlanV1 | null;
+  resumedContextCapsule: ContextCapsuleV1 | null;
+  resumedContextBrief: ContextResumeBriefV1 | null;
+  workflowDependencyMap: WorkflowDependencyMapV1 | null;
+  dependencyInspectionOpen: boolean;
+  onDependencyInspectionChange: (
+    surfaceId: string,
+    inspecting: boolean,
+  ) => boolean;
+}) {
+  const content = renderWorkspaceSurfaceForPlan(surface, compilerPlan, {
+    resumedContextCapsule,
+    resumedContextBrief,
+    workflowDependencyMap: dependencyInspectionOpen
+      ? workflowDependencyMap
+      : null,
+    onCloseDependencyInspection: () => {
+      onDependencyInspectionChange(surface.id, false);
+    },
+  });
+
+  const dependencyInspectionControl = primary
+    && surface.id === CONTROL_PLANE_DEPENDENCY_SURFACE_ID
+    && workflowDependencyMap !== null
+    && !dependencyInspectionOpen
+    ? (
+        <div
+          className="surface-subpanel mb-2 flex flex-wrap items-center justify-between gap-3 px-3 py-2"
+          data-control-plane-dependency-inspection="available"
+        >
+          <p className="text-xs leading-5 surface-muted-text">
+            A validated workflow plan with {workflowDependencyMap.units.length} work units is available.
+          </p>
+          <button
+            type="button"
+            className="surface-row min-h-11 px-3 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            onClick={() => {
+              onDependencyInspectionChange(surface.id, true);
+            }}
+          >
+            Inspect workflow dependencies
+          </button>
+        </div>
+      )
+    : null;
 
   const wrappedContent = content ? (
     <GazeTarget
@@ -98,6 +602,7 @@ function WorkspaceSurface({ surface, debugVisible, primary }: { surface: Surface
         surfaceKind: surface.kind,
       }}
     >
+      {dependencyInspectionControl}
       {content}
     </GazeTarget>
   ) : null;
@@ -114,6 +619,256 @@ function WorkspaceSurface({ surface, debugVisible, primary }: { surface: Surface
       {wrappedContent}
     </div>
   );
+}
+
+export function renderWorkspaceSurfaceForPlan(
+  surface: SurfaceInstance,
+  compilerPlan: CompiledSurfacePlanV1 | null,
+  representationContext?: WorkspaceRepresentationContext,
+) {
+  const resolution = resolveWorkspaceRepresentation(
+    surface,
+    compilerPlan,
+    representationContext,
+  );
+  const representation = resolution?.selection ?? null;
+  if (representation?.rendererId === "compiled_resume_summary") {
+    const resumedDraftEditor = selectResumedWorkspaceEmailDraftEditor(
+      surface,
+      compilerPlan,
+    );
+    return (
+      <CompiledResumeSummary model={representation.model}>
+        {resumedDraftEditor
+          ? <CompiledDocumentEditor model={resumedDraftEditor} />
+          : renderWorkspaceSurface(surface)}
+      </CompiledResumeSummary>
+    );
+  }
+
+  if (representation?.rendererId === "compiled_aligned_table") {
+    return <CompiledAlignedTable model={representation.model} />;
+  }
+
+  if (representation?.rendererId === "compiled_claim_source_matrix") {
+    return <CompiledClaimSourceMatrix matrix={representation.matrix} />;
+  }
+
+  if (representation?.rendererId === "compiled_decision_brief") {
+    return <CompiledDecisionBrief model={representation.model} />;
+  }
+
+  if (representation?.rendererId === "compiled_dependency_map") {
+    return (
+      <CompiledDependencyMap
+        model={representation.model}
+        onClose={representationContext?.onCloseDependencyInspection}
+      />
+    );
+  }
+
+  if (representation?.rendererId === "compiled_consequence_preview") {
+    return <CompiledConsequencePreview model={representation.model} />;
+  }
+
+  if (representation?.rendererId === "compiled_document_editor") {
+    return <CompiledDocumentEditor model={representation.model} />;
+  }
+
+  if (representation?.rendererId === "compiled_exception_dashboard") {
+    return <CompiledCapabilityExceptionDashboard dashboard={representation.dashboard} />;
+  }
+
+  if (representation?.rendererId === "compiled_comparison_matrix") {
+    const comparisonPlan = representation.plan;
+    if (surface.kind === "email_dashboard") {
+      const dashboardValidation = validateEmailDashboardSurfaceProps(surface.props);
+      if (!dashboardValidation.ok) {
+        return renderWorkspaceSurface(surface);
+      }
+      const dashboardProps = surface.props as unknown as EmailDashboardSurfacePropsV1;
+      return <MailComparisonWorkspace surface={surface} props={dashboardProps} plan={comparisonPlan} />;
+    }
+    return <CompiledComparisonMatrix plan={comparisonPlan} />;
+  }
+
+  if (representation?.rendererId === "data_visualization") {
+    const VisualizationComponent = getSurfaceComponent(representation.componentType);
+    return (
+      <div
+        data-compiler-representation={representation.representationKind}
+        data-workspace-representation-renderer={representation.rendererId}
+      >
+        <VisualizationComponent node={representation.node} />
+      </div>
+    );
+  }
+
+  if (representation?.rendererId === "compiled_sequence_flow") {
+    return <CompiledSequenceFlow model={representation.model} />;
+  }
+
+  const fallback = renderWorkspaceSurface(surface);
+  if (resolution?.fallbackReason === null || resolution === null) {
+    return fallback;
+  }
+
+  const requestedLabel = resolution.requestedKind.replaceAll("_", " ");
+  const currentLabel = surface.kind.replaceAll("_", " ");
+  const fallbackMessage = surface.props.adapter === "voice_workspace_projection_v1"
+    ? "Voice interpretation is still forming. Showing the current draft until the final representation is ready."
+    : resolution.fallbackReason === "renderer_unavailable"
+      ? `The requested ${requestedLabel} view is not available yet. Showing the current ${currentLabel} view.`
+      : `This workspace does not provide the validated data required for the requested ${requestedLabel} view. Showing the current ${currentLabel} view.`;
+
+  return (
+    <div
+      data-compiler-representation-requested={resolution.requestedKind}
+      data-workspace-representation-rendered={resolution.renderedKind}
+      data-workspace-representation-fallback={resolution.fallbackReason}
+    >
+      <aside
+        aria-label="Representation fallback"
+        className="surface-subpanel mb-2 px-3 py-2 text-xs leading-5 surface-muted-text"
+      >
+        {fallbackMessage}
+      </aside>
+      {fallback}
+    </div>
+  );
+}
+
+function MailComparisonWorkspace({
+  surface,
+  props,
+  plan,
+}: {
+  surface: SurfaceInstance;
+  props: EmailDashboardSurfacePropsV1;
+  plan: CompiledSurfacePlanV1;
+}) {
+  const [inspectionOpen, setInspectionOpen] = useState(false);
+  const selectAlternative = useSurfaceStore((state) => state.selectMailComparisonAlternative);
+  const selectThread = useEmailDashboardPresentationStore((state) => state.selectThread);
+  const inspectionRegionId = useId();
+  const inspectionHeadingId = useId();
+  const inspectTriggerRef = useRef<HTMLButtonElement>(null);
+  const inspectionRegionRef = useRef<HTMLElement>(null);
+  const restoreInspectionTriggerFocusRef = useRef(false);
+  const explicitlySelectedAlternative = plan.comparison?.alternatives.find((alternative) => (
+    plan.selectedObjectIds.includes(alternative.id)
+  )) ?? null;
+  const inspectionAlternative = explicitlySelectedAlternative ?? plan.comparison?.alternatives.find((alternative) => (
+    alternative.id === plan.comparison?.recommendation?.objectId
+  )) ?? null;
+  const selectedThreadId = inspectionAlternative
+    ? resolveMailComparisonThreadId(props, inspectionAlternative.id)
+    : null;
+  const inspectionProps = useMemo(() => createMailComparisonInspectionProps(props), [props]);
+
+  useEffect(() => {
+    if (inspectionOpen) {
+      inspectionRegionRef.current?.focus();
+      return;
+    }
+    if (restoreInspectionTriggerFocusRef.current) {
+      restoreInspectionTriggerFocusRef.current = false;
+      inspectTriggerRef.current?.focus();
+    }
+  }, [inspectionOpen]);
+
+  const openInspection = () => {
+    restoreInspectionTriggerFocusRef.current = false;
+    if (selectedThreadId) {
+      selectThread(surface.id, selectedThreadId);
+    }
+    setInspectionOpen(true);
+  };
+
+  const closeInspection = () => {
+    restoreInspectionTriggerFocusRef.current = true;
+    setInspectionOpen(false);
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto" data-mail-comparison-workspace="true">
+      <MailComparisonContext props={props} />
+      <CompiledComparisonMatrix
+        plan={plan}
+        onSelectAlternative={selectAlternative}
+        onInspect={openInspection}
+        inspectionOpen={inspectionOpen}
+        inspectionRegionId={inspectionRegionId}
+        inspectButtonRef={inspectTriggerRef}
+      />
+      {inspectionOpen ? (
+        <section
+          ref={inspectionRegionRef}
+          id={inspectionRegionId}
+          role="region"
+          aria-labelledby={inspectionHeadingId}
+          tabIndex={-1}
+          className="surface-panel overflow-hidden focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-5 py-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                Inspection
+              </p>
+              <h2 id={inspectionHeadingId} className="mt-1 text-sm font-medium">Full read-only Mail evidence view</h2>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {inspectionAlternative
+                  ? `${explicitlySelectedAlternative ? "Selected" : "Recommended starting point"}: ${inspectionAlternative.label}`
+                  : "No comparison candidate is selected; all messages remain available below."}
+              </p>
+            </div>
+            <Button type="button" variant="outline" onClick={closeInspection}>
+              Close details
+            </Button>
+          </div>
+          <EmailDashboardSurface
+            surfaceId={surface.id}
+            props={inspectionProps}
+            allowCorrections={false}
+            selectionSync={inspectionAlternative ? {
+              key: inspectionAlternative.id,
+              threadId: selectedThreadId,
+            } : null}
+          />
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+export function resolveMailComparisonThreadId(
+  props: EmailDashboardSurfacePropsV1,
+  alternativeId: string,
+): string | null {
+  const commandCenter = props.presentation.mode === "command_center"
+    ? props.presentation.commandCenter
+    : null;
+  for (const group of commandCenter?.actionGroups ?? []) {
+    const threadId = group.threadIds[0];
+    if (threadId && stableMailActionAlternativeId(threadId) === alternativeId) {
+      return threadId;
+    }
+  }
+  return null;
+}
+
+export function createMailComparisonInspectionProps(
+  props: EmailDashboardSurfacePropsV1,
+): EmailDashboardSurfacePropsV1 {
+  const { surfaceCompilerMetadata: _metadata, ...domainProps } = props;
+  void _metadata;
+  return {
+    ...domainProps,
+    presentation: {
+      mode: "detailed",
+      commandCenter: null,
+    },
+  };
 }
 
 function renderWorkspaceSurface(surface: SurfaceInstance) {
@@ -463,9 +1218,6 @@ function FoundationPanel({
     >
       <PanelShell icon={<Sparkles className="size-4 text-primary" />} title={props.title} badge={props.status}>
         <div className="space-y-3">
-          <div aria-live="polite" aria-atomic="true" className="sr-only">
-            {props.title}: {props.status}. {props.summary}
-          </div>
           {approvalPreview ? <ProjectCatchUpJudgeApprovalCard preview={approvalPreview} /> : null}
           {!judgeMode && props.summary ? (
             <div className="surface-row p-3 text-sm leading-6 text-foreground">{props.summary}</div>
@@ -855,7 +1607,16 @@ function readEmailProps(props: Record<string, unknown>): EmailDraftSurfaceProps 
     sourceChips: Array.isArray(props.sourceChips)
       ? props.sourceChips.filter((item): item is string => typeof item === "string")
       : [],
+    approval: readEmailApproval(props.approval),
   };
+}
+
+function readEmailApproval(value: unknown): EmailDraftSurfaceProps["approval"] {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const approval = value as Record<string, unknown>;
+  return approval.actionId === "open_mail_compose" && typeof approval.previewRevision === "string"
+    ? { actionId: "open_mail_compose", previewRevision: approval.previewRevision }
+    : undefined;
 }
 
 function surfaceLabel(surface: SurfaceInstance) {

@@ -9,8 +9,16 @@ import {
   type PersonalEmailPolicy,
 } from "@/email-intelligence";
 import { loadEmailDashboardCorrections } from "@/email-intelligence/corrections";
+import type { DailyMailTriageIntentV1 } from "@/email-intelligence/daily-mail-intent";
+import { synthesizeDailyMailCommandCenter } from "@/email-intelligence/daily-mail-synthesis";
+import { withMailActionGroupComparisonMetadata } from "@/email-intelligence/mail-action-group-comparison";
+import { withDeterministicMailCommandCenter } from "@/email-intelligence/mail-command-center";
 import { scanMailPage } from "@/lib/context-api";
 import { assessEmailBatchLocal } from "@/lib/model-intent-api";
+import {
+  validateMailSearchPageContract,
+  type MailSearchScanContract,
+} from "@/local-context/mail-scan-contract";
 import {
   buildEmailDashboardSurfaceProps,
   type EmailDashboardSurfacePropsV1,
@@ -22,15 +30,20 @@ import type { LocalModelStatus } from "@/types/model-intent";
 const PAGE_SIZE = 50;
 const DEFAULT_MESSAGE_LIMIT = 180;
 const FULL_SCAN_MESSAGE_LIMIT = 1_000;
+const DAILY_SCAN_MESSAGE_LIMIT = 10_000;
+const TOTAL_MAIL_BODY_CHARACTER_BUDGET = 2_000_000;
 const MODEL_REVIEW_LIMIT = 60;
 const MODEL_BATCH_SIZE = 2;
 export const PROMOTED_EMAIL_ASSESSMENT_MODEL_ID = "seemless-email-assessor:qwen3-4b-alignment-bf16";
 
 export interface RunLocalInboxNavigatorOptions {
   utterance: string;
+  intent?: DailyMailTriageIntentV1 | null;
   model?: string | null;
   dashboardId?: string;
   revision?: number;
+  onProgress?: (props: EmailDashboardSurfacePropsV1) => void;
+  shouldContinue?: () => boolean;
 }
 
 export function selectEmailAssessmentModelId(
@@ -48,15 +61,26 @@ export function createInboxNavigatorStatusProps(
   status: "scanning" | "failed",
   utterance: string,
   error?: string,
+  intent?: DailyMailTriageIntentV1 | null,
 ): EmailDashboardSurfacePropsV1 {
   const now = Date.now();
-  return {
+  const commandCenter = intent?.presentationMode === "command_center";
+  const props: EmailDashboardSurfacePropsV1 = {
     schema: "seemless.email_dashboard.v1",
     dashboardId: `inbox-dashboard-${now}`,
     revision: 1,
     generatedAtMs: now,
     status,
-    scope: { accountIds: ["local-apple-mail"], mailboxRoles: ["inbox", "junk", "trash"], since: null, until: null },
+    scope: {
+      accountScope: intent?.accountScope ?? "all_configured",
+      accountIds: [],
+      mailboxRoles: intent?.mailboxRoles ?? ["inbox", "junk", "trash"],
+      since: intent ? new Date(intent.window.sinceReceivedAtSeconds * 1_000).toISOString() : null,
+      until: intent ? new Date(intent.window.beforeReceivedAtSeconds * 1_000).toISOString() : null,
+      untilExclusive: Boolean(intent),
+      localDate: intent?.window.localDate ?? null,
+      timeZone: intent?.window.timeZone ?? null,
+    },
     coverage: {
       discovered: 0,
       analyzed: 0,
@@ -68,7 +92,12 @@ export function createInboxNavigatorStatusProps(
       attachmentsAnalyzed: 0,
       attachmentsNotAnalyzed: 0,
       mailboxes: [],
+      accountRoles: [],
       errors: error ? [{ id: "inbox-navigator-failed", mailboxId: null, code: "navigator_failed", message: error, retryable: true }] : [],
+    },
+    presentation: {
+      mode: commandCenter ? "command_center" : "detailed",
+      commandCenter: null,
     },
     lanes: [
       ["attention_now", "Needs attention now"],
@@ -95,41 +124,103 @@ export function createInboxNavigatorStatusProps(
       writesToMailbox: false,
     },
   };
+  return commandCenter
+    ? withDeterministicMailCommandCenter(props, [], status === "scanning" ? "pending" : "unavailable", error ? [error] : [])
+    : props;
 }
 
 export async function runLocalInboxNavigator(
   options: RunLocalInboxNavigatorOptions,
 ): Promise<EmailDashboardSurfacePropsV1> {
-  const sinceReceivedAtSeconds = resolveSinceSeconds(options.utterance, Date.now());
-  const requestedRoles: MailboxRole[] = ["inbox", "junk", "trash"];
-  const limit = sinceReceivedAtSeconds === null ? FULL_SCAN_MESSAGE_LIMIT : DEFAULT_MESSAGE_LIMIT;
-  const pages: MailScanPageV1[] = [];
+  const intent = options.intent ?? null;
+  const sinceReceivedAtSeconds = intent?.window.sinceReceivedAtSeconds
+    ?? resolveSinceSeconds(options.utterance, Date.now());
+  const beforeReceivedAtSeconds = intent?.window.beforeReceivedAtSeconds ?? null;
+  const requestedRoles: MailboxRole[] = intent?.mailboxRoles ?? ["inbox", "junk", "trash"];
+  const limit = intent
+    ? DAILY_SCAN_MESSAGE_LIMIT
+    : sinceReceivedAtSeconds === null
+      ? FULL_SCAN_MESSAGE_LIMIT
+      : DEFAULT_MESSAGE_LIMIT;
+  let firstPage: MailScanPageV1 | undefined;
+  let lastPageComplete = false;
   const nativeMessages: MailScanMessageV1[] = [];
+  const seenMessageIds = new Set<string>();
+  const requestedCursorKeys = new Set<string>();
+  let scanContract: MailSearchScanContract | null = null;
   let cursor: MailScanPageV1["nextCursor"] = null;
+  let stoppedAtLimit = false;
+  let remainingBodyCharacters = TOTAL_MAIL_BODY_CHARACTER_BUDGET;
+  let bodyBudgetOmissions = 0;
 
   do {
+    if (options.shouldContinue && !options.shouldContinue()) {
+      throw new Error("mail_scan_cancelled: The read-only Mail request was revoked.");
+    }
+    if (cursor) {
+      const cursorKey = JSON.stringify(cursor);
+      if (requestedCursorKeys.has(cursorKey)) {
+        throw new Error("mail_search_pagination_stalled: The native Mail cursor repeated without progress.");
+      }
+      requestedCursorKeys.add(cursorKey);
+    }
+    const remaining = limit - nativeMessages.length;
+    if (remaining <= 0) {
+      stoppedAtLimit = true;
+      break;
+    }
+    const requestBodies = remainingBodyCharacters > 0;
     const page = await scanMailPage({
       mailboxRoles: requestedRoles,
-      pageSize: Math.min(PAGE_SIZE, limit - nativeMessages.length),
+      pageSize: Math.min(PAGE_SIZE, remaining),
       cursor,
-      includeBodies: true,
+      includeBodies: requestBodies,
       sinceReceivedAtSeconds,
+      beforeReceivedAtSeconds,
     });
-    pages.push(page);
-    nativeMessages.push(...page.messages);
+    if (options.shouldContinue && !options.shouldContinue()) {
+      throw new Error("mail_scan_cancelled: The read-only Mail request was revoked.");
+    }
+    scanContract = validateMailSearchPageContract(
+      page,
+      null,
+      requestedRoles,
+      scanContract,
+      sinceReceivedAtSeconds,
+      beforeReceivedAtSeconds,
+    );
+    const pageMessageIds = new Set<string>();
+    for (const message of page.messages) {
+      if (pageMessageIds.has(message.id) || seenMessageIds.has(message.id)) {
+        throw new Error("mail_search_pagination_stalled: The native Mail scan repeated a physical message.");
+      }
+      pageMessageIds.add(message.id);
+    }
+    pageMessageIds.forEach((messageId) => seenMessageIds.add(messageId));
+    const boundedBodies = applyMailBodyCharacterBudget(page.messages, remainingBodyCharacters);
+    remainingBodyCharacters = boundedBodies.remainingCharacters;
+    bodyBudgetOmissions += boundedBodies.omittedBodies
+      + (requestBodies ? 0 : page.messages.length);
+    firstPage ??= { ...page, messages: [] };
+    lastPageComplete = page.complete;
+    nativeMessages.push(...boundedBodies.messages);
     cursor = page.nextCursor;
-    if (page.complete || nativeMessages.length >= limit) break;
+    if (page.complete) break;
+    if (nativeMessages.length >= limit) {
+      stoppedAtLimit = true;
+      break;
+    }
   } while (cursor);
+  if (firstPage && !lastPageComplete) stoppedAtLimit = true;
 
   const messages = nativeMessages.map(toTriageMessage);
   const deterministic = buildInboxDashboard({ messages });
   const deterministicLaneByThread = new Map(
     deterministic.lanes.flatMap((lane) => lane.items.map((item) => [item.threadId, item.lane] as const)),
   );
-  const reviewCandidates = [...nativeMessages]
-    .filter((message) => shouldRequestModelAssessment(message, deterministicLaneByThread.get(message.threadId)))
-    .sort((left, right) => candidateRank(right, deterministicLaneByThread) - candidateRank(left, deterministicLaneByThread))
-    .slice(0, MODEL_REVIEW_LIMIT);
+  const reviewCandidates = intent?.presentationMode === "command_center"
+    ? []
+    : uniqueReviewCandidates(nativeMessages, deterministicLaneByThread).slice(0, MODEL_REVIEW_LIMIT);
   const assessmentResult = await assessCandidates(
     reviewCandidates,
     deterministicLaneByThread,
@@ -141,21 +232,83 @@ export async function runLocalInboxNavigator(
     assessments: assessmentResult.assessments,
     policy,
   });
-  const firstPage = pages[0];
-  const props = buildEmailDashboardSurfaceProps({
+  let props = buildEmailDashboardSurfaceProps({
     dashboard,
     messages,
     dashboardId: options.dashboardId ?? `inbox-dashboard-${firstPage?.scanId ?? Date.now()}`,
     revision: options.revision ?? 1,
     scope: {
-      accountIds: ["local-apple-mail"],
+      accountScope: intent?.accountScope ?? "all_configured",
+      accountIds: [],
       mailboxRoles: requestedRoles,
       since: sinceReceivedAtSeconds === null ? null : new Date(sinceReceivedAtSeconds * 1_000).toISOString(),
-      until: firstPage ? new Date(firstPage.upperReceivedAtSeconds * 1_000).toISOString() : null,
+      until: beforeReceivedAtSeconds !== null
+        ? new Date(beforeReceivedAtSeconds * 1_000).toISOString()
+        : firstPage
+          ? new Date(firstPage.upperReceivedAtSeconds * 1_000).toISOString()
+          : null,
+      untilExclusive: beforeReceivedAtSeconds !== null,
+      localDate: intent?.window.localDate ?? null,
+      timeZone: intent?.window.timeZone ?? null,
     },
+    presentationMode: intent?.presentationMode ?? "detailed",
   });
-  mergeNativeCoverage(props, firstPage, messages, assessmentResult.warnings, cursor != null);
+  mergeNativeCoverage(
+    props,
+    firstPage,
+    messages,
+    assessmentResult.warnings,
+    stoppedAtLimit,
+    bodyBudgetOmissions,
+  );
+  if (intent?.presentationMode === "command_center") {
+    props = withDeterministicMailCommandCenter(props, messages, "pending");
+    props = withMailActionGroupComparisonMetadata(props, intent);
+    options.onProgress?.(props);
+    props = await synthesizeDailyMailCommandCenter(props, undefined, {
+      shouldContinue: options.shouldContinue,
+    });
+    props = withMailActionGroupComparisonMetadata(props, intent);
+  }
   return props;
+}
+
+export function applyMailBodyCharacterBudget(
+  messages: MailScanMessageV1[],
+  remainingCharacters: number,
+): { messages: MailScanMessageV1[]; remainingCharacters: number; omittedBodies: number } {
+  let remaining = Math.max(0, Math.floor(remainingCharacters));
+  let omittedBodies = 0;
+  const bounded = messages.map((message) => {
+    if (message.bodyStatus !== "available" || !message.body) return message;
+    if (message.body.length <= remaining) {
+      remaining -= message.body.length;
+      return message;
+    }
+    omittedBodies += 1;
+    return {
+      ...message,
+      body: null,
+      bodyStatus: "unavailable" as const,
+      bodyErrorCode: "daily_body_budget_exceeded",
+    };
+  });
+  return { messages: bounded, remainingCharacters: remaining, omittedBodies };
+}
+
+function uniqueReviewCandidates(
+  messages: MailScanMessageV1[],
+  deterministicLaneByThread: Map<string, InboxLaneId>,
+) {
+  const seen = new Set<string>();
+  return [...messages]
+    .filter((message) => shouldRequestModelAssessment(message, deterministicLaneByThread.get(message.threadId)))
+    .sort((left, right) => candidateRank(right, deterministicLaneByThread) - candidateRank(left, deterministicLaneByThread))
+    .filter((message) => {
+      if (seen.has(message.threadId)) return false;
+      seen.add(message.threadId);
+      return true;
+    });
 }
 
 export function shouldRequestModelAssessment(
@@ -262,16 +415,21 @@ function toTriageMessage(message: MailScanMessageV1): EmailTriageMessage {
     id: message.id,
     threadId: message.threadId,
     accountId: message.accountId,
+    identityStatus: message.threadIdentityStatus === "stable" && message.accountIdentityStatus === "stable"
+      ? "complete"
+      : "degraded",
+    exactDuplicateGroupId: message.exactDuplicateGroupId ?? null,
+    mailboxId: message.mailboxId,
     mailbox: message.mailboxLabel,
     mailboxRole: message.mailboxRole,
     subject: message.subject,
     sender: message.sender,
     receivedAt: message.receivedAt ?? null,
     isRead: message.isRead,
-    preview: null,
+    preview: message.preview ?? null,
     body: message.body ?? null,
     bodyAvailable: message.bodyStatus === "available",
-    error: message.bodyStatus === "unavailable" ? message.bodyErrorCode ?? "message_body_unavailable" : null,
+    error: null,
   };
 }
 
@@ -328,18 +486,22 @@ function mergeNativeCoverage(
   messages: EmailTriageMessage[],
   modelWarnings: string[],
   stoppedAtLimit: boolean,
+  bodyBudgetOmissions: number,
 ) {
   if (!firstPage) return;
   const discovered = firstPage.coverage.discoveredInScope;
   const loaded = messages.length;
   const excluded = Math.max(0, discovered - loaded);
   props.coverage.discovered = discovered;
+  props.coverage.analyzed = messages.filter((message) => message.bodyAvailable && !message.error).length;
+  props.coverage.unavailable = messages.filter((message) => !message.bodyAvailable && !message.error).length;
+  props.coverage.failed = messages.filter((message) => Boolean(message.error)).length;
   props.coverage.explicitlyExcluded = excluded;
+  props.coverage.bodiesAnalyzed = props.coverage.analyzed;
+  props.coverage.bodiesUnavailable = props.coverage.unavailable;
   props.coverage.mailboxes = firstPage.coverage.mailboxes.map((mailbox) => {
     const loadedForMailbox = messages.filter((message) => (
-      message.accountId === mailbox.accountId
-      && message.mailbox === mailbox.mailboxLabel
-      && message.mailboxRole === mailbox.mailboxRole
+      message.mailboxId === mailbox.mailboxId
     ));
     const analyzed = loadedForMailbox.filter((message) => message.bodyAvailable && !message.error).length;
     const unavailable = loadedForMailbox.filter((message) => !message.bodyAvailable && !message.error).length;
@@ -356,6 +518,49 @@ function mergeNativeCoverage(
       failed,
     };
   });
+  props.coverage.accountRoles = firstPage.coverage.accountRoles.map((entry) => ({
+    accountId: entry.accountId,
+    role: entry.mailboxRole,
+    status: entry.status === "role_not_discovered"
+      ? "not_discovered"
+      : entry.accountIdentityStatus === "degraded"
+        ? "degraded"
+        : "present",
+    mailboxIds: entry.mailboxIds,
+    discovered: entry.discoveredInScope,
+  }));
+  props.scope.accountIds = [...new Set([
+    ...firstPage.coverage.accountRoles.map((entry) => entry.accountId),
+    ...firstPage.coverage.mailboxes.map((mailbox) => mailbox.accountId),
+  ])];
+  if (firstPage.coverage.accountRoles.some((entry) => entry.status === "role_not_discovered")) {
+    props.coverage.errors.push({
+      id: "mailbox-role-not-discovered",
+      mailboxId: null,
+      code: "mailbox_role_not_discovered",
+      message: "At least one configured Mail account did not expose one of Inbox, Junk, or Trash; the missing role remains explicit in coverage.",
+      retryable: true,
+    });
+  }
+  const capabilities = firstPage.schemaCapabilities;
+  if (!capabilities.conversationIdentityAvailable || !capabilities.exactDuplicateIdentityAvailable) {
+    props.coverage.errors.push({
+      id: "mail-schema-capability-degraded",
+      mailboxId: null,
+      code: "mail_schema_capability_degraded",
+      message: "This Mail store lacks a stable conversation or exact-copy identity capability; affected identity is marked degraded.",
+      retryable: false,
+    });
+  }
+  if (messages.some((message) => message.identityStatus === "degraded")) {
+    props.coverage.errors.push({
+      id: "mail-message-identity-degraded",
+      mailboxId: null,
+      code: "mail_message_identity_degraded",
+      message: "At least one Mail row used a degraded account or conversation identity fallback; related grouping may be incomplete.",
+      retryable: false,
+    });
+  }
   modelWarnings.forEach((message, index) => props.coverage.errors.push({
     id: `local-model-warning:${index}`,
     mailboxId: null,
@@ -363,12 +568,21 @@ function mergeNativeCoverage(
     message,
     retryable: true,
   }));
+  if (bodyBudgetOmissions > 0) {
+    props.coverage.errors.push({
+      id: "daily-mail-body-budget",
+      mailboxId: null,
+      code: "body_budget_exhausted",
+      message: `${bodyBudgetOmissions} message bodies were left unavailable after the bounded in-memory Mail body budget was reached. Headers and coverage remain accounted for.`,
+      retryable: true,
+    });
+  }
   if (stoppedAtLimit || excluded > 0) {
     props.coverage.errors.push({
       id: "scan-processing-limit",
       mailboxId: null,
       code: "processing_limit_reached",
-      message: `${excluded} messages remain explicitly outside this processing pass; ask for a full-history scan to widen the limit.`,
+      message: `${excluded} messages remain explicitly outside this processing pass because the defensive scan ceiling was reached.`,
       retryable: true,
     });
   }

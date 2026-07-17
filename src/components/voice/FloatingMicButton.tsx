@@ -20,6 +20,7 @@ interface FloatingMicPresentationInput {
 }
 
 export interface FloatingMicPresentation {
+  announcement: string | null;
   bubbleVisible: boolean;
   buttonLabel: string;
   contentKey: string;
@@ -56,7 +57,7 @@ export function FloatingMicButton() {
     <div className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 flex-col items-center gap-3">
       <m.div
         layout={!reducedMotion}
-        aria-live="polite"
+        aria-live="off"
         className={cn(
           "surface-panel-elevated w-[min(720px,calc(100vw-32px))] overflow-hidden text-center text-sm",
           presentation.bubbleVisible ? "px-4 py-3" : "h-0 px-0 py-0 pointer-events-none",
@@ -90,6 +91,10 @@ export function FloatingMicButton() {
           ) : null}
         </Presence>
       </m.div>
+
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {presentation.announcement}
+      </span>
 
       {/* Idle dictation now starts from the mic inside the command bar
           (M3 WP-D2 iteration): the floating button appears only while a
@@ -135,6 +140,11 @@ export function getFloatingMicPresentation(input: FloatingMicPresentationInput):
   const intentLabel = input.activeIntent?.title ?? null;
 
   return {
+    announcement: hasError
+      ? "Dictation needs attention."
+      : input.listeningRequested || input.listening
+        ? "Listening."
+        : null,
     bubbleVisible: hasPartialTranscript || hasError || hasIntent,
     buttonLabel: input.listeningRequested ? "Listening" : "Speak surface",
     contentKey: [

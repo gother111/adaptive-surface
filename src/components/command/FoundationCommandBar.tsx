@@ -68,6 +68,10 @@ export function FoundationCommandBar() {
   return (
     <form
       onSubmit={submit}
+      role="search"
+      aria-label="Action Dock voice and text input"
+      data-action-dock="command-input"
+      data-primary-input="true"
       className={cn(
         "m3-search-bar no-drag fixed left-1/2 z-40 flex w-[min(720px,calc(100vw-32px))] -translate-x-1/2 items-center gap-2 py-2 pl-4 pr-2",
         judgeMode ? "bottom-4" : "bottom-24",

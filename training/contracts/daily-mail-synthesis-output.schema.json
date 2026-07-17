@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adaptive-surface.local/schemas/daily-mail-synthesis-v1.json",
+  "title": "Seemless isolated daily Mail assignment",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["threadAssignments"],
+  "properties": {
+    "threadAssignments": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threadId", "categoryId", "outcome", "evidenceRefs"],
+        "properties": {
+          "threadId": { "type": "string" },
+          "categoryId": { "type": "string" },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "action_request",
+              "interview",
+              "lead",
+              "rejection",
+              "invoice",
+              "payment",
+              "refund",
+              "security",
+              "verification",
+              "account_change",
+              "booking",
+              "travel",
+              "delivery",
+              "application_update",
+              "receipt",
+              "confirmation",
+              "reference",
+              "newsletter",
+              "promotion",
+              "status_update",
+              "none",
+              "unsure"
+            ]
+          },
+          "evidenceRefs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "items": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

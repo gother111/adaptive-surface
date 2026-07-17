@@ -12,6 +12,7 @@ import { BriefSurface } from "@/surfaces/brief/BriefSurface";
 import { DecisionSurface } from "@/surfaces/decision/DecisionSurface";
 import { OnboardingContextMap } from "@/surfaces/onboarding/OnboardingContextMap";
 import { SettingsSurface } from "@/surfaces/settings/SettingsSurface";
+import { VisualizationToolboxSurface } from "@/surfaces/visualization-toolbox/VisualizationToolboxSurface";
 
 const CanvasSurface = lazy(() => import("@/surfaces/canvas/CanvasSurface").then((module) => ({
   default: module.CanvasSurface,
@@ -61,6 +62,9 @@ export function SurfaceRenderer({ config }: SurfaceRendererProps) {
         break;
       case "context_onboarding":
         content = <OnboardingContextMap config={config} />;
+        break;
+      case "visualization_toolbox":
+        content = <VisualizationToolboxSurface />;
         break;
       case "summary":
       case "note":

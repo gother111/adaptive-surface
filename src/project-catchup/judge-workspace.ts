@@ -7,6 +7,14 @@ import {
   type GroundedClaimV1,
   type ProjectCatchUpRequestV1,
 } from "@/project-catchup/contracts";
+import { createProjectCatchUpClaimSourceMatrix } from "@/project-catchup/claim-source-matrix";
+import { createProjectCatchUpDecisionBriefSurface } from "@/project-catchup/decision-brief-surface";
+import {
+  CLAIM_SOURCE_MATRIX_SURFACE_PROP,
+  DECISION_BRIEF_SURFACE_PROP,
+  type ClaimSourceMatrixV1,
+  type DecisionBriefSurfaceV1,
+} from "@/surface-compiler";
 import {
   FICTIONAL_DEMO_EVIDENCE,
   FICTIONAL_DEMO_NOW_MS,
@@ -17,6 +25,9 @@ import { parseProjectCatchUpIntent } from "@/project-catchup/route";
 import type { FoundationSurfaceProps, SurfaceInstance, WorkspaceSession } from "@/workspace/types";
 
 export const PROJECT_CATCHUP_JUDGE_QUERY = "project-catchup";
+export const PROJECT_CATCHUP_JUDGE_DIRECTION_QUERY = "direction";
+
+export type ProjectCatchUpJudgeDirection = "ltr" | "rtl";
 
 export type ProjectCatchUpDemoPhase =
   | "skeleton"
@@ -62,6 +73,17 @@ const PROJECT_CATCHUP_DEMO_FRAME_SPECS: ReadonlyArray<{
 export function isProjectCatchUpJudgeMode(search?: string): boolean {
   const currentSearch = search ?? (typeof window === "undefined" ? "" : window.location.search);
   return new URLSearchParams(currentSearch).get("judge") === PROJECT_CATCHUP_JUDGE_QUERY;
+}
+
+export function resolveProjectCatchUpJudgeDirection(search?: string): ProjectCatchUpJudgeDirection {
+  const currentSearch = search ?? (typeof window === "undefined" ? "" : window.location.search);
+  if (!isProjectCatchUpJudgeMode(currentSearch)) {
+    return "ltr";
+  }
+
+  return new URLSearchParams(currentSearch).get(PROJECT_CATCHUP_JUDGE_DIRECTION_QUERY) === "rtl"
+    ? "rtl"
+    : "ltr";
 }
 
 export function buildProjectCatchUpDecisionBrief(
@@ -288,7 +310,21 @@ function buildJudgeSurfaces(
       sourcePolicy: "fixture URIs and reserved example.test identities only",
     },
   };
-  const briefProps: FoundationSurfaceProps = {
+  const claimSourceMatrix = phase === "brief"
+    ? createProjectCatchUpClaimSourceMatrix(brief, evidence)
+    : null;
+  const decisionBriefSurface = claimSourceMatrix === null
+    ? null
+    : createProjectCatchUpDecisionBriefSurface(
+        request,
+        brief,
+        evidence,
+        claimSourceMatrix,
+      );
+  const briefProps: FoundationSurfaceProps & {
+    [CLAIM_SOURCE_MATRIX_SURFACE_PROP]?: ClaimSourceMatrixV1;
+    [DECISION_BRIEF_SURFACE_PROP]?: DecisionBriefSurfaceV1;
+  } = {
     title: `Decision Brief: ${request.topic.label}`,
     status: briefLoading ? "loading" : "available",
     command: utterance,
@@ -306,6 +342,12 @@ function buildJudgeSurfaces(
         ? { generatedAt: new Date(brief.generatedAtMs).toISOString() }
         : { groundingPolicy: "Every factual claim must cite fixture evidence" }),
     },
+    ...(claimSourceMatrix === null || decisionBriefSurface === null
+      ? {}
+      : {
+          [CLAIM_SOURCE_MATRIX_SURFACE_PROP]: claimSourceMatrix,
+          [DECISION_BRIEF_SURFACE_PROP]: decisionBriefSurface,
+        }),
   };
   const createdAt = evidence.collectedAtMs;
 

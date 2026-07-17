@@ -43,6 +43,7 @@ export interface AppleAppBridgeGateStatus {
   requestedRevision: number;
   acknowledgedRevision: number;
   pending: boolean;
+  syncError: boolean;
 }
 
 interface NativeAppleAppBridgeGateUpdate {
@@ -53,13 +54,19 @@ interface NativeAppleAppBridgeGateUpdate {
 }
 
 let revisionCounter = Math.trunc(Date.now() * 1_000);
+let appleAppBridgeGateInvokeQueue: Promise<void> = Promise.resolve();
+const unacknowledgedAppleAppBridgeOffRevisions = new Set<number>();
 let appleAppBridgeGateStatus: AppleAppBridgeGateStatus = {
   desiredEnabled: false,
   effectiveEnabled: false,
   requestedRevision: 0,
   acknowledgedRevision: 0,
   pending: false,
+  syncError: false,
 };
+const appleAppBridgeGateListeners = new Set<(
+  status: Readonly<AppleAppBridgeGateStatus>,
+) => void>();
 
 export async function loadLocalContextPreview(
   trustedRoots: string[],
@@ -93,37 +100,54 @@ export async function setAppleAppBridgeEnabled(
 ): Promise<AppleAppBridgeGateStatus> {
   ensureTauri("The Apple app bridge is available only inside the Tauri desktop runtime.");
   const revision = nextAppleAppBridgeRevision();
+  if (!enabled) {
+    unacknowledgedAppleAppBridgeOffRevisions.add(revision);
+  }
   appleAppBridgeGateStatus = {
     ...appleAppBridgeGateStatus,
     desiredEnabled: enabled,
     requestedRevision: revision,
     pending: true,
+    syncError: false,
   };
+  publishAppleAppBridgeGateStatus();
 
   try {
-    const update = await invoke<NativeAppleAppBridgeGateUpdate>(
-      "set_apple_app_bridge_enabled",
-      { enabled, revision },
+    const invokeLatestTransition = async () => {
+      if (enabled && hasAppleAppBridgeRevocationBefore(revision)) {
+        await acknowledgeAppleAppBridgeRevocationsBefore(revision);
+      }
+      const update = await invokeAppleAppBridgeGateTransition(enabled, revision);
+      if (!enabled) {
+        requireAcknowledgedAppleAppBridgeRevocation(update, revision);
+        clearAcknowledgedAppleAppBridgeRevocationsThrough(update.effectiveRevision);
+      }
+      applyNativeAppleAppBridgeGateUpdate(update);
+      publishAppleAppBridgeGateStatus();
+    };
+    const nativeUpdate = appleAppBridgeGateInvokeQueue.then(
+      invokeLatestTransition,
+      invokeLatestTransition,
     );
-    if (update.effectiveRevision >= appleAppBridgeGateStatus.acknowledgedRevision) {
-      appleAppBridgeGateStatus = {
-        ...appleAppBridgeGateStatus,
-        effectiveEnabled: update.enabled,
-        acknowledgedRevision: update.effectiveRevision,
-        pending:
-          update.effectiveRevision < appleAppBridgeGateStatus.requestedRevision ||
-          update.enabled !== appleAppBridgeGateStatus.desiredEnabled,
-      };
-    }
+    appleAppBridgeGateInvokeQueue = nativeUpdate.then(
+      () => undefined,
+      () => undefined,
+    );
+    await nativeUpdate;
     return getAppleAppBridgeGateStatus();
   } catch (error) {
-    if (appleAppBridgeGateStatus.requestedRevision === revision) {
+    if (
+      appleAppBridgeGateStatus.requestedRevision === revision
+      || unacknowledgedAppleAppBridgeOffRevisions.size > 0
+    ) {
       appleAppBridgeGateStatus = {
         ...appleAppBridgeGateStatus,
         effectiveEnabled: false,
         pending: true,
+        syncError: true,
       };
     }
+    publishAppleAppBridgeGateStatus();
     throw error;
   }
 }
@@ -132,12 +156,38 @@ export function getAppleAppBridgeGateStatus(): AppleAppBridgeGateStatus {
   return { ...appleAppBridgeGateStatus };
 }
 
+/**
+ * Emits every desired, pending, acknowledged, and failed gate transition.
+ * Persistence uses this to retry only after the latest native gate state is
+ * synchronized; listeners do not grant Apple access.
+ */
+export function subscribeAppleAppBridgeGateStatus(
+  listener: (status: Readonly<AppleAppBridgeGateStatus>) => void,
+): () => void {
+  appleAppBridgeGateListeners.add(listener);
+  return () => appleAppBridgeGateListeners.delete(listener);
+}
+
+export function isAppleAppBridgeGateSynchronized(
+  enabled: boolean,
+  status: Readonly<AppleAppBridgeGateStatus> = appleAppBridgeGateStatus,
+): boolean {
+  return (
+    !status.pending
+    && !status.syncError
+    && status.desiredEnabled === enabled
+    && status.effectiveEnabled === enabled
+    && status.acknowledgedRevision >= status.requestedRevision
+  );
+}
+
 export function isAppleAppBridgeReadAcknowledged(): boolean {
   const status = appleAppBridgeGateStatus;
   return (
     status.desiredEnabled &&
     status.effectiveEnabled &&
     !status.pending &&
+    !status.syncError &&
     status.acknowledgedRevision >= status.requestedRevision
   );
 }
@@ -282,11 +332,100 @@ function nextAppleAppBridgeRevision(): number {
 /** Test-only reset for deterministic deferred-invocation coverage. */
 export function __resetAppleAppBridgeGateForTests(): void {
   revisionCounter = 0;
+  appleAppBridgeGateInvokeQueue = Promise.resolve();
+  unacknowledgedAppleAppBridgeOffRevisions.clear();
   appleAppBridgeGateStatus = {
     desiredEnabled: false,
     effectiveEnabled: false,
     requestedRevision: 0,
     acknowledgedRevision: 0,
     pending: false,
+    syncError: false,
   };
+  appleAppBridgeGateListeners.clear();
+}
+
+function hasAppleAppBridgeRevocationBefore(requestedRevision: number): boolean {
+  return [...unacknowledgedAppleAppBridgeOffRevisions]
+    .some((revision) => revision < requestedRevision);
+}
+
+async function acknowledgeAppleAppBridgeRevocationsBefore(
+  requestedRevision: number,
+): Promise<void> {
+  const blockingRevisions = [...unacknowledgedAppleAppBridgeOffRevisions]
+    .filter((revision) => revision < requestedRevision)
+    .sort((left, right) => left - right);
+  for (const revision of blockingRevisions) {
+    const update = await invokeAppleAppBridgeGateTransition(false, revision);
+    requireAcknowledgedAppleAppBridgeRevocation(update, revision);
+    clearAcknowledgedAppleAppBridgeRevocationsThrough(update.effectiveRevision);
+    applyNativeAppleAppBridgeGateUpdate(update);
+    publishAppleAppBridgeGateStatus();
+  }
+}
+
+function invokeAppleAppBridgeGateTransition(
+  enabled: boolean,
+  revision: number,
+): Promise<NativeAppleAppBridgeGateUpdate> {
+  return invoke<NativeAppleAppBridgeGateUpdate>(
+    "set_apple_app_bridge_enabled",
+    { enabled, revision },
+  );
+}
+
+function requireAcknowledgedAppleAppBridgeRevocation(
+  update: NativeAppleAppBridgeGateUpdate,
+  revision: number,
+): void {
+  if (
+    update.requestedRevision !== revision
+    || update.effectiveRevision < revision
+    || update.enabled
+    || (!update.accepted && update.effectiveRevision === revision)
+  ) {
+    throw new Error("The native Apple app bridge did not acknowledge the pending revocation.");
+  }
+}
+
+function clearAcknowledgedAppleAppBridgeRevocationsThrough(
+  effectiveRevision: number,
+): void {
+  for (const pendingRevision of unacknowledgedAppleAppBridgeOffRevisions) {
+    if (pendingRevision <= effectiveRevision) {
+      unacknowledgedAppleAppBridgeOffRevisions.delete(pendingRevision);
+    }
+  }
+}
+
+function applyNativeAppleAppBridgeGateUpdate(
+  update: NativeAppleAppBridgeGateUpdate,
+): void {
+  if (update.effectiveRevision < appleAppBridgeGateStatus.acknowledgedRevision) {
+    return;
+  }
+  appleAppBridgeGateStatus = {
+    ...appleAppBridgeGateStatus,
+    effectiveEnabled: update.enabled,
+    acknowledgedRevision: update.effectiveRevision,
+    pending:
+      unacknowledgedAppleAppBridgeOffRevisions.size > 0
+      || update.effectiveRevision < appleAppBridgeGateStatus.requestedRevision
+      || update.enabled !== appleAppBridgeGateStatus.desiredEnabled,
+    syncError: unacknowledgedAppleAppBridgeOffRevisions.size > 0
+      ? appleAppBridgeGateStatus.syncError
+      : false,
+  };
+}
+
+function publishAppleAppBridgeGateStatus(): void {
+  const status = Object.freeze(getAppleAppBridgeGateStatus());
+  for (const listener of appleAppBridgeGateListeners) {
+    try {
+      listener(status);
+    } catch {
+      // Gate observers cannot alter the native acknowledgement path.
+    }
+  }
 }

@@ -19,7 +19,9 @@ function message(rowId: number, subject: string, sender = "person@example.test")
   return {
     id,
     threadId: id,
+    threadIdentityStatus: "stable",
     accountId: "local-apple-mail",
+    accountIdentityStatus: "stable",
     mailboxId: "mailbox-inbox",
     mailboxLabel: "Inbox",
     mailboxRole: "inbox",

@@ -14,7 +14,10 @@ export function SurfaceStage({ surface }: SurfaceStageProps) {
   const contentWillChange = useJustInTimeWillChange("opacity");
 
   return (
-    <section className="relative h-screen min-h-0 overflow-hidden">
+    <main
+      className="relative h-screen min-h-0 overflow-hidden"
+      aria-label="Adaptive Surface content"
+    >
       <Presence mode="wait">
         {surface ? (
           <m.div
@@ -54,6 +57,6 @@ export function SurfaceStage({ surface }: SurfaceStageProps) {
           </m.div>
         )}
       </Presence>
-    </section>
+    </main>
   );
 }

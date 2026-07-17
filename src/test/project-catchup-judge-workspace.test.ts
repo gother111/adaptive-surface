@@ -11,6 +11,7 @@ import {
   createFictionalDemoWorkspaceFrames,
   createFictionalDemoWorkspaceSession,
   isProjectCatchUpJudgeMode,
+  resolveProjectCatchUpJudgeDirection,
 } from "@/project-catchup/judge-workspace";
 
 describe("Project Catch-up judge workspace", () => {
@@ -132,5 +133,11 @@ describe("Project Catch-up judge workspace", () => {
     expect(isProjectCatchUpJudgeMode("?judge=project-catchup")).toBe(true);
     expect(isProjectCatchUpJudgeMode("?judge=1")).toBe(false);
     expect(isProjectCatchUpJudgeMode("")).toBe(false);
+  });
+
+  it("resolves RTL only inside the explicit judge route", () => {
+    expect(resolveProjectCatchUpJudgeDirection("?judge=project-catchup&direction=rtl")).toBe("rtl");
+    expect(resolveProjectCatchUpJudgeDirection("?judge=project-catchup&direction=ltr")).toBe("ltr");
+    expect(resolveProjectCatchUpJudgeDirection("?direction=rtl")).toBe("ltr");
   });
 });

@@ -11,6 +11,8 @@ final utterance into a routing hint.
 - Override: `ADAPTIVE_SURFACE_OLLAMA_BASE_URL`.
 - Status command: `load_local_model_status`.
 - Refinement command: `refine_intent_local`.
+- Daily Mail synthesis command: `synthesize_daily_mail_local`, fixed to
+  `qwen3.5:27b` and permitted only against a loopback Ollama host.
 - Automatic routing and drafting are separate roles. Embedding-only models are
   excluded from both selectors.
 - Semantic search uses a separate embedding-capable model such as
@@ -29,8 +31,9 @@ visible in Settings and does not weaken schemas, preservation checks, typed
 capabilities, or approvals. A manual routing or drafting choice overrides that
 role and is preserved when Ollama is offline or the tag is temporarily
 unavailable. Installed general generation models can remain explicit manual
-routing overrides, but unpromoted `seemless-router:` specialist tags are blocked
-from the normal routing selector.
+routing overrides, but unpromoted `seemless-router:` and
+`seemless-email-assessor:` specialist tags are blocked from normal automatic
+routing and general-generation selection.
 
 Automatic specialist selection is an exact allowlist. Pilot, base, alignment,
 and rejected quantization tags are not automatic fallbacks. If a preset model
@@ -77,6 +80,23 @@ approval or cancellation command. The downstream deterministic router, not the
 model's objective or route fields, determines the rendered surface.
 Model-intent evaluation never executes a mutation; approval enforcement is
 verified separately through application and capability tests.
+
+Daily Mail recap intent is a separate pure deterministic contract. Natural
+English, Swedish, mixed, and noisy variants resolve to an exact local calendar
+day, all configured accounts, Inbox/Junk/Trash, a read-only side-effect class,
+and either compact command-center or detailed presentation. Explicit Mail
+mutation language, single-message wording, absolute or partial-day dates,
+unsupported relative windows, and competing sources fail closed. A guarded model hint may
+help recognize a recap cue, but it cannot supply Mail grounding, date scope, or
+authority. The resulting native scan and `seemless.email_dashboard.v1` surface,
+not the routing model, remain authoritative.
+
+After deterministic daily categorization, the exact `qwen3.5:27b` tag may
+review one unresolved thread in an isolated request. Its assignment-only schema
+contains one allowlisted category, one closed outcome, and owned evidence IDs.
+It cannot emit or replace theme/action copy, action membership, counts, scope,
+coverage, or layout. The UI labels this as Qwen assistance and discloses when
+other unresolved threads remain deterministic.
 
 ## Intent-recognition improvement framework
 
@@ -191,14 +211,23 @@ The exact commands are maintained in `src/evals/README.md`.
 
 ## Privacy Boundary
 
-Model calls stay local to the configured Ollama server. The app does not require
-or read a cloud model API key for model-intent routing.
+General routing and drafting use the configured Ollama server. Mail-content
+assessment, topic classification, and daily synthesis additionally require that
+server to resolve to loopback (`localhost` or a loopback IP); a remote override
+returns a typed unavailable result before any Mail content is sent. The app does
+not require or read a cloud model API key for model-intent routing. Mail-content
+HTTP clients bypass proxies and reject redirects, but these controls do not
+authenticate the process bound to the loopback endpoint or attest whether it
+logs or persists received content. The configured listener is an explicit
+trusted local data recipient.
 
 Local-file and Apple previews are separate explicit user-triggered reads.
 Opening Settings does not scan trusted folders or the personal index; the user
 must choose `Refresh local context`. Apple previews additionally require the
 `Apple app bridge` toggle and a user-triggered preview or an eligible routed
-request. While the bridge is off, the capability boundary rejects refreshes.
+request. Enabling the bridge authorizes bounded Mail excerpts to be sent to the
+user-configured trusted loopback Ollama recipient for local classification.
+While the bridge is off, the capability boundary rejects refreshes.
 Disabling it increments the renderer epoch, clears cached Apple context and
 Apple-derived memory, work objects, objectives, typed-provenance surfaces, and
 control-plane projections, and revokes the associated Mail session so late or

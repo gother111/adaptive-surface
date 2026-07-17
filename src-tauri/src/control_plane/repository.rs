@@ -4,7 +4,7 @@ use super::contracts::{
     TaskGraphId, RunId, CONTROL_PLANE_PROTOCOL_VERSION,
 };
 use super::data_guard::{scrub_event_for_persistence, scrub_snapshot_for_persistence};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -240,6 +240,8 @@ pub struct SqliteControlPlaneRepository {
     connection: Connection,
 }
 
+pub(crate) const CURRENT_CONTROL_PLANE_SCHEMA_VERSION: u32 = 3;
+
 impl SqliteControlPlaneRepository {
     pub fn open(path: PathBuf) -> Result<Self, ControlPlaneError> {
         if let Some(parent) = path.parent() {
@@ -253,57 +255,13 @@ impl SqliteControlPlaneRepository {
 
         let connection = Connection::open(&path)
             .map_err(sqlite_error("could not open control-plane SQLite repository"))?;
-        let repository = Self { connection };
+        let mut repository = Self { connection };
         repository.init()?;
         Ok(repository)
     }
 
-    fn init(&self) -> Result<(), ControlPlaneError> {
-        self.connection
-            .execute_batch(
-                "pragma journal_mode = wal;
-                pragma foreign_keys = on;
-                pragma busy_timeout = 3000;
-                create table if not exists control_plane_schema (
-                    schema_key text primary key not null,
-                    schema_value text not null
-                );
-                insert into control_plane_schema (schema_key, schema_value)
-                  values ('version', '2')
-                  on conflict(schema_key) do update set schema_value=excluded.schema_value;
-                create table if not exists runtime_events (
-                    event_id text primary key not null,
-                    sequence integer not null,
-                    session_id text not null,
-                    objective_id text not null,
-                    occurred_at_ms integer not null,
-                    payload_json text not null
-                );
-                create index if not exists runtime_events_sequence_idx on runtime_events(sequence);
-                create unique index if not exists runtime_events_session_sequence_idx
-                  on runtime_events(session_id, sequence);
-                create table if not exists session_snapshots (
-                    session_id text primary key not null,
-                    plan_revision integer not null,
-                    updated_sequence integer not null,
-                    snapshot_json text not null
-                );
-                create table if not exists request_ledger (
-                    client_request_id text primary key not null,
-                    request_fingerprint text not null,
-                    session_id text not null,
-                    objective_id text not null,
-                    run_id text not null,
-                    graph_id text,
-                    plan_revision integer not null,
-                    status text not null,
-                    accepted_at_ms integer not null,
-                    terminal_at_ms integer,
-                    safe_diagnostic_json text
-                );
-                create index if not exists request_ledger_run_idx on request_ledger(run_id);",
-            )
-            .map_err(sqlite_error("could not initialize control-plane SQLite schema"))
+    fn init(&mut self) -> Result<(), ControlPlaneError> {
+        initialize_control_plane_schema(&mut self.connection)
     }
 
     fn save_events_snapshot_request_internal(
@@ -423,6 +381,366 @@ impl SqliteControlPlaneRepository {
         Ok(())
     }
 }
+
+pub(crate) fn initialize_control_plane_schema(
+    connection: &mut Connection,
+) -> Result<(), ControlPlaneError> {
+    connection
+        .execute_batch(
+            "pragma journal_mode = wal;
+             pragma foreign_keys = on;
+             pragma busy_timeout = 3000;
+             pragma secure_delete = on;
+             create table if not exists control_plane_schema (
+               schema_key text primary key not null,
+               schema_value text not null
+             );",
+        )
+        .map_err(sqlite_error("could not initialize control-plane SQLite pragmas"))?;
+
+    let raw_version = connection
+        .query_row(
+            "select schema_value from control_plane_schema where schema_key = 'version'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(sqlite_error("could not read control-plane schema version"))?;
+    let version = match raw_version {
+        None => 0,
+        Some(raw) => raw.parse::<u32>().map_err(|_| {
+            ControlPlaneError::new(
+                ControlPlaneErrorKind::RecoveryRequiresVerification,
+                "control-plane schema version is invalid",
+            )
+        })?,
+    };
+
+    match version {
+        0 if database_has_no_unversioned_application_tables(connection)? => {
+            apply_schema_migration(connection, CONTROL_PLANE_SCHEMA_V2, true)
+        }
+        0 => Err(ControlPlaneError::new(
+            ControlPlaneErrorKind::RecoveryRequiresVerification,
+            "unversioned control-plane database contains application tables",
+        )),
+        2 => apply_schema_migration(connection, CONTROL_PLANE_SCHEMA_V2, true),
+        CURRENT_CONTROL_PLANE_SCHEMA_VERSION => {
+            verify_base_control_plane_schema(connection)?;
+            verify_context_capsule_schema(connection)
+        }
+        _ => Err(ControlPlaneError::new(
+            ControlPlaneErrorKind::RecoveryRequiresVerification,
+            "control-plane schema version is unsupported",
+        )),
+    }
+}
+
+fn database_has_no_unversioned_application_tables(
+    connection: &Connection,
+) -> Result<bool, ControlPlaneError> {
+    connection
+        .query_row(
+            "select count(*) from sqlite_master
+             where type = 'table'
+               and name not like 'sqlite_%'
+               and name <> 'control_plane_schema'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|count| count == 0)
+        .map_err(sqlite_error("could not inspect unversioned control-plane database"))
+}
+
+fn apply_schema_migration(
+    connection: &mut Connection,
+    base_schema: &str,
+    add_context_capsules: bool,
+) -> Result<(), ControlPlaneError> {
+    let transaction = connection
+        .transaction()
+        .map_err(sqlite_error("could not start control-plane schema migration"))?;
+    if !base_schema.is_empty() {
+        transaction
+            .execute_batch(base_schema)
+            .map_err(sqlite_error("could not create control-plane v2 schema"))?;
+        verify_base_control_plane_schema(&transaction)?;
+    }
+    if add_context_capsules {
+        transaction
+            .execute_batch(CONTEXT_CAPSULE_SCHEMA_V3)
+            .map_err(sqlite_error("could not create context-capsule schema"))?;
+        verify_context_capsule_schema(&transaction)?;
+    }
+    transaction
+        .execute(
+            "insert into control_plane_schema (schema_key, schema_value)
+             values ('version', ?1)
+             on conflict(schema_key) do update set schema_value = excluded.schema_value",
+            params![CURRENT_CONTROL_PLANE_SCHEMA_VERSION.to_string()],
+        )
+        .map_err(sqlite_error("could not store control-plane schema version"))?;
+    transaction
+        .commit()
+        .map_err(sqlite_error("could not commit control-plane schema migration"))?;
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SchemaColumn {
+    name: String,
+    declared_type: String,
+    not_null: bool,
+    primary_key_position: i64,
+}
+
+fn verify_base_control_plane_schema(connection: &Connection) -> Result<(), ControlPlaneError> {
+    let tables_match = schema_table_matches(
+        connection,
+        "runtime_events",
+        &[
+            ("event_id", "TEXT", true, 1),
+            ("sequence", "INTEGER", true, 0),
+            ("session_id", "TEXT", true, 0),
+            ("objective_id", "TEXT", true, 0),
+            ("occurred_at_ms", "INTEGER", true, 0),
+            ("payload_json", "TEXT", true, 0),
+        ],
+    )? && schema_table_matches(
+        connection,
+        "session_snapshots",
+        &[
+            ("session_id", "TEXT", true, 1),
+            ("plan_revision", "INTEGER", true, 0),
+            ("updated_sequence", "INTEGER", true, 0),
+            ("snapshot_json", "TEXT", true, 0),
+        ],
+    )? && schema_table_matches(
+        connection,
+        "request_ledger",
+        &[
+            ("client_request_id", "TEXT", true, 1),
+            ("request_fingerprint", "TEXT", true, 0),
+            ("session_id", "TEXT", true, 0),
+            ("objective_id", "TEXT", true, 0),
+            ("run_id", "TEXT", true, 0),
+            ("graph_id", "TEXT", false, 0),
+            ("plan_revision", "INTEGER", true, 0),
+            ("status", "TEXT", true, 0),
+            ("accepted_at_ms", "INTEGER", true, 0),
+            ("terminal_at_ms", "INTEGER", false, 0),
+            ("safe_diagnostic_json", "TEXT", false, 0),
+        ],
+    )?;
+    let indexes_match = schema_index_matches(
+        connection,
+        "runtime_events",
+        "runtime_events_sequence_idx",
+        false,
+        &["sequence"],
+    )? && schema_index_matches(
+        connection,
+        "runtime_events",
+        "runtime_events_session_sequence_idx",
+        true,
+        &["session_id", "sequence"],
+    )? && schema_index_matches(
+        connection,
+        "request_ledger",
+        "request_ledger_run_idx",
+        false,
+        &["run_id"],
+    )?;
+    if tables_match && indexes_match {
+        Ok(())
+    } else {
+        Err(ControlPlaneError::new(
+            ControlPlaneErrorKind::RecoveryRequiresVerification,
+            "control-plane base schema is incomplete",
+        ))
+    }
+}
+
+fn schema_table_matches(
+    connection: &Connection,
+    table: &str,
+    expected: &[(&str, &str, bool, i64)],
+) -> Result<bool, ControlPlaneError> {
+    let mut statement = connection
+        .prepare(&format!("pragma table_info('{table}')"))
+        .map_err(sqlite_error("could not inspect control-plane table"))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(SchemaColumn {
+                name: row.get(1)?,
+                declared_type: row.get::<_, String>(2)?.to_ascii_uppercase(),
+                not_null: row.get::<_, i64>(3)? == 1,
+                primary_key_position: row.get(5)?,
+            })
+        })
+        .map_err(sqlite_error("could not query control-plane table"))?;
+    let columns = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sqlite_error("could not read control-plane table"))?;
+    Ok(columns.len() == expected.len()
+        && columns.iter().zip(expected).all(|(actual, expected)| {
+            actual.name == expected.0
+                && actual.declared_type == expected.1
+                && actual.not_null == expected.2
+                && actual.primary_key_position == expected.3
+        }))
+}
+
+fn schema_index_matches(
+    connection: &Connection,
+    table: &str,
+    index: &str,
+    unique: bool,
+    expected_columns: &[&str],
+) -> Result<bool, ControlPlaneError> {
+    let index_count = connection
+        .query_row(
+            &format!(
+                "select count(*) from pragma_index_list('{table}')
+                 where name = ?1 and \"unique\" = ?2 and partial = 0"
+            ),
+            params![index, i64::from(unique)],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(sqlite_error("could not inspect control-plane index"))?;
+    let columns = connection
+        .prepare(&format!("pragma index_info('{index}')"))
+        .and_then(|mut statement| {
+            let rows = statement.query_map([], |row| row.get::<_, String>(2))?;
+            rows.collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(sqlite_error("could not inspect control-plane index columns"))?;
+    Ok(index_count == 1
+        && columns
+            == expected_columns
+                .iter()
+                .map(|column| (*column).to_string())
+                .collect::<Vec<_>>())
+}
+
+fn verify_context_capsule_schema(connection: &Connection) -> Result<(), ControlPlaneError> {
+    let expected_columns = [
+        ("capsule_id", "TEXT", true, 1),
+        ("envelope_version", "INTEGER", true, 0),
+        ("capsule_version", "INTEGER", true, 0),
+        ("captured_at_ms", "INTEGER", true, 0),
+        ("expires_at_ms", "INTEGER", true, 0),
+        ("permission_fingerprint", "TEXT", true, 0),
+        ("ciphertext", "BLOB", true, 0),
+        ("nonce", "BLOB", true, 0),
+        ("created_at_ms", "INTEGER", true, 0),
+        ("updated_at_ms", "INTEGER", true, 0),
+    ];
+    let mut statement = connection
+        .prepare("pragma table_info('context_capsules')")
+        .map_err(sqlite_error("could not inspect context-capsule columns"))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(SchemaColumn {
+                name: row.get(1)?,
+                declared_type: row.get::<_, String>(2)?.to_ascii_uppercase(),
+                not_null: row.get::<_, i64>(3)? == 1,
+                primary_key_position: row.get(5)?,
+            })
+        })
+        .map_err(sqlite_error("could not query context-capsule columns"))?;
+    let columns = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(sqlite_error("could not read context-capsule columns"))?;
+    let columns_match = columns.len() == expected_columns.len()
+        && columns.iter().zip(expected_columns).all(|(actual, expected)| {
+            actual.name == expected.0
+                && actual.declared_type == expected.1
+                && actual.not_null == expected.2
+                && actual.primary_key_position == expected.3
+        });
+
+    let expiry_index = connection
+        .query_row(
+            "select count(*) from pragma_index_list('context_capsules')
+             where name = 'context_capsules_expiry_idx' and \"unique\" = 0 and partial = 0",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map_err(sqlite_error("could not inspect context-capsule indexes"))?;
+    let expiry_index_columns = connection
+        .prepare("pragma index_info('context_capsules_expiry_idx')")
+        .and_then(|mut statement| {
+            let rows = statement.query_map([], |row| row.get::<_, String>(2))?;
+            rows.collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(sqlite_error("could not inspect context-capsule expiry index"))?;
+
+    if columns_match
+        && expiry_index == 1
+        && expiry_index_columns == ["expires_at_ms".to_string()]
+    {
+        return Ok(());
+    }
+
+    Err(ControlPlaneError::new(
+        ControlPlaneErrorKind::RecoveryRequiresVerification,
+        "control-plane schema v3 is incomplete",
+    ))
+}
+
+const CONTROL_PLANE_SCHEMA_V2: &str = "
+create table if not exists runtime_events (
+  event_id text primary key not null,
+  sequence integer not null,
+  session_id text not null,
+  objective_id text not null,
+  occurred_at_ms integer not null,
+  payload_json text not null
+);
+create index if not exists runtime_events_sequence_idx on runtime_events(sequence);
+create unique index if not exists runtime_events_session_sequence_idx
+  on runtime_events(session_id, sequence);
+create table if not exists session_snapshots (
+  session_id text primary key not null,
+  plan_revision integer not null,
+  updated_sequence integer not null,
+  snapshot_json text not null
+);
+create table if not exists request_ledger (
+  client_request_id text primary key not null,
+  request_fingerprint text not null,
+  session_id text not null,
+  objective_id text not null,
+  run_id text not null,
+  graph_id text,
+  plan_revision integer not null,
+  status text not null,
+  accepted_at_ms integer not null,
+  terminal_at_ms integer,
+  safe_diagnostic_json text
+);
+create index if not exists request_ledger_run_idx on request_ledger(run_id);
+";
+
+pub(crate) const CONTEXT_CAPSULE_SCHEMA_V3: &str = "
+create table if not exists context_capsules (
+  capsule_id text primary key not null,
+  envelope_version integer not null,
+  capsule_version integer not null,
+  captured_at_ms integer not null,
+  expires_at_ms integer not null,
+  permission_fingerprint text not null,
+  ciphertext blob not null,
+  nonce blob not null,
+  created_at_ms integer not null,
+  updated_at_ms integer not null,
+  check(length(permission_fingerprint) = 64),
+  check(length(nonce) = 12)
+);
+create index if not exists context_capsules_expiry_idx
+  on context_capsules(expires_at_ms);
+";
 
 impl ControlPlaneRepository for SqliteControlPlaneRepository {
     fn append_event(&mut self, event: &RuntimeEventEnvelope) -> Result<(), ControlPlaneError> {

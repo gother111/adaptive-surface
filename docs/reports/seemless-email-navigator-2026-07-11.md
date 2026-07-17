@@ -10,7 +10,10 @@ dedicated local email assessor, evidence-backed typed dashboard output, and
 reversible instance-only corrections.
 
 The app never sends, moves, archives, deletes, marks, labels, or opens Mail in
-this flow. Raw Mail content is not persisted and is not sent to a cloud model.
+this flow. Adaptive Surface itself does not persist raw Mail content. Bounded
+content sent to the configured loopback Ollama listener is subject to that
+trusted local recipient's behavior; the app cannot authenticate the listener or
+attest whether it retains or forwards received content.
 
 ## Implementation
 
@@ -108,5 +111,6 @@ No subject, sender, or body text was printed by the native smoke test.
    `run-local-inbox-navigator.ts`; the flow will fall back to the selected
    general generation model and then deterministic `Unsure` on invalid output.
 3. Revert the email dashboard, email-intelligence, and `scan_mail_page` changes.
-   No mailbox or remote-data rollback is required because the feature performs
-   no writes and persists no raw Mail content.
+   No mailbox or app-owned raw-content rollback is required because the feature
+   performs no Mail writes and Adaptive Surface itself persists no raw Mail
+   content.

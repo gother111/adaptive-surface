@@ -1,4 +1,4 @@
-import { Command, Eye, MoreHorizontal, Settings, SlidersHorizontal, Sparkles } from "lucide-react";
+import { ChartNoAxesCombined, Command, Eye, MoreHorizontal, Settings, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ThemeControls } from "@/components/app/ThemeControls";
 import { Button } from "@/components/ui/button";
@@ -123,6 +123,11 @@ export function FloatingSurfaceControls({
             icon={<Sparkles className="size-4" />}
             label="Preview demo project"
             onClick={() => runAndClose(startProjectCatchUpDemo)}
+          />
+          <MenuItem
+            icon={<ChartNoAxesCombined className="size-4" />}
+            label="Visualization toolbox"
+            onClick={() => runAndClose(() => setActiveSurface("visualization-toolbox"))}
           />
           <MenuItem
             icon={<Eye className="size-4" />}

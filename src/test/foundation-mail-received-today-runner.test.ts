@@ -44,7 +44,9 @@ function message(id = "mail-sqlite-row-42"): MailScanMessageV1 {
   return {
     id,
     threadId: id,
+    threadIdentityStatus: "stable",
     accountId: "local-apple-mail",
+    accountIdentityStatus: "stable",
     mailboxId: "mailbox-inbox",
     mailboxLabel: "Inbox",
     mailboxRole: "inbox",
@@ -74,6 +76,12 @@ function page(messages: MailScanMessageV1[]): MailScanPageV1 {
       bodiesAvailableThisPage: 0,
       bodiesUnavailableThisPage: 0,
       mailboxes: [],
+      accountRoles: [],
+    },
+    schemaCapabilities: {
+      conversationIdentityAvailable: true,
+      exactDuplicateIdentityAvailable: true,
+      mailboxSourceFallbackAvailable: true,
     },
     rawMailContentPersisted: false,
     writesToMailbox: false,

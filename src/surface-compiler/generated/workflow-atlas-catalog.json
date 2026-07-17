@@ -1,0 +1,1886 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "fileName": "master_computer_workflow_atlas.md",
+    "title": "Master Computer Workflow Atlas",
+    "version": "1.0",
+    "generated": "2026-06-21",
+    "sha256": "36f4e467f81881c016a9b4df4a5b94548d2be0da35296edc4dd3ad0d77f8a4ca",
+    "workflowCount": 64800,
+    "domainCount": 90,
+    "subdomainCount": 900,
+    "workflowsPerSubdomain": 72,
+    "workflowsPerObject": 12,
+    "objectTypeCount": 14,
+    "surfaceTypeCount": 94,
+    "rawAtlasIncluded": false,
+    "retainedWorkflowFields": [
+      "id",
+      "title",
+      "surface",
+      "objectType"
+    ]
+  },
+  "cognitiveGrammars": [
+    "orient",
+    "investigate",
+    "compare",
+    "compose",
+    "sequence",
+    "spatialize",
+    "monitor",
+    "commit"
+  ],
+  "grammarCoverage": [
+    {
+      "grammar": "orient",
+      "surfaceCount": 9,
+      "workflowCount": 7120
+    },
+    {
+      "grammar": "investigate",
+      "surfaceCount": 18,
+      "workflowCount": 14240
+    },
+    {
+      "grammar": "compare",
+      "surfaceCount": 5,
+      "workflowCount": 6390
+    },
+    {
+      "grammar": "compose",
+      "surfaceCount": 12,
+      "workflowCount": 5540
+    },
+    {
+      "grammar": "sequence",
+      "surfaceCount": 13,
+      "workflowCount": 7450
+    },
+    {
+      "grammar": "spatialize",
+      "surfaceCount": 7,
+      "workflowCount": 5040
+    },
+    {
+      "grammar": "monitor",
+      "surfaceCount": 12,
+      "workflowCount": 9480
+    },
+    {
+      "grammar": "commit",
+      "surfaceCount": 18,
+      "workflowCount": 9540
+    }
+  ],
+  "domains": [
+    {
+      "id": "01",
+      "name": "Device, OS & Desktop Use",
+      "mode": "technical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "02",
+      "name": "Files, Storage & Backup",
+      "mode": "record",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "03",
+      "name": "Web Browsing & Search",
+      "mode": "research",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "04",
+      "name": "Email, Messaging & Communication",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "05",
+      "name": "Meetings & Collaboration",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "06",
+      "name": "Personal Productivity & Time",
+      "mode": "personal",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "07",
+      "name": "Personal Knowledge Management",
+      "mode": "research",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "08",
+      "name": "Identity, Accounts & Digital Safety",
+      "mode": "security",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "09",
+      "name": "Personal Finance & Budgeting",
+      "mode": "finance",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "10",
+      "name": "Banking, Credit & Payments",
+      "mode": "finance",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "11",
+      "name": "Investing & Wealth",
+      "mode": "finance",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "12",
+      "name": "Taxes & Personal Legal Administration",
+      "mode": "legal",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "13",
+      "name": "Shopping & Consumer Decisions",
+      "mode": "transaction",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "14",
+      "name": "Home & Household Management",
+      "mode": "personal",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "15",
+      "name": "Family, Parenting & Caregiving",
+      "mode": "care",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "16",
+      "name": "Relationships, Dating & Social Life",
+      "mode": "social",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "17",
+      "name": "Health, Medical Care & Wellness",
+      "mode": "care",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "18",
+      "name": "Fitness, Nutrition & Sports Participation",
+      "mode": "personal",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "19",
+      "name": "Travel & Mobility",
+      "mode": "transaction",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "20",
+      "name": "Food, Cooking & Meal Planning",
+      "mode": "personal",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "21",
+      "name": "Education & Learning",
+      "mode": "education",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "22",
+      "name": "Career Development & Job Search",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "23",
+      "name": "Freelancing & Gig Work",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "24",
+      "name": "Entrepreneurship & Small Business",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "25",
+      "name": "Executive Leadership & Strategy",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "26",
+      "name": "Project & Program Management",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "27",
+      "name": "Human Resources & People Operations",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "28",
+      "name": "Finance & Accounting Operations",
+      "mode": "finance",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "29",
+      "name": "Sales & Revenue Operations",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "30",
+      "name": "Marketing & Growth",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "31",
+      "name": "Advertising, Public Relations & Communications",
+      "mode": "media",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "32",
+      "name": "Customer Service & Success",
+      "mode": "casework",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "33",
+      "name": "Procurement & Vendor Management",
+      "mode": "transaction",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "34",
+      "name": "Legal Services & Contracting",
+      "mode": "legal",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "35",
+      "name": "Compliance, Risk & Audit",
+      "mode": "security",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "36",
+      "name": "Insurance",
+      "mode": "transaction",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "37",
+      "name": "Real Estate & Property",
+      "mode": "transaction",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "38",
+      "name": "Construction & Trades",
+      "mode": "physical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "39",
+      "name": "Architecture, Urban Planning & Interior Design",
+      "mode": "creative",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "40",
+      "name": "Manufacturing & Quality",
+      "mode": "physical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "41",
+      "name": "Supply Chain, Logistics & Warehousing",
+      "mode": "operations",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "42",
+      "name": "Retail, E-commerce & Marketplaces",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "43",
+      "name": "Hospitality, Tourism & Events",
+      "mode": "operations",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "44",
+      "name": "Restaurants & Food Service",
+      "mode": "operations",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "45",
+      "name": "Agriculture, Forestry & Fisheries",
+      "mode": "physical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "46",
+      "name": "Energy, Utilities & Sustainability",
+      "mode": "physical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "47",
+      "name": "Mining, Oil, Gas & Materials",
+      "mode": "physical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "48",
+      "name": "Transportation, Fleet & Automotive",
+      "mode": "operations",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "49",
+      "name": "Aviation, Aerospace & Space",
+      "mode": "technical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "50",
+      "name": "Maritime, Shipping & Ports",
+      "mode": "operations",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "51",
+      "name": "Software Engineering & Product Development",
+      "mode": "technical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "52",
+      "name": "IT Operations, Cloud & DevOps",
+      "mode": "technical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "53",
+      "name": "Cybersecurity, Privacy & Trust",
+      "mode": "security",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "54",
+      "name": "Data Engineering, Analytics & Business Intelligence",
+      "mode": "science",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "55",
+      "name": "Artificial Intelligence, Machine Learning & Robotics",
+      "mode": "technical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "56",
+      "name": "Telecommunications & Networking",
+      "mode": "technical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "57",
+      "name": "Product Management & User Research",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "58",
+      "name": "Design, Illustration & Photography",
+      "mode": "creative",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "59",
+      "name": "Writing, Publishing & Journalism",
+      "mode": "media",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "60",
+      "name": "Film, Video, Animation & Visual Effects",
+      "mode": "media",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "61",
+      "name": "Music, Audio, Podcasting & Radio",
+      "mode": "media",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "62",
+      "name": "Games, Esports & Interactive Entertainment",
+      "mode": "creative",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "63",
+      "name": "Social Media, Communities & Creator Economy",
+      "mode": "media",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "64",
+      "name": "Arts, Crafts, Maker & DIY",
+      "mode": "creative",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "65",
+      "name": "Science & Laboratory Research",
+      "mode": "science",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "66",
+      "name": "Mathematics, Statistics & Simulation",
+      "mode": "science",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "67",
+      "name": "Academic Research & Scholarly Publishing",
+      "mode": "science",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "68",
+      "name": "Healthcare Delivery & Clinical Operations",
+      "mode": "care",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "69",
+      "name": "Pharmaceuticals, Biotech & Life Sciences",
+      "mode": "science",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "70",
+      "name": "Public Health & Epidemiology",
+      "mode": "science",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "71",
+      "name": "Government & Public Administration",
+      "mode": "civic",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "72",
+      "name": "Politics, Campaigns & Civic Participation",
+      "mode": "civic",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "73",
+      "name": "Law Enforcement, Courts & Corrections",
+      "mode": "legal",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "74",
+      "name": "Emergency Management & Public Safety",
+      "mode": "operations",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "75",
+      "name": "Defense, Intelligence & National Security",
+      "mode": "security",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "76",
+      "name": "Nonprofits, Charity & Philanthropy",
+      "mode": "business",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "77",
+      "name": "Religion, Spirituality & Community Organizations",
+      "mode": "social",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "78",
+      "name": "Libraries, Archives, Museums & Cultural Heritage",
+      "mode": "record",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "79",
+      "name": "Environment, Climate & Conservation",
+      "mode": "science",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "80",
+      "name": "Leisure, Hobbies, Entertainment & Fan Communities",
+      "mode": "personal",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "81",
+      "name": "Language, Translation & Culture",
+      "mode": "education",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "82",
+      "name": "Accessibility, Assistive Technology & Inclusion",
+      "mode": "care",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "83",
+      "name": "Pet Care, Veterinary & Animal Services",
+      "mode": "care",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "84",
+      "name": "Beauty, Fashion & Personal Style",
+      "mode": "creative",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "85",
+      "name": "Genealogy, Memory & Personal History",
+      "mode": "record",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "86",
+      "name": "Moving, Relocation & Life Events",
+      "mode": "transaction",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "87",
+      "name": "Death Care, Estate & Legacy Planning",
+      "mode": "legal",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "88",
+      "name": "News, Media Consumption & Current Affairs",
+      "mode": "research",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "89",
+      "name": "Online Gaming & Virtual Worlds",
+      "mode": "social",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    },
+    {
+      "id": "90",
+      "name": "Personal Automation, Smart Home & Internet of Things",
+      "mode": "technical",
+      "subdomainCount": 10,
+      "workflowCount": 720
+    }
+  ],
+  "objectTypes": [
+    {
+      "name": "case",
+      "workflowCount": 5040,
+      "representativeWorkflow": {
+        "workflowId": "WF-000061",
+        "title": "Intake new computer setup defect, outage, or support case",
+        "surface": "Case File",
+        "objectType": "case"
+      }
+    },
+    {
+      "name": "communication",
+      "workflowCount": 4440,
+      "representativeWorkflow": {
+        "workflowId": "WF-000781",
+        "title": "Define the audience and purpose for folder architecture patron, donor, or public communication",
+        "surface": "Audience Map",
+        "objectType": "communication"
+      }
+    },
+    {
+      "name": "creative",
+      "workflowCount": 1200,
+      "representativeWorkflow": {
+        "workflowId": "WF-021649",
+        "title": "Create a brief for brand messaging content draft or edition",
+        "surface": "Creative Studio",
+        "objectType": "creative"
+      }
+    },
+    {
+      "name": "data",
+      "workflowCount": 3000,
+      "representativeWorkflow": {
+        "workflowId": "WF-000049",
+        "title": "Define the question or metric for new computer setup telemetry, test results, or operational dataset",
+        "surface": "Metric Studio",
+        "objectType": "data"
+      }
+    },
+    {
+      "name": "decision",
+      "workflowCount": 10800,
+      "representativeWorkflow": {
+        "workflowId": "WF-000001",
+        "title": "Frame new computer setup requirement or design decision",
+        "surface": "Decision Brief",
+        "objectType": "decision"
+      }
+    },
+    {
+      "name": "learning",
+      "workflowCount": 240,
+      "representativeWorkflow": {
+        "workflowId": "WF-014449",
+        "title": "Assess the baseline for course selection practice or assignment",
+        "surface": "Assessment Panel",
+        "objectType": "learning"
+      }
+    },
+    {
+      "name": "plan",
+      "workflowCount": 9840,
+      "representativeWorkflow": {
+        "workflowId": "WF-000025",
+        "title": "Define the outcome for new computer setup implementation and rollout plan",
+        "surface": "Plan Builder",
+        "objectType": "plan"
+      }
+    },
+    {
+      "name": "policy",
+      "workflowCount": 240,
+      "representativeWorkflow": {
+        "workflowId": "WF-050425",
+        "title": "Identify the need for public policy development policy, rule, or service standard",
+        "surface": "Policy Workspace",
+        "objectType": "policy"
+      }
+    },
+    {
+      "name": "project",
+      "workflowCount": 3960,
+      "representativeWorkflow": {
+        "workflowId": "WF-000769",
+        "title": "Intake folder architecture digitization, exhibition, or preservation project",
+        "surface": "Project Intake",
+        "objectType": "project"
+      }
+    },
+    {
+      "name": "record",
+      "workflowCount": 8640,
+      "representativeWorkflow": {
+        "workflowId": "WF-000757",
+        "title": "Capture folder architecture catalog, archive, or collection record",
+        "surface": "Record Inbox",
+        "objectType": "record"
+      }
+    },
+    {
+      "name": "research",
+      "workflowCount": 10800,
+      "representativeWorkflow": {
+        "workflowId": "WF-000013",
+        "title": "Frame a question about new computer setup technical evidence set",
+        "surface": "Research Workspace",
+        "objectType": "research"
+      }
+    },
+    {
+      "name": "schedule",
+      "workflowCount": 3600,
+      "representativeWorkflow": {
+        "workflowId": "WF-001489",
+        "title": "Define the scheduling need for query formulation research session or review deadline",
+        "surface": "Scheduler",
+        "objectType": "schedule"
+      }
+    },
+    {
+      "name": "system",
+      "workflowCount": 1320,
+      "representativeWorkflow": {
+        "workflowId": "WF-000037",
+        "title": "Assess the need for new computer setup system, configuration, or toolchain",
+        "surface": "Decision Brief",
+        "objectType": "system"
+      }
+    },
+    {
+      "name": "transaction",
+      "workflowCount": 1680,
+      "representativeWorkflow": {
+        "workflowId": "WF-005809",
+        "title": "Initiate income tracking payment, transfer, or posting",
+        "surface": "Transaction Form",
+        "objectType": "transaction"
+      }
+    }
+  ],
+  "surfaces": [
+    {
+      "name": "Analysis Canvas",
+      "workflowCount": 1150,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000020",
+        "title": "Analyze findings about new computer setup technical evidence set",
+        "surface": "Analysis Canvas",
+        "objectType": "research"
+      }
+    },
+    {
+      "name": "Approval Flow",
+      "workflowCount": 2670,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000008",
+        "title": "Approve or choose new computer setup requirement or design decision",
+        "surface": "Approval Flow",
+        "objectType": "decision"
+      }
+    },
+    {
+      "name": "Archive Manager",
+      "workflowCount": 1020,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000768",
+        "title": "Archive or dispose of folder architecture catalog, archive, or collection record",
+        "surface": "Archive Manager",
+        "objectType": "record"
+      }
+    },
+    {
+      "name": "Assessment Panel",
+      "workflowCount": 40,
+      "grammar": "orient",
+      "representativeWorkflow": {
+        "workflowId": "WF-014449",
+        "title": "Assess the baseline for course selection practice or assignment",
+        "surface": "Assessment Panel",
+        "objectType": "learning"
+      }
+    },
+    {
+      "name": "Asset Browser",
+      "workflowCount": 100,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-021658",
+        "title": "Package brand messaging content draft or edition",
+        "surface": "Asset Browser",
+        "objectType": "creative"
+      }
+    },
+    {
+      "name": "Audience Map",
+      "workflowCount": 390,
+      "grammar": "spatialize",
+      "representativeWorkflow": {
+        "workflowId": "WF-000781",
+        "title": "Define the audience and purpose for folder architecture patron, donor, or public communication",
+        "surface": "Audience Map",
+        "objectType": "communication"
+      }
+    },
+    {
+      "name": "Audit Trail",
+      "workflowCount": 720,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000767",
+        "title": "Audit folder architecture catalog, archive, or collection record",
+        "surface": "Audit Trail",
+        "objectType": "record"
+      }
+    },
+    {
+      "name": "Availability Grid",
+      "workflowCount": 600,
+      "grammar": "compare",
+      "representativeWorkflow": {
+        "workflowId": "WF-001490",
+        "title": "Gather availability for query formulation research session or review deadline",
+        "surface": "Availability Grid",
+        "objectType": "schedule"
+      }
+    },
+    {
+      "name": "Backup Manager",
+      "workflowCount": 110,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000047",
+        "title": "Back up and recover new computer setup system, configuration, or toolchain",
+        "surface": "Backup Manager",
+        "objectType": "system"
+      }
+    },
+    {
+      "name": "Booking Flow",
+      "workflowCount": 300,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-001493",
+        "title": "Reserve or book query formulation research session or review deadline",
+        "surface": "Booking Flow",
+        "objectType": "schedule"
+      }
+    },
+    {
+      "name": "Calendar",
+      "workflowCount": 600,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-001494",
+        "title": "Add logistics to query formulation research session or review deadline",
+        "surface": "Calendar",
+        "objectType": "schedule"
+      }
+    },
+    {
+      "name": "Campaign Scheduler",
+      "workflowCount": 670,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-000788",
+        "title": "Schedule folder architecture patron, donor, or public communication",
+        "surface": "Campaign Scheduler",
+        "objectType": "communication"
+      }
+    },
+    {
+      "name": "Case File",
+      "workflowCount": 840,
+      "grammar": "orient",
+      "representativeWorkflow": {
+        "workflowId": "WF-000061",
+        "title": "Intake new computer setup defect, outage, or support case",
+        "surface": "Case File",
+        "objectType": "case"
+      }
+    },
+    {
+      "name": "Case Queue",
+      "workflowCount": 420,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-000063",
+        "title": "Assign new computer setup defect, outage, or support case",
+        "surface": "Case Queue",
+        "objectType": "case"
+      }
+    },
+    {
+      "name": "Case Room",
+      "workflowCount": 420,
+      "grammar": "spatialize",
+      "representativeWorkflow": {
+        "workflowId": "WF-000067",
+        "title": "Coordinate new computer setup defect, outage, or support case",
+        "surface": "Case Room",
+        "objectType": "case"
+      }
+    },
+    {
+      "name": "Catch-up Summary",
+      "workflowCount": 1040,
+      "grammar": "orient",
+      "representativeWorkflow": {
+        "workflowId": "WF-000782",
+        "title": "Gather context for folder architecture patron, donor, or public communication",
+        "surface": "Catch-up Summary",
+        "objectType": "communication"
+      }
+    },
+    {
+      "name": "Checklist",
+      "workflowCount": 140,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-005811",
+        "title": "Gather requirements for income tracking payment, transfer, or posting",
+        "surface": "Checklist",
+        "objectType": "transaction"
+      }
+    },
+    {
+      "name": "Citation Notebook",
+      "workflowCount": 900,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000017",
+        "title": "Extract evidence about new computer setup technical evidence set",
+        "surface": "Citation Notebook",
+        "objectType": "research"
+      }
+    },
+    {
+      "name": "Classification Board",
+      "workflowCount": 720,
+      "grammar": "spatialize",
+      "representativeWorkflow": {
+        "workflowId": "WF-000760",
+        "title": "Classify and tag folder architecture catalog, archive, or collection record",
+        "surface": "Classification Board",
+        "objectType": "record"
+      }
+    },
+    {
+      "name": "Comparison Table",
+      "workflowCount": 2930,
+      "grammar": "compare",
+      "representativeWorkflow": {
+        "workflowId": "WF-000002",
+        "title": "Define criteria for new computer setup requirement or design decision",
+        "surface": "Comparison Table",
+        "objectType": "decision"
+      }
+    },
+    {
+      "name": "Compliance Matrix",
+      "workflowCount": 20,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-050435",
+        "title": "Monitor compliance with public policy development policy, rule, or service standard",
+        "surface": "Compliance Matrix",
+        "objectType": "policy"
+      }
+    },
+    {
+      "name": "Configuration Panel",
+      "workflowCount": 110,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-000039",
+        "title": "Configure new computer setup system, configuration, or toolchain",
+        "surface": "Configuration Panel",
+        "objectType": "system"
+      }
+    },
+    {
+      "name": "Confirmation Panel",
+      "workflowCount": 140,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-005817",
+        "title": "Confirm income tracking payment, transfer, or posting",
+        "surface": "Confirmation Panel",
+        "objectType": "transaction"
+      }
+    },
+    {
+      "name": "Consultation Workspace",
+      "workflowCount": 920,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000007",
+        "title": "Consult stakeholders on new computer setup requirement or design decision",
+        "surface": "Consultation Workspace",
+        "objectType": "decision"
+      }
+    },
+    {
+      "name": "Creative Studio",
+      "workflowCount": 100,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-021649",
+        "title": "Create a brief for brand messaging content draft or edition",
+        "surface": "Creative Studio",
+        "objectType": "creative"
+      }
+    },
+    {
+      "name": "Data Intake",
+      "workflowCount": 250,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000051",
+        "title": "Acquire new computer setup telemetry, test results, or operational dataset",
+        "surface": "Data Intake",
+        "objectType": "data"
+      }
+    },
+    {
+      "name": "Data Pipeline",
+      "workflowCount": 500,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-000053",
+        "title": "Transform new computer setup telemetry, test results, or operational dataset",
+        "surface": "Data Pipeline",
+        "objectType": "data"
+      }
+    },
+    {
+      "name": "Data Portal",
+      "workflowCount": 250,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000057",
+        "title": "Share new computer setup telemetry, test results, or operational dataset",
+        "surface": "Data Portal",
+        "objectType": "data"
+      }
+    },
+    {
+      "name": "Data Table",
+      "workflowCount": 250,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000052",
+        "title": "Clean new computer setup telemetry, test results, or operational dataset",
+        "surface": "Data Table",
+        "objectType": "data"
+      }
+    },
+    {
+      "name": "Decision Brief",
+      "workflowCount": 3230,
+      "grammar": "orient",
+      "representativeWorkflow": {
+        "workflowId": "WF-000001",
+        "title": "Frame new computer setup requirement or design decision",
+        "surface": "Decision Brief",
+        "objectType": "decision"
+      }
+    },
+    {
+      "name": "Deployment Console",
+      "workflowCount": 110,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000043",
+        "title": "Deploy new computer setup system, configuration, or toolchain",
+        "surface": "Deployment Console",
+        "objectType": "system"
+      }
+    },
+    {
+      "name": "Document Packet",
+      "workflowCount": 140,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-005813",
+        "title": "Attach documents to income tracking payment, transfer, or posting",
+        "surface": "Document Packet",
+        "objectType": "transaction"
+      }
+    },
+    {
+      "name": "Editor",
+      "workflowCount": 920,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-000764",
+        "title": "Update and version folder architecture catalog, archive, or collection record",
+        "surface": "Editor",
+        "objectType": "record"
+      }
+    },
+    {
+      "name": "Evidence Board",
+      "workflowCount": 840,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000064",
+        "title": "Gather evidence for new computer setup defect, outage, or support case",
+        "surface": "Evidence Board",
+        "objectType": "case"
+      }
+    },
+    {
+      "name": "Evidence Matrix",
+      "workflowCount": 1800,
+      "grammar": "compare",
+      "representativeWorkflow": {
+        "workflowId": "WF-000016",
+        "title": "Evaluate sources about new computer setup technical evidence set",
+        "surface": "Evidence Matrix",
+        "objectType": "research"
+      }
+    },
+    {
+      "name": "Implementation Board",
+      "workflowCount": 20,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-050434",
+        "title": "Implement public policy development policy, rule, or service standard",
+        "surface": "Implementation Board",
+        "objectType": "policy"
+      }
+    },
+    {
+      "name": "Import Workspace",
+      "workflowCount": 720,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000758",
+        "title": "Import or digitize folder architecture catalog, archive, or collection record",
+        "surface": "Import Workspace",
+        "objectType": "record"
+      }
+    },
+    {
+      "name": "Incident Room",
+      "workflowCount": 110,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000045",
+        "title": "Troubleshoot new computer setup system, configuration, or toolchain",
+        "surface": "Incident Room",
+        "objectType": "system"
+      }
+    },
+    {
+      "name": "Infinite Canvas",
+      "workflowCount": 2250,
+      "grammar": "spatialize",
+      "representativeWorkflow": {
+        "workflowId": "WF-000018",
+        "title": "Organize evidence about new computer setup technical evidence set",
+        "surface": "Infinite Canvas",
+        "objectType": "research"
+      }
+    },
+    {
+      "name": "Integration Map",
+      "workflowCount": 110,
+      "grammar": "spatialize",
+      "representativeWorkflow": {
+        "workflowId": "WF-000040",
+        "title": "Integrate new computer setup system, configuration, or toolchain",
+        "surface": "Integration Map",
+        "objectType": "system"
+      }
+    },
+    {
+      "name": "Launch Console",
+      "workflowCount": 330,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000779",
+        "title": "Launch or hand off folder architecture digitization, exhibition, or preservation project",
+        "surface": "Launch Console",
+        "objectType": "project"
+      }
+    },
+    {
+      "name": "Learning Path",
+      "workflowCount": 40,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-014450",
+        "title": "Set a goal for course selection practice or assignment",
+        "surface": "Learning Path",
+        "objectType": "learning"
+      }
+    },
+    {
+      "name": "Lifecycle Console",
+      "workflowCount": 110,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000048",
+        "title": "Optimize or retire new computer setup system, configuration, or toolchain",
+        "surface": "Lifecycle Console",
+        "objectType": "system"
+      }
+    },
+    {
+      "name": "Media Studio",
+      "workflowCount": 100,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-021656",
+        "title": "Produce brand messaging content draft or edition",
+        "surface": "Media Studio",
+        "objectType": "creative"
+      }
+    },
+    {
+      "name": "Message Composer",
+      "workflowCount": 2360,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-000010",
+        "title": "Communicate new computer setup requirement or design decision",
+        "surface": "Message Composer",
+        "objectType": "decision"
+      }
+    },
+    {
+      "name": "Metric Studio",
+      "workflowCount": 250,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000049",
+        "title": "Define the question or metric for new computer setup telemetry, test results, or operational dataset",
+        "surface": "Metric Studio",
+        "objectType": "data"
+      }
+    },
+    {
+      "name": "Migration Console",
+      "workflowCount": 110,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000041",
+        "title": "Migrate data into new computer setup system, configuration, or toolchain",
+        "surface": "Migration Console",
+        "objectType": "system"
+      }
+    },
+    {
+      "name": "Milestone Timeline",
+      "workflowCount": 820,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-000029",
+        "title": "Build a timeline for new computer setup implementation and rollout plan",
+        "surface": "Milestone Timeline",
+        "objectType": "plan"
+      }
+    },
+    {
+      "name": "Monitoring Dashboard",
+      "workflowCount": 110,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-000044",
+        "title": "Monitor new computer setup system, configuration, or toolchain",
+        "surface": "Monitoring Dashboard",
+        "objectType": "system"
+      }
+    },
+    {
+      "name": "Outcome Dashboard",
+      "workflowCount": 1320,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-000011",
+        "title": "Monitor outcomes from new computer setup requirement or design decision",
+        "surface": "Outcome Dashboard",
+        "objectType": "decision"
+      }
+    },
+    {
+      "name": "Payment Flow",
+      "workflowCount": 140,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-005816",
+        "title": "Execute or pay income tracking payment, transfer, or posting",
+        "surface": "Payment Flow",
+        "objectType": "transaction"
+      }
+    },
+    {
+      "name": "Plan Builder",
+      "workflowCount": 1640,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-000025",
+        "title": "Define the outcome for new computer setup implementation and rollout plan",
+        "surface": "Plan Builder",
+        "objectType": "plan"
+      }
+    },
+    {
+      "name": "Policy Editor",
+      "workflowCount": 40,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-050428",
+        "title": "Draft public policy development policy, rule, or service standard",
+        "surface": "Policy Editor",
+        "objectType": "policy"
+      }
+    },
+    {
+      "name": "Policy Workspace",
+      "workflowCount": 40,
+      "grammar": "orient",
+      "representativeWorkflow": {
+        "workflowId": "WF-050425",
+        "title": "Identify the need for public policy development policy, rule, or service standard",
+        "surface": "Policy Workspace",
+        "objectType": "policy"
+      }
+    },
+    {
+      "name": "Portfolio",
+      "workflowCount": 20,
+      "grammar": "orient",
+      "representativeWorkflow": {
+        "workflowId": "WF-014460",
+        "title": "Archive and share course selection practice or assignment",
+        "surface": "Portfolio",
+        "objectType": "learning"
+      }
+    },
+    {
+      "name": "Practice Workspace",
+      "workflowCount": 40,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-014454",
+        "title": "Practice course selection practice or assignment",
+        "surface": "Practice Workspace",
+        "objectType": "learning"
+      }
+    },
+    {
+      "name": "Progress Dashboard",
+      "workflowCount": 20,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-014458",
+        "title": "Track progress in course selection practice or assignment",
+        "surface": "Progress Dashboard",
+        "objectType": "learning"
+      }
+    },
+    {
+      "name": "Project Brief",
+      "workflowCount": 330,
+      "grammar": "orient",
+      "representativeWorkflow": {
+        "workflowId": "WF-000770",
+        "title": "Scope folder architecture digitization, exhibition, or preservation project",
+        "surface": "Project Brief",
+        "objectType": "project"
+      }
+    },
+    {
+      "name": "Project Cockpit",
+      "workflowCount": 2300,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-000034",
+        "title": "Launch new computer setup implementation and rollout plan",
+        "surface": "Project Cockpit",
+        "objectType": "plan"
+      }
+    },
+    {
+      "name": "Project Intake",
+      "workflowCount": 330,
+      "grammar": "orient",
+      "representativeWorkflow": {
+        "workflowId": "WF-000769",
+        "title": "Intake folder architecture digitization, exhibition, or preservation project",
+        "surface": "Project Intake",
+        "objectType": "project"
+      }
+    },
+    {
+      "name": "Project Workspace",
+      "workflowCount": 20,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-014459",
+        "title": "Apply course selection practice or assignment",
+        "surface": "Project Workspace",
+        "objectType": "learning"
+      }
+    },
+    {
+      "name": "Publishing Flow",
+      "workflowCount": 490,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000789",
+        "title": "Send or publish folder architecture patron, donor, or public communication",
+        "surface": "Publishing Flow",
+        "objectType": "communication"
+      }
+    },
+    {
+      "name": "Quality Dashboard",
+      "workflowCount": 1220,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-000054",
+        "title": "Validate new computer setup telemetry, test results, or operational dataset",
+        "surface": "Quality Dashboard",
+        "objectType": "data"
+      }
+    },
+    {
+      "name": "Reconciliation Table",
+      "workflowCount": 140,
+      "grammar": "compare",
+      "representativeWorkflow": {
+        "workflowId": "WF-005819",
+        "title": "Reconcile or dispute income tracking payment, transfer, or posting",
+        "surface": "Reconciliation Table",
+        "objectType": "transaction"
+      }
+    },
+    {
+      "name": "Record Inbox",
+      "workflowCount": 720,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-000757",
+        "title": "Capture folder architecture catalog, archive, or collection record",
+        "surface": "Record Inbox",
+        "objectType": "record"
+      }
+    },
+    {
+      "name": "Reproducibility Workspace",
+      "workflowCount": 250,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-000060",
+        "title": "Document and archive new computer setup telemetry, test results, or operational dataset",
+        "surface": "Reproducibility Workspace",
+        "objectType": "data"
+      }
+    },
+    {
+      "name": "Research Workspace",
+      "workflowCount": 3640,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000003",
+        "title": "Collect evidence for new computer setup requirement or design decision",
+        "surface": "Research Workspace",
+        "objectType": "decision"
+      }
+    },
+    {
+      "name": "Resolution Flow",
+      "workflowCount": 420,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000070",
+        "title": "Execute resolution for new computer setup defect, outage, or support case",
+        "surface": "Resolution Flow",
+        "objectType": "case"
+      }
+    },
+    {
+      "name": "Resource Board",
+      "workflowCount": 1150,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-000028",
+        "title": "Estimate resources for new computer setup implementation and rollout plan",
+        "surface": "Resource Board",
+        "objectType": "plan"
+      }
+    },
+    {
+      "name": "Response Tracker",
+      "workflowCount": 740,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-000790",
+        "title": "Track responses to folder architecture patron, donor, or public communication",
+        "surface": "Response Tracker",
+        "objectType": "communication"
+      }
+    },
+    {
+      "name": "Responsibility Matrix",
+      "workflowCount": 820,
+      "grammar": "spatialize",
+      "representativeWorkflow": {
+        "workflowId": "WF-000030",
+        "title": "Assign ownership for new computer setup implementation and rollout plan",
+        "surface": "Responsibility Matrix",
+        "objectType": "plan"
+      }
+    },
+    {
+      "name": "Retrospective Canvas",
+      "workflowCount": 1250,
+      "grammar": "orient",
+      "representativeWorkflow": {
+        "workflowId": "WF-000036",
+        "title": "Close and review new computer setup implementation and rollout plan",
+        "surface": "Retrospective Canvas",
+        "objectType": "plan"
+      }
+    },
+    {
+      "name": "Review Room",
+      "workflowCount": 1960,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000023",
+        "title": "Verify research about new computer setup technical evidence set",
+        "surface": "Review Room",
+        "objectType": "research"
+      }
+    },
+    {
+      "name": "Risk Register",
+      "workflowCount": 2050,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-000006",
+        "title": "Assess risks in new computer setup requirement or design decision",
+        "surface": "Risk Register",
+        "objectType": "decision"
+      }
+    },
+    {
+      "name": "Scenario Model",
+      "workflowCount": 920,
+      "grammar": "compare",
+      "representativeWorkflow": {
+        "workflowId": "WF-000005",
+        "title": "Model scenarios for new computer setup requirement or design decision",
+        "surface": "Scenario Model",
+        "objectType": "decision"
+      }
+    },
+    {
+      "name": "Scheduler",
+      "workflowCount": 600,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-001489",
+        "title": "Define the scheduling need for query formulation research session or review deadline",
+        "surface": "Scheduler",
+        "objectType": "schedule"
+      }
+    },
+    {
+      "name": "Schema Designer",
+      "workflowCount": 250,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-000050",
+        "title": "Define a schema for new computer setup telemetry, test results, or operational dataset",
+        "surface": "Schema Designer",
+        "objectType": "data"
+      }
+    },
+    {
+      "name": "Search Workspace",
+      "workflowCount": 720,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000763",
+        "title": "Search and retrieve folder architecture catalog, archive, or collection record",
+        "surface": "Search Workspace",
+        "objectType": "record"
+      }
+    },
+    {
+      "name": "Secure Vault",
+      "workflowCount": 1760,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000024",
+        "title": "Archive research about new computer setup technical evidence set",
+        "surface": "Secure Vault",
+        "objectType": "research"
+      }
+    },
+    {
+      "name": "Security Console",
+      "workflowCount": 110,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000046",
+        "title": "Secure new computer setup system, configuration, or toolchain",
+        "surface": "Security Console",
+        "objectType": "system"
+      }
+    },
+    {
+      "name": "Sharing Panel",
+      "workflowCount": 720,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-000765",
+        "title": "Share folder architecture catalog, archive, or collection record",
+        "surface": "Sharing Panel",
+        "objectType": "record"
+      }
+    },
+    {
+      "name": "Source Map",
+      "workflowCount": 900,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000015",
+        "title": "Collect sources about new computer setup technical evidence set",
+        "surface": "Source Map",
+        "objectType": "research"
+      }
+    },
+    {
+      "name": "Status Tracker",
+      "workflowCount": 140,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-005818",
+        "title": "Track income tracking payment, transfer, or posting",
+        "surface": "Status Tracker",
+        "objectType": "transaction"
+      }
+    },
+    {
+      "name": "Storyboard",
+      "workflowCount": 100,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-021652",
+        "title": "Outline brand messaging content draft or edition",
+        "surface": "Storyboard",
+        "objectType": "creative"
+      }
+    },
+    {
+      "name": "Structured Form",
+      "workflowCount": 860,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-000759",
+        "title": "Normalize folder architecture catalog, archive, or collection record",
+        "surface": "Structured Form",
+        "objectType": "record"
+      }
+    },
+    {
+      "name": "Study Workspace",
+      "workflowCount": 20,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-014453",
+        "title": "Study course selection practice or assignment",
+        "surface": "Study Workspace",
+        "objectType": "learning"
+      }
+    },
+    {
+      "name": "Task Board",
+      "workflowCount": 1150,
+      "grammar": "sequence",
+      "representativeWorkflow": {
+        "workflowId": "WF-000027",
+        "title": "Decompose new computer setup implementation and rollout plan",
+        "surface": "Task Board",
+        "objectType": "plan"
+      }
+    },
+    {
+      "name": "Test Runner",
+      "workflowCount": 110,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000042",
+        "title": "Test new computer setup system, configuration, or toolchain",
+        "surface": "Test Runner",
+        "objectType": "system"
+      }
+    },
+    {
+      "name": "Transaction Form",
+      "workflowCount": 140,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-005809",
+        "title": "Initiate income tracking payment, transfer, or posting",
+        "surface": "Transaction Form",
+        "objectType": "transaction"
+      }
+    },
+    {
+      "name": "Translation Desk",
+      "workflowCount": 370,
+      "grammar": "compose",
+      "representativeWorkflow": {
+        "workflowId": "WF-000786",
+        "title": "Translate or adapt folder architecture patron, donor, or public communication",
+        "surface": "Translation Desk",
+        "objectType": "communication"
+      }
+    },
+    {
+      "name": "Triage Queue",
+      "workflowCount": 420,
+      "grammar": "monitor",
+      "representativeWorkflow": {
+        "workflowId": "WF-000062",
+        "title": "Triage new computer setup defect, outage, or support case",
+        "surface": "Triage Queue",
+        "objectType": "case"
+      }
+    },
+    {
+      "name": "Verification Flow",
+      "workflowCount": 140,
+      "grammar": "commit",
+      "representativeWorkflow": {
+        "workflowId": "WF-005810",
+        "title": "Verify identity or eligibility for income tracking payment, transfer, or posting",
+        "surface": "Verification Flow",
+        "objectType": "transaction"
+      }
+    },
+    {
+      "name": "Visualization Studio",
+      "workflowCount": 1150,
+      "grammar": "investigate",
+      "representativeWorkflow": {
+        "workflowId": "WF-000021",
+        "title": "Visualize findings about new computer setup technical evidence set",
+        "surface": "Visualization Studio",
+        "objectType": "research"
+      }
+    },
+    {
+      "name": "Workshop Canvas",
+      "workflowCount": 330,
+      "grammar": "spatialize",
+      "representativeWorkflow": {
+        "workflowId": "WF-000773",
+        "title": "Kick off folder architecture digitization, exhibition, or preservation project",
+        "surface": "Workshop Canvas",
+        "objectType": "project"
+      }
+    }
+  ]
+}

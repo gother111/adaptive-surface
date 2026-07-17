@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "context-capsule:durable:123e4567-e89b-12d3-a456-426614174000",
+  "capturedAt": 1000,
+  "taskIdentity": {
+    "workflowObjectKind": "message",
+    "objectiveKind": "draft_email",
+    "itemCount": 1,
+    "hasMore": false,
+    "criterionKinds": [],
+    "sourceKinds": [
+      "mail"
+    ],
+    "resumeMode": "orientation_requires_refresh"
+  },
+  "workspace": {
+    "sessionId": "workspace:durable:123e4567-e89b-12d3-a456-426614174000",
+    "active": true,
+    "primarySurfaceId": "surface:durable:1",
+    "currentGoal": "Prepare an email",
+    "mode": "composing",
+    "surfaces": [
+      {
+        "id": "surface:durable:1",
+        "kind": "email_draft",
+        "role": "primary",
+        "zone": "main",
+        "status": "active",
+        "createdAt": 900,
+        "updatedAt": 1000
+      }
+    ]
+  },
+  "semantic": {
+    "operation": "compose",
+    "planId": null,
+    "presentationId": "surface:durable:1",
+    "focusedSemanticId": "surface:durable:1",
+    "selectedSemanticIds": [
+      "surface:durable:1"
+    ]
+  },
+  "continuity": {
+    "scopeLabels": [],
+    "filterLabels": [],
+    "assumptionLabels": [],
+    "unresolvedLabels": [],
+    "lastCompletedAction": null,
+    "nextIntendedAction": {
+      "id": "action:durable:next",
+      "label": "mail draft"
+    },
+    "sourceReferences": [
+      {
+        "id": "source:durable:mail",
+        "label": "Mail"
+      }
+    ],
+    "pendingApprovalIds": [],
+    "reversibleHistory": []
+  }
+}

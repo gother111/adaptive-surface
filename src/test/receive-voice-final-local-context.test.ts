@@ -2,6 +2,22 @@ import { describe, expect, it } from "vitest";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 
 describe("receiveVoiceFinal local context routing", () => {
+  it("keeps Mail evidence inside a launch comparison objective", () => {
+    useSurfaceStore.getState().clearWorkspace();
+    useSurfaceStore.getState().receiveVoiceFinal(
+      "Compare our three launch plans using cost, deadline, risk, and Sarah's latest email.",
+    );
+
+    const state = useSurfaceStore.getState();
+    const activeObjective = state.objectives.find(
+      (objective) => objective.id === state.activeObjectiveId,
+    );
+    expect(activeObjective?.kind).toBe("compare_options");
+    expect(state.workspaceSession.surfaces.some(
+      (surface) => surface.props.adapter === "email_triage_artifact",
+    )).toBe(false);
+  });
+
   it("routes local-context phrases through foundation command path without legacy action", () => {
     useSurfaceStore.getState().clearWorkspace();
     useSurfaceStore.getState().receiveVoiceFinal("can you pull up my recent emails");

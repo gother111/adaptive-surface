@@ -19,12 +19,15 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useSurfaceAnnouncementsEnabled } from "@/surface-engine/surface-announcement-context";
+import { isVisualizationSpec, VisualizationCard, VISUALIZATION_SIZES } from "@/visualizations";
 import type {
   ActionListProps,
   ApprovalGateProps,
   ComparisonTableProps,
   ConfidenceBadgeProps,
   CalendarContextProps,
+  DataVisualizationProps,
   DataBindingChipProps,
   DecisionMatrixProps,
   DecisionOptionCardProps,
@@ -81,6 +84,7 @@ export const surfaceComponentRegistry: ComponentRegistry = {
   email_draft_surface: EmailDraftSurface,
   email_body: EmailBody,
   calendar_context: CalendarContext,
+  data_visualization: DataVisualization,
 };
 
 export function getSurfaceComponent(type: SurfaceComponentType) {
@@ -101,13 +105,17 @@ export const SafeFallback = memo(function SafeFallback({ node }: SurfaceComponen
 
 function SurfaceFrame({ node, children }: SurfaceComponentRenderProps) {
   const props = node.props as SurfaceFrameProps;
+  const announcementsEnabled = useSurfaceAnnouncementsEnabled();
   const statusLabel = props.statusLabel ?? (node.streaming ? "Building surface" : "Surface ready");
   const showStatus = node.streaming || !["surface ready", "ready", "available", "complete"].includes(statusLabel.toLowerCase());
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-5 px-6 py-7 lg:px-8">
       {showStatus ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
+        <div
+          className="flex items-center gap-2 text-sm text-muted-foreground"
+          aria-live={announcementsEnabled ? "polite" : undefined}
+        >
           <CircleDashed className={cn("size-4", node.streaming ? "animate-spin text-primary" : "text-muted-foreground")} />
           {statusLabel}
         </div>
@@ -352,6 +360,20 @@ function CalendarContext({ node }: SurfaceComponentRenderProps) {
       </div>
     </aside>
   );
+}
+
+function DataVisualization({ node }: SurfaceComponentRenderProps) {
+  const props = node.props as DataVisualizationProps;
+  if (!isVisualizationSpec(props.spec)) {
+    return (
+      <div className="rounded-lg border border-border-subtle bg-surface-2 p-4 text-sm text-muted-foreground">
+        Visualization data did not match the approved typed contract.
+      </div>
+    );
+  }
+
+  const size = props.size && VISUALIZATION_SIZES.includes(props.size) ? props.size : undefined;
+  return <VisualizationCard spec={props.spec} size={size} selectedId={props.selectedId} />;
 }
 
 function RiskBadge({ node }: SurfaceComponentRenderProps) {

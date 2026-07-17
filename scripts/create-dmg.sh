@@ -14,6 +14,23 @@ fi
 
 mkdir -p "$DMG_DIR"
 
+CODESIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
+if [[ "$CODESIGN_IDENTITY" == "-" ]]; then
+  CODESIGN_ARGS=(--timestamp=none)
+  echo "No Apple signing identity configured; creating a locally verifiable ad-hoc bundle."
+else
+  CODESIGN_ARGS=(--options runtime --timestamp)
+  echo "Signing the bundle with the configured Apple identity."
+fi
+
+codesign --force --sign "$CODESIGN_IDENTITY" "${CODESIGN_ARGS[@]}" \
+  "$APP_PATH/Contents/MacOS/adaptive-surface-nm-host"
+codesign --force --sign "$CODESIGN_IDENTITY" "${CODESIGN_ARGS[@]}" \
+  "$APP_PATH/Contents/MacOS/adaptive-surface"
+codesign --force --sign "$CODESIGN_IDENTITY" "${CODESIGN_ARGS[@]}" \
+  "$APP_PATH"
+codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
 hdiutil create \
   -volname "Adaptive Surface" \
   -srcfolder "$APP_PATH" \

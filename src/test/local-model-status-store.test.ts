@@ -267,6 +267,8 @@ describe("local model status refresh", () => {
       foundationCommandMemory: {
         pendingApproval: {
           kind: "create_note",
+          referentId: "foundation-approval",
+          previewRevision: "approval-preview:create_note:test",
           request: { title: "Synthetic pending note", body: "must remain pending" },
           utterance: "create a synthetic note",
         },

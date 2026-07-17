@@ -91,15 +91,33 @@ pub enum MailBodyStatus {
     Unavailable,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MailIdentityStatusV1 {
+    Stable,
+    Degraded,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountRoleCoverageStatusV1 {
+    PresentWithMessages,
+    PresentZero,
+    RoleNotDiscovered,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailScanMessageV1 {
     pub id: String,
     pub thread_id: String,
+    pub thread_identity_status: MailIdentityStatusV1,
     pub account_id: String,
+    pub account_identity_status: MailIdentityStatusV1,
     pub mailbox_id: String,
     pub mailbox_label: String,
     pub mailbox_role: MailboxRole,
+    pub exact_duplicate_group_id: Option<String>,
     pub subject: String,
     pub sender: String,
     pub preview: Option<String>,
@@ -116,8 +134,20 @@ pub struct MailScanMessageV1 {
 pub struct MailboxScanCoverageV1 {
     pub mailbox_id: String,
     pub account_id: String,
+    pub account_identity_status: MailIdentityStatusV1,
     pub mailbox_label: String,
     pub mailbox_role: MailboxRole,
+    pub discovered_in_scope: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountRoleScanCoverageV1 {
+    pub account_id: String,
+    pub account_identity_status: MailIdentityStatusV1,
+    pub mailbox_role: MailboxRole,
+    pub status: AccountRoleCoverageStatusV1,
+    pub mailbox_ids: Vec<String>,
     pub discovered_in_scope: usize,
 }
 
@@ -129,6 +159,15 @@ pub struct MailScanCoverageV1 {
     pub bodies_available_this_page: usize,
     pub bodies_unavailable_this_page: usize,
     pub mailboxes: Vec<MailboxScanCoverageV1>,
+    pub account_roles: Vec<AccountRoleScanCoverageV1>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailScanSchemaCapabilitiesV1 {
+    pub conversation_identity_available: bool,
+    pub exact_duplicate_identity_available: bool,
+    pub mailbox_source_fallback_available: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -142,6 +181,7 @@ pub struct MailScanPageV1 {
     pub complete: bool,
     pub messages: Vec<MailScanMessageV1>,
     pub coverage: MailScanCoverageV1,
+    pub schema_capabilities: MailScanSchemaCapabilitiesV1,
     pub raw_mail_content_persisted: bool,
     pub writes_to_mailbox: bool,
     pub applied_subject_sender_keyword: Option<String>,
