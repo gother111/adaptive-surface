@@ -1,6 +1,6 @@
 # Cognitive Surface Implementation Plan
 
-Status: end-to-end implementation and release candidate as of 2026-07-17. The
+Status: end-to-end implementation delivered to `main` as of 2026-07-17. The
 deterministic compiler, stable shell, transition runtime, current-session
 Context Capsules, conservative voice behavior, accessibility contracts, and
 an exhaustive live representation registry are implemented. The registry binds
@@ -364,7 +364,7 @@ refresh requirement. Durable delete-one and confirmed clear-all remain absent
 after restart. The encrypted payload must contain no private test sentinel in
 SQLite, and an old capsule must fail after an Apple-access disable epoch.
 
-### CS-5: Automated and isolated native validation complete; delivery acceptance pending
+### CS-5: Automated, isolated native, installed-app, and CI validation complete
 
 - Contract tests for all eight grammars and the representation matrix.
 - Structural complexity, density override, stable identity, delta, transition,
@@ -391,8 +391,9 @@ Acceptance commands are `npm run typecheck`, the targeted Vitest set, the full
 `npm test` suite, the deterministic golden evaluation, `git diff --check`, Rust
 checks/tests, deterministic Atlas verification, rendered browser acceptance at
 desktop and narrow mobile widths, isolated two-launch native recovery QA, and
-production-bundle validation. Live native and installed-app evidence remains
-separate from source-level checks.
+production-bundle validation. Installed-app launch and migration evidence is
+accepted separately from source-level checks; live native provider and
+permission evidence remains a separate gate.
 
 The current automated suite proves compiler contracts, the shell,
 current-session capsules, durable frontend recovery boundaries, twelve
@@ -648,6 +649,11 @@ acceptance, notarization, or study outcomes.
   typecheck, browser build, production web build, and the complete test suite.
 - Final post-documentation `npm run privacy:verify-release`: passed for 504
   files and the same 39 reviewed screenshots.
+- CI portability follow-up: the daily-Mail fixture was bound to its requested
+  local-day window and its negative cases now assert their intended invariant.
+  The focused suite passed 11/11 under UTC, Stockholm, Honolulu, and Kiritimati;
+  the full `TZ=UTC npm run verify:release` corridor then passed 156 files and
+  1,500 tests plus all other release checks.
 - Full `npm test`: 156 files and 1,500 tests passed.
 - `npm run eval:golden`: 58 of 58 tasks passed, including approval safety,
   surface persistence, supporting-surface selection, and context refresh.
@@ -773,5 +779,7 @@ acceptance, notarization, or study outcomes.
   production frontend, app bundle, and DMG were built; the production app was
   safely installed, exact-hash and strict-signature checked, launched, and its
   schema-v3 migration was accepted. Production-identity recovery, status-only
-  capability rendering, notarization, Git commit, push, and CI remain separate
-  and are not claimed in this checkpoint.
+  capability rendering, and notarization remain separate and are not claimed
+  in this checkpoint. Implementation commit `3bff216` and portability correction
+  `60a700e` were pushed to `origin/main`; GitHub Actions run `29577114642`
+  completed successfully on `60a700e`.
