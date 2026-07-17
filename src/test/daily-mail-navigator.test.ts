@@ -48,13 +48,13 @@ describe("daily Mail navigator integration", () => {
 
   it("scans the exact local day through every page and applies one guarded Qwen overlay", async () => {
     const intent = extractDailyMailTriageIntent("What happened in today's mail?", {
-      now: new Date("2026-07-15T18:30:00+02:00"),
+      now: localTestNow(),
     });
     expect(intent).not.toBeNull();
     const messages = [mail("copy-a", "thread-a", "account-a", "mailbox-a-inbox", "inbox"), mail("copy-b", "thread-b", "account-b", "mailbox-b-trash", "trash")];
     mocks.scanMailPage
-      .mockResolvedValueOnce(page([messages[0]], false, 11))
-      .mockResolvedValueOnce(page([messages[1]], true, null));
+      .mockResolvedValueOnce(page([messages[0]], false, 11, intent!.window))
+      .mockResolvedValueOnce(page([messages[1]], true, null, intent!.window));
     mocks.synthesizeDailyMailLocal.mockImplementation(async (request: SynthesizeDailyMailRequestV1) => {
       const refs = request.items.map((item) => item.segments[0].segmentId);
       return {
@@ -134,7 +134,7 @@ describe("daily Mail navigator integration", () => {
       accountIds: ["account-a", "account-b"],
       mailboxRoles: ["inbox", "junk", "trash"],
       localDate: "2026-07-15",
-      timeZone: "Europe/Stockholm",
+      timeZone: intent!.window.timeZone,
       untilExclusive: true,
     });
     expect(props.provenance.writesToMailbox).toBe(false);
@@ -144,7 +144,7 @@ describe("daily Mail navigator integration", () => {
   it("attaches and recomputes strict metadata only for an explicit action-group comparison", async () => {
     const utterance = "Compare today's Mail action groups.";
     const intent = extractDailyMailTriageIntent(utterance, {
-      now: new Date("2026-07-15T18:30:00+02:00"),
+      now: localTestNow(),
     });
     expect(intent).toMatchObject({ comparisonMode: "action_groups" });
     const messages = [
@@ -159,7 +159,7 @@ describe("daily Mail navigator integration", () => {
     messages[1].body = "Please review and approve the contract by today.";
     messages[1].receivedAt = "2026-07-15T10:00:00+02:00";
     messages[1].receivedAtSeconds = messages[0].receivedAtSeconds + 3_600;
-    const completePage = page(messages, true, null, 2);
+    const completePage = page(messages, true, null, intent!.window, 2);
     const accountBInbox = completePage.coverage.mailboxes.find((mailbox) => mailbox.mailboxId === "mailbox-b-inbox");
     const accountBTrash = completePage.coverage.mailboxes.find((mailbox) => mailbox.mailboxId === "mailbox-b-trash");
     const accountBInboxRole = completePage.coverage.accountRoles.find((entry) => (
@@ -208,12 +208,12 @@ describe("daily Mail navigator integration", () => {
 
   it("keeps the deterministic command center when Qwen is unavailable", async () => {
     const intent = extractDailyMailTriageIntent("Summarize today's email visually", {
-      now: new Date("2026-07-15T12:00:00+02:00"),
+      now: localTestNow(12, 0),
     });
     expect(intent).not.toBeNull();
     mocks.scanMailPage.mockResolvedValue(page([
       mail("message-a", "thread-a", "account-a", "mailbox-a-inbox", "inbox"),
-    ], true, null, 1));
+    ], true, null, intent!.window, 1));
     mocks.synthesizeDailyMailLocal.mockImplementation(async (request: SynthesizeDailyMailRequestV1) => ({
       schema: "seemless.daily_mail_synthesis.v1",
       requestId: request.requestId,
@@ -234,43 +234,51 @@ describe("daily Mail navigator integration", () => {
   });
 
   it.each([
-    ["end boundary", (value: MailScanPageV1) => { value.appliedBeforeReceivedAtSeconds = 1; }],
-    ["mailbox role", (value: MailScanPageV1) => { value.requestedRoles = ["inbox"]; }],
-    ["read-only persistence", (value: MailScanPageV1) => {
+    [
+      "end boundary",
+      "requested received-at end boundary",
+      (value: MailScanPageV1) => { value.appliedBeforeReceivedAtSeconds = 1; },
+    ],
+    [
+      "mailbox role",
+      "requested mailbox roles",
+      (value: MailScanPageV1) => { value.requestedRoles = ["inbox"]; },
+    ],
+    ["read-only persistence", "read-only Mail scan contract was violated", (value: MailScanPageV1) => {
       (value as unknown as { rawMailContentPersisted: boolean }).rawMailContentPersisted = true;
     }],
-    ["mailbox mutation", (value: MailScanPageV1) => {
+    ["mailbox mutation", "read-only Mail scan contract was violated", (value: MailScanPageV1) => {
       (value as unknown as { writesToMailbox: boolean }).writesToMailbox = true;
     }],
-  ] as const)("rejects a native page with a mismatched %s contract", async (_label, mutate) => {
+  ] as const)("rejects a native page with a mismatched %s contract", async (_label, expectedError, mutate) => {
     const intent = extractDailyMailTriageIntent("What happened in today's mail?", {
-      now: new Date("2026-07-15T18:30:00+02:00"),
+      now: localTestNow(),
     });
     expect(intent).not.toBeNull();
     const invalid = page([
       mail("message-a", "thread-a", "account-a", "mailbox-a-inbox", "inbox"),
-    ], true, null, 1);
+    ], true, null, intent!.window, 1);
     mutate(invalid);
     mocks.scanMailPage.mockResolvedValue(invalid);
 
     await expect(runLocalInboxNavigator({
       utterance: "What happened in today's mail?",
       intent,
-    })).rejects.toThrow(/mail_search_(?:contract|scope|privacy)/);
+    })).rejects.toThrow(expectedError);
     expect(mocks.synthesizeDailyMailLocal).not.toHaveBeenCalled();
   });
 
   it("rejects pagination drift before accepting the second Mail page", async () => {
     const intent = extractDailyMailTriageIntent("What happened in today's mail?", {
-      now: new Date("2026-07-15T18:30:00+02:00"),
+      now: localTestNow(),
     });
     expect(intent).not.toBeNull();
     const first = page([
       mail("message-a", "thread-a", "account-a", "mailbox-a-inbox", "inbox"),
-    ], false, 11);
+    ], false, 11, intent!.window);
     const second = page([
       mail("message-b", "thread-b", "account-b", "mailbox-b-trash", "trash"),
-    ], true, null);
+    ], true, null, intent!.window);
     second.scanId = "different-scan";
     mocks.scanMailPage
       .mockResolvedValueOnce(first)
@@ -285,7 +293,7 @@ describe("daily Mail navigator integration", () => {
 
   it("keeps subject evidence available to the isolated review when the body is unavailable", async () => {
     const intent = extractDailyMailTriageIntent("What happened in today's mail?", {
-      now: new Date("2026-07-15T18:30:00+02:00"),
+      now: localTestNow(),
     });
     const message = mail("message-a", "thread-a", "account-a", "mailbox-a-inbox", "inbox");
     message.subject = "Interview invitation";
@@ -293,7 +301,7 @@ describe("daily Mail navigator integration", () => {
     message.body = null;
     message.bodyStatus = "unavailable";
     message.bodyErrorCode = "emlx_not_found";
-    mocks.scanMailPage.mockResolvedValue(page([message], true, null, 1));
+    mocks.scanMailPage.mockResolvedValue(page([message], true, null, intent!.window, 1));
     mocks.synthesizeDailyMailLocal.mockImplementation(async (request: SynthesizeDailyMailRequestV1) => ({
       schema: "seemless.daily_mail_synthesis.v1",
       requestId: request.requestId,
@@ -323,12 +331,12 @@ describe("daily Mail navigator integration", () => {
 
   it("rejects a repeated physical message across otherwise stable pages", async () => {
     const intent = extractDailyMailTriageIntent("What happened in today's mail?", {
-      now: new Date("2026-07-15T18:30:00+02:00"),
+      now: localTestNow(),
     });
     const repeated = mail("message-a", "thread-a", "account-a", "mailbox-a-inbox", "inbox");
     mocks.scanMailPage
-      .mockResolvedValueOnce(page([repeated], false, 11, 1))
-      .mockResolvedValueOnce(page([repeated], true, null, 1));
+      .mockResolvedValueOnce(page([repeated], false, 11, intent!.window, 1))
+      .mockResolvedValueOnce(page([repeated], true, null, intent!.window, 1));
 
     await expect(runLocalInboxNavigator({
       utterance: "What happened in today's mail?",
@@ -371,28 +379,50 @@ function page(
   messages: MailScanMessageV1[],
   complete: boolean,
   cursorRowId: number | null,
+  window: {
+    sinceReceivedAtSeconds: number;
+    beforeReceivedAtSeconds: number;
+  },
   discovered = 2,
 ): MailScanPageV1 {
   const roles = ["inbox", "junk", "trash"] as const;
   const accounts = ["account-a", "account-b"];
+  const fixtureBaseReceivedAtSeconds = 1_784_098_800;
+  const normalizedMessages = messages.map((message) => {
+    const receivedAtSeconds = window.sinceReceivedAtSeconds
+      + (9 * 60 * 60)
+      + (message.receivedAtSeconds - fixtureBaseReceivedAtSeconds);
+    if (
+      receivedAtSeconds < window.sinceReceivedAtSeconds
+      || receivedAtSeconds >= window.beforeReceivedAtSeconds
+    ) {
+      throw new Error("Daily Mail fixture timestamp escaped the requested local-day window.");
+    }
+    return {
+      ...message,
+      receivedAt: new Date(receivedAtSeconds * 1_000).toISOString(),
+      receivedAtSeconds,
+    };
+  });
+  const upperReceivedAtSeconds = window.beforeReceivedAtSeconds - 1;
   return {
     schema: "seemless.mail_scan.v1",
     scanId: "daily-mail-scan",
     requestedRoles: [...roles],
-    upperReceivedAtSeconds: 1_784_152_799,
+    upperReceivedAtSeconds,
     nextCursor: complete || cursorRowId === null ? null : {
-      upperReceivedAtSeconds: 1_784_152_799,
+      upperReceivedAtSeconds,
       upperRowId: 20,
       scopeFingerprint: "daily-mail-scope",
-      lastReceivedAtSeconds: messages.at(-1)?.receivedAtSeconds ?? null,
+      lastReceivedAtSeconds: normalizedMessages.at(-1)?.receivedAtSeconds ?? null,
       lastRowId: cursorRowId,
     },
     complete,
-    messages,
+    messages: normalizedMessages,
     coverage: {
       discoveredInScope: discovered,
-      returnedThisPage: messages.length,
-      bodiesAvailableThisPage: messages.length,
+      returnedThisPage: normalizedMessages.length,
+      bodiesAvailableThisPage: normalizedMessages.length,
       bodiesUnavailableThisPage: 0,
       mailboxes: [
         mailboxCoverage("account-a", "mailbox-a-inbox", "Inbox", "inbox", discovered === 1 ? 1 : 1),
@@ -427,9 +457,13 @@ function page(
     rawMailContentPersisted: false,
     writesToMailbox: false,
     appliedSubjectSenderKeyword: null,
-    appliedSinceReceivedAtSeconds: 1_784_066_400,
-    appliedBeforeReceivedAtSeconds: 1_784_152_800,
+    appliedSinceReceivedAtSeconds: window.sinceReceivedAtSeconds,
+    appliedBeforeReceivedAtSeconds: window.beforeReceivedAtSeconds,
   };
+}
+
+function localTestNow(hour = 18, minute = 30): Date {
+  return new Date(2026, 6, 15, hour, minute, 0, 0);
 }
 
 function mailboxCoverage(
