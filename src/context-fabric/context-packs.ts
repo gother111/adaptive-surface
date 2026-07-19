@@ -3,6 +3,7 @@ import {
   type ContextSource,
   type JsonValue,
   type PermissionGrantRequest,
+  type SourceReadiness,
 } from "@/context-fabric/types";
 
 export type ContextPackId =
@@ -31,6 +32,14 @@ export interface ContextPack {
   availability: ContextPackAvailability;
   statusLabel: string;
   matcher: (source: ContextSource) => boolean;
+}
+
+export interface ContextPackStats {
+  pack: ContextPack;
+  matchedSourceCount: number;
+  grantedSourceCount: number;
+  eligibleSourceCount: number;
+  requiredPermissionLevel: PermissionLevel;
 }
 
 export const METADATA_ONLY_PROMISE = "filenames, dates, and types, not file contents";
@@ -66,7 +75,8 @@ export const contextPacks: ContextPack[] = [
     id: "event-memory",
     name: "Event Memory",
     value: "Tie work back to dates and moments.",
-    whatIsIndexed: `Calendar and photo-source metadata: ${METADATA_ONLY_PROMISE}.`,
+    whatIsIndexed:
+      "Level 2 Preview reads calendar event details (title, calendar, time, location, and attendees) and PhotoKit library metadata (dates, albums, dimensions, favorites, and precise location when present). It does not read photo pixels, thumbnails, faces, or file contents.",
     storageNote,
     revokeNote,
     availability: "enableable",
@@ -109,10 +119,65 @@ export function applyPack(
     .filter(pack.matcher)
     .map((source) => ({
       sourceId: source.id,
-      level: PermissionLevel.Metadata,
+      level: requiredPermissionLevelForSource(source),
       scope: { pack: pack.id },
       grantedVia: ONBOARDING_PACK_GRANT_SOURCE,
     }));
+}
+
+/**
+ * The minimum fabric grant that makes a detected source useful. Most sources
+ * only expose presence and file-style metadata at Level 1. EventKit Calendar
+ * and PhotoKit need Level 2 because their adapters read structured event or
+ * library fields rather than detection metadata alone.
+ */
+export function requiredPermissionLevelForSource(source: ContextSource): PermissionLevel {
+  const recipeAdapter = normalize(getSourceConnectorRecipe(source).adapter);
+  const sourceAdapter = normalize(source.adapter);
+  const sourceId = normalize(source.id);
+  const rootUri = normalize(source.rootUri);
+  const adapters = [recipeAdapter, sourceAdapter];
+
+  const requiresPreview = adapters.some(
+    (adapter) =>
+      adapter === "calendar.eventkit" ||
+      adapter.startsWith("calendar.eventkit.") ||
+      adapter === "photos.photokit" ||
+      adapter.startsWith("photos.photokit."),
+  ) || [sourceId, rootUri].some(
+    (identifier) =>
+      identifier === "app:com.apple.ical" ||
+      identifier === "com.apple.ical" ||
+      identifier === "app:com.apple.photos" ||
+      identifier === "com.apple.photos",
+  );
+
+  return requiresPreview ? PermissionLevel.Preview : PermissionLevel.Metadata;
+}
+
+export function createContextPackStats(
+  pack: ContextPack,
+  sources: SourceReadiness[],
+): ContextPackStats {
+  const matchedSources = sources.filter((item) => pack.matcher(item.source));
+  const requiredPermissionLevels = matchedSources.map((item) => requiredPermissionLevelForSource(item.source));
+  const grantedSources = matchedSources.filter(
+    (item) => item.effectiveLevel >= requiredPermissionLevelForSource(item.source),
+  );
+
+  return {
+    pack,
+    matchedSourceCount: matchedSources.length,
+    grantedSourceCount: grantedSources.length,
+    eligibleSourceCount: matchedSources.length - grantedSources.length,
+    requiredPermissionLevel: requiredPermissionLevels.length > 0
+      ? Math.max(...requiredPermissionLevels) as PermissionLevel
+      : defaultPermissionLevelForPack(pack),
+  };
+}
+
+function defaultPermissionLevelForPack(pack: ContextPack): PermissionLevel {
+  return pack.id === "event-memory" ? PermissionLevel.Preview : PermissionLevel.Metadata;
 }
 
 export function sourceBelongsToPack(source: ContextSource, packId: ContextPackId): boolean {

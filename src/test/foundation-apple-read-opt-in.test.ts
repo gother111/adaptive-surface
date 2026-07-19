@@ -111,6 +111,17 @@ describe("Foundation Apple read opt-in", () => {
         bodiesAvailableThisPage: 0,
         bodiesUnavailableThisPage: 0,
         mailboxes: [],
+        accountRoles: [],
+      },
+      schemaCapabilities: {
+        conversationIdentityAvailable: true,
+        exactDuplicateIdentityAvailable: true,
+        mailboxSourceFallbackAvailable: true,
+      },
+      sourceSnapshot: {
+        observedAtSeconds: 2,
+        storeUpdatedAtSeconds: 1,
+        newestMessageReceivedAtSeconds: null,
       },
       rawMailContentPersisted: false,
       writesToMailbox: false,

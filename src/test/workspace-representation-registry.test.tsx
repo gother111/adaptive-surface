@@ -458,6 +458,39 @@ describe("workspace representation registry", () => {
     expect(html).not.toContain("does not provide the validated data required");
   });
 
+  it("keeps typed local-result recovery UI free of compiler fallback jargon", () => {
+    const surface: SurfaceInstance = {
+      id: "foundation-notes_list",
+      kind: "notes_list",
+      role: "primary",
+      zone: "main",
+      status: "active",
+      createdAt: 1,
+      updatedAt: 2,
+      props: {
+        title: "Notes needs attention",
+        status: "adapter_error",
+        command: "show recent notes",
+        adapter: "load_notes",
+        summary: "Notes can be read in this build only while the Notes app is already open.",
+        suggestedNextAction: "Open Notes, return to Adaptive Surface, and try again.",
+        error: "provider=NotesProviderChain exactError=fallback_requires_notes_running",
+      },
+    };
+    const plan: CompiledSurfacePlanV1 = {
+      ...compileChartPlan(),
+      focalObjectId: surface.id,
+      representation: { kind: "claim_source_matrix", reason: "Inspect evidence." },
+    };
+
+    const html = renderToStaticMarkup(renderWorkspaceSurfaceForPlan(surface, plan));
+    expect(html).toContain("Notes needs attention");
+    expect(html).toContain("Open Notes, return to Adaptive Surface, and try again.");
+    expect(html).toContain("Technical details");
+    expect(html).not.toContain("Representation fallback");
+    expect(html).not.toContain("validated data required");
+  });
+
   it("fails closed when producer-owned chart ids are missing or duplicated", () => {
     const missingId = makeChartSurface({
       title: "Missing ids",

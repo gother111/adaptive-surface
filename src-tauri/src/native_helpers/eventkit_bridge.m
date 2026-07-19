@@ -72,6 +72,10 @@ static bool ASRequestAccess(EKEntityType entityType, EKEventStore *store, char *
   __block NSError *requestError = nil;
   dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
 
+  // Runtime selector checks keep the macOS 13 fallback safe even though this
+  // file is compiled against an SDK that marks the macOS 14 APIs as newer.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
   if (entityType == EKEntityTypeEvent && [store respondsToSelector:@selector(requestFullAccessToEventsWithCompletion:)]) {
     [store requestFullAccessToEventsWithCompletion:^(BOOL didGrant, NSError *error) {
       granted = didGrant;
@@ -91,6 +95,7 @@ static bool ASRequestAccess(EKEntityType entityType, EKEventStore *store, char *
       dispatch_semaphore_signal(semaphore);
     }];
   }
+#pragma clang diagnostic pop
 
   dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC);
   if (dispatch_semaphore_wait(semaphore, timeout) != 0) {
@@ -291,6 +296,43 @@ char *adaptive_eventkit_status_json(bool reminders, char **errorOut) {
   @autoreleasepool {
     EKEntityType entityType = reminders ? EKEntityTypeReminder : EKEntityTypeEvent;
     EKAuthorizationStatus status = [EKEventStore authorizationStatusForEntityType:entityType];
+    NSDictionary *result = @{
+      @"statusRaw": @((NSInteger)status),
+      @"status": ASAuthorizationName(status),
+      @"authorized": @(ASStatusAllowsAccess(status))
+    };
+    return ASCopyJSON(result, errorOut);
+  }
+}
+
+char *adaptive_eventkit_request_access_json(bool reminders, char **errorOut) {
+  @autoreleasepool {
+    EKEntityType entityType = reminders ? EKEntityTypeReminder : EKEntityTypeEvent;
+    EKEventStore *store = [[EKEventStore alloc] init];
+    EKAuthorizationStatus status = [EKEventStore authorizationStatusForEntityType:entityType];
+
+    // Never prompt from a status refresh. This entry point is called only by
+    // the explicit Request/Test button in the permission center.
+    if (status == EKAuthorizationStatusNotDetermined) {
+      char *requestError = NULL;
+      if (!ASRequestAccess(entityType, store, &requestError)) {
+        status = [EKEventStore authorizationStatusForEntityType:entityType];
+        // A user choosing Don't Allow is a valid permission result, not an
+        // adapter failure. Return the new status so the UI can offer Settings.
+        if (status == EKAuthorizationStatusDenied || status == EKAuthorizationStatusRestricted) {
+          free(requestError);
+        } else {
+          if (errorOut != NULL) {
+            *errorOut = requestError;
+          } else {
+            free(requestError);
+          }
+          return NULL;
+        }
+      }
+    }
+
+    status = [EKEventStore authorizationStatusForEntityType:entityType];
     NSDictionary *result = @{
       @"statusRaw": @((NSInteger)status),
       @"status": ASAuthorizationName(status),

@@ -75,6 +75,12 @@ export interface MailScanMessageV1 {
   bodyErrorCode?: string | null;
 }
 
+export interface MailSourceSnapshotV1 {
+  observedAtSeconds: number;
+  storeUpdatedAtSeconds: number | null;
+  newestMessageReceivedAtSeconds: number | null;
+}
+
 export interface MailScanPageV1 {
   schema: "seemless.mail_scan.v1";
   scanId: string;
@@ -110,6 +116,7 @@ export interface MailScanPageV1 {
     exactDuplicateIdentityAvailable: boolean;
     mailboxSourceFallbackAvailable: boolean;
   };
+  sourceSnapshot: MailSourceSnapshotV1;
   rawMailContentPersisted: false;
   writesToMailbox: false;
   appliedSubjectSenderKeyword: string | null;
@@ -324,5 +331,53 @@ export interface NativePermissionDebug {
   contacts: Record<string, unknown>;
   mail: Record<string, unknown>;
   notes: Record<string, unknown>;
+  didOpenExternalApp: false;
+}
+
+export type ApplePermissionItemId =
+  | "calendar"
+  | "reminders"
+  | "contacts"
+  | "photos"
+  | "mail"
+  | "notes";
+
+export type ApplePermissionStatus =
+  | "ready"
+  | "not-determined"
+  | "denied"
+  | "restricted"
+  | "write-only"
+  | "needs-full-disk-access"
+  | "limited"
+  | "unavailable";
+
+export type RequestableApplePermission =
+  | "calendar"
+  | "reminders"
+  | "contacts"
+  | "photos";
+
+export type MacosPrivacyTarget =
+  | "full-disk-access"
+  | "calendar"
+  | "reminders"
+  | "contacts"
+  | "photos"
+  | "automation";
+
+export interface ApplePermissionItem {
+  id: ApplePermissionItemId;
+  label: string;
+  status: ApplePermissionStatus;
+  authorized: boolean;
+  requestable: boolean;
+  detail: string;
+}
+
+export interface ApplePermissionSnapshot {
+  appBundleIdentifier: string;
+  checkedAt: number;
+  items: ApplePermissionItem[];
   didOpenExternalApp: false;
 }

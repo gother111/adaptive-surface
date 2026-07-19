@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.adaptivesurface.unlimited-ocr</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/zsh</string>
+    <string>-lc</string>
+    <string>export HF_HOME="$HOME/Library/Application Support/Adaptive Surface/unlimited-ocr/hf"; export PYTHONUNBUFFERED=1; exec "$HOME/Library/Application Support/Adaptive Surface/unlimited-ocr/.venv/bin/python" "$HOME/Library/Application Support/Adaptive Surface/unlimited-ocr/worker.py" --host 127.0.0.1 --port 11436 --idle-unload-seconds 300 >>"$HOME/Library/Application Support/Adaptive Surface/unlimited-ocr/worker.log" 2>&amp;1</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>Nice</key>
+  <integer>5</integer>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+</dict>
+</plist>

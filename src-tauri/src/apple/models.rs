@@ -170,6 +170,19 @@ pub struct MailScanSchemaCapabilitiesV1 {
     pub mailbox_source_fallback_available: bool,
 }
 
+/// Privacy-safe evidence about the local Mail snapshot used for a scan.
+///
+/// These timestamps are enough for the frontend to distinguish a recently
+/// observed empty window from an old local cache without exposing the Mail
+/// store path, account names, subjects, senders, or message content.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailSourceSnapshotV1 {
+    pub observed_at_seconds: i64,
+    pub store_updated_at_seconds: Option<i64>,
+    pub newest_message_received_at_seconds: Option<i64>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailScanPageV1 {
@@ -182,6 +195,7 @@ pub struct MailScanPageV1 {
     pub messages: Vec<MailScanMessageV1>,
     pub coverage: MailScanCoverageV1,
     pub schema_capabilities: MailScanSchemaCapabilitiesV1,
+    pub source_snapshot: MailSourceSnapshotV1,
     pub raw_mail_content_persisted: bool,
     pub writes_to_mailbox: bool,
     pub applied_subject_sender_keyword: Option<String>,

@@ -101,6 +101,11 @@ function page(
       exactDuplicateIdentityAvailable: true,
       mailboxSourceFallbackAvailable: true,
     },
+    sourceSnapshot: {
+      observedAtSeconds: upperReceivedAtSeconds + 60,
+      storeUpdatedAtSeconds: upperReceivedAtSeconds + 30,
+      newestMessageReceivedAtSeconds: upperReceivedAtSeconds,
+    },
     rawMailContentPersisted: false,
     writesToMailbox: false,
     appliedSubjectSenderKeyword: "Samas",

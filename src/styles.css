@@ -417,6 +417,26 @@
       0 0 30px color-mix(in srgb, var(--cosmic-blue) 16%, transparent);
   }
 
+  /* Command dock control states: focus, hover, disabled, empty/filled */
+  .m3-search-bar button:focus-visible {
+    outline: 3px solid color-mix(in srgb, var(--focus-ring) 52%, transparent);
+    outline-offset: 2px;
+  }
+
+  .m3-search-bar button:disabled,
+  .m3-search-bar button[aria-disabled="true"] {
+    opacity: 0.46;
+    cursor: not-allowed;
+  }
+
+  .m3-search-bar[data-input-state="empty"]:not(:focus-within) {
+    border-color: color-mix(in srgb, var(--glass-specular) 32%, var(--border-subtle));
+  }
+
+  .m3-search-bar[data-input-state="filled"]:not(:focus-within) {
+    border-color: color-mix(in srgb, var(--glass-specular) 52%, var(--border-subtle));
+  }
+
   /* M3 assist chip for home suggestions (WP-D2). */
   .assist-chip {
     display: inline-flex;
@@ -442,6 +462,11 @@
 
   .assist-chip:active {
     background: color-mix(in oklab, var(--m3-primary) calc(var(--m3-state-press) * 100%), var(--glass-row-fill));
+  }
+
+  .assist-chip:focus-visible {
+    outline: 3px solid color-mix(in srgb, var(--focus-ring) 52%, transparent);
+    outline-offset: 2px;
   }
 
   /* M3 shared component pass (WP-D3). */

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as m from "motion/react-m";
-import { ArrowRight, RefreshCw, ShieldCheck } from "lucide-react";
+import { ArrowRight, Loader2, RefreshCw, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
 import { Presence } from "@/components/motion/Presence";
 import { getMotionPresetVariants } from "@/components/motion/presets";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,7 @@ export function summarizeSourceHealthLine(
 }
 
 type PanelState = "loading" | "ready" | "error";
+type MinimalDisplayState = "loading" | "error" | "unavailable" | "attention" | "all-off" | "healthy";
 
 export function SourceHealthPanel({
   variant = "full",
@@ -83,31 +84,83 @@ export function SourceHealthPanel({
 
   if (variant === "minimal") {
     const lines = snapshot?.lines ?? [];
+    const activeLines = lines.filter((line) => line.status !== "off");
     const attentionLine = lines.find((line) => line.status === "attention");
-    const jumpTarget: SourceHealthSettingsTargetId = attentionLine?.targetId ?? "context-source-graph";
+    const unavailableLine = lines.find((line) => line.unavailable);
 
-    if ((state === "loading" && !snapshot) || (state === "ready" && !attentionLine)) {
-      return null;
-    }
+    const displayState: MinimalDisplayState =
+      state === "loading" && !snapshot
+        ? "loading"
+        : state === "error"
+          ? "error"
+          : unavailableLine
+            ? "unavailable"
+            : attentionLine
+              ? "attention"
+              : activeLines.length === 0
+                ? "all-off"
+                : "healthy";
+
+    const jumpTarget: SourceHealthSettingsTargetId =
+      unavailableLine?.targetId ?? attentionLine?.targetId ?? "context-source-graph";
+
+    const icon =
+      displayState === "loading" ? (
+        <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" />
+      ) : displayState === "error" ? (
+        <ShieldAlert aria-hidden="true" className="size-4 shrink-0 text-destructive" />
+      ) : displayState === "unavailable" || displayState === "attention" ? (
+        <ShieldAlert aria-hidden="true" className="size-4 shrink-0 text-warning" />
+      ) : displayState === "all-off" ? (
+        <ShieldOff aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+      ) : (
+        <ShieldCheck aria-hidden="true" className="size-4 shrink-0 text-success" />
+      );
+
+    const copy =
+      displayState === "loading"
+        ? "Checking your sources…"
+        : displayState === "error"
+          ? error ?? "Context status unavailable"
+          : displayState === "unavailable"
+            ? `${unavailableLine!.label}: status temporarily unavailable`
+            : displayState === "attention"
+              ? `${attentionLine!.label}: ${attentionLine!.summary}`
+              : displayState === "all-off"
+                ? "No sources connected yet"
+                : summarizeSourceHealthLine(lines);
 
     return (
-      <button
-        type="button"
-        onClick={() => {
-          if (onJumpToSettingsTarget) {
-            onJumpToSettingsTarget(jumpTarget);
-          }
-        }}
-        className="surface-row group flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:border-[var(--m3-outline,var(--border-subtle))]"
+      <div
+        className="surface-subpanel w-full px-4 py-3 text-left"
+        role={displayState === "loading" || displayState === "error" ? "status" : undefined}
+        aria-live={displayState === "loading" || displayState === "error" ? "polite" : undefined}
       >
-        <ShieldCheck aria-hidden="true" className="size-4 shrink-0 text-primary" />
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {state === "error"
-            ? "Context status needs attention"
-            : attentionLine?.summary ?? summarizeSourceHealthLine(lines)}
-        </span>
-        <ArrowRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-      </button>
+        <div className="flex items-center gap-2">
+          {icon}
+          <span className="text-xs font-semibold uppercase tracking-wider text-foreground">
+            Context
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (onJumpToSettingsTarget) {
+              onJumpToSettingsTarget(jumpTarget);
+            }
+          }}
+          className="group mt-2 flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-surface-selected focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          <span className="min-w-0 flex-1 text-sm leading-5 text-muted-foreground">
+            {copy}
+          </span>
+          <ArrowRight
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+          />
+        </button>
+      </div>
     );
   }
 

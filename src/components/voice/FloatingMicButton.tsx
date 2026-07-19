@@ -1,4 +1,4 @@
-import { Mic, MicOff, Sparkles } from "lucide-react";
+import { Loader2, Mic, MicOff, Sparkles } from "lucide-react";
 import * as m from "motion/react-m";
 import { useReducedMotion } from "motion/react";
 import { useMemo } from "react";
@@ -122,7 +122,11 @@ export function FloatingMicButton() {
                 toggle();
               }}
             >
-              {listeningRequested ? <MicOff className="size-5" /> : <Mic className="size-5" />}
+              {listeningRequested && !listening
+                ? <Loader2 className="size-5 animate-spin motion-reduce:animate-none" />
+                : listeningRequested
+                  ? <MicOff className="size-5" />
+                  : <Mic className="size-5" />}
               {presentation.buttonLabel}
               {presentation.showWaveform ? <ListeningWaveform /> : null}
             </Button>
@@ -142,11 +146,17 @@ export function getFloatingMicPresentation(input: FloatingMicPresentationInput):
   return {
     announcement: hasError
       ? "Dictation needs attention."
-      : input.listeningRequested || input.listening
+      : input.listening
         ? "Listening."
+        : input.listeningRequested
+          ? "Starting microphone."
         : null,
     bubbleVisible: hasPartialTranscript || hasError || hasIntent,
-    buttonLabel: input.listeningRequested ? "Listening" : "Speak surface",
+    buttonLabel: input.listening
+      ? "Listening"
+      : input.listeningRequested
+        ? "Starting microphone…"
+        : "Speak surface",
     contentKey: [
       hasIntent ? "intent" : "no-intent",
       hasPartialTranscript ? "transcript" : "no-transcript",

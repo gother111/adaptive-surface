@@ -38,6 +38,7 @@ export function HomeComposition() {
   }, []);
 
   const suggestions = buildHomeSuggestions(readiness);
+  const now = new Date();
 
   function runSuggestion(suggestion: HomeSuggestion) {
     if (suggestion.action.type === "open-context-map") {
@@ -55,23 +56,39 @@ export function HomeComposition() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-6 text-center">
-      <h1 className="cosmic-home-title">{timeGreeting(new Date())}</h1>
-      <p className="mt-4 text-base leading-7 text-muted-foreground">What would you like to do?</p>
+    <div className="mx-auto w-full max-w-3xl px-6 pt-8 pb-10 text-center sm:pt-12">
+      {/* Greeting + date */}
+      <header className="space-y-2">
+        <h1 className="cosmic-home-title">{timeGreeting(now)}</h1>
+        <p className="text-sm font-medium text-muted-foreground tabular-nums">
+          {now.toLocaleDateString(undefined, {
+            weekday: "long",
+            month: "long",
+            day: "numeric",
+          })}
+        </p>
+      </header>
 
-      <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
-        {suggestions.map((suggestion) => (
-          <button
-            key={suggestion.id}
-            type="button"
-            onClick={() => runSuggestion(suggestion)}
-            className="assist-chip no-drag"
-          >
-            {suggestion.label}
-          </button>
-        ))}
+      {/* Suggestions */}
+      <div className="mt-8" role="region" aria-label="Suggestions">
+        <p className="sr-only text-sm text-muted-foreground">
+          {suggestions.length > 0 ? "Choose a suggestion to get started." : "No suggestions available."}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
+          {suggestions.map((suggestion) => (
+            <button
+              key={suggestion.id}
+              type="button"
+              onClick={() => runSuggestion(suggestion)}
+              className="assist-chip no-drag"
+            >
+              {suggestion.label}
+            </button>
+          ))}
+        </div>
       </div>
 
+      {/* Source readiness */}
       <div className="no-drag mx-auto mt-10 max-w-md">
         <SourceHealthPanel
           variant="minimal"

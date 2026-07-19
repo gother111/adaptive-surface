@@ -12,6 +12,9 @@ import type {
   FolderSourceRegistration,
   GraphBuildRunState,
   IndexRunState,
+  OcrLayerStatus,
+  OcrProviderSelection,
+  OcrRunState,
   PermissionGrantRecord,
   PermissionGrantRequest,
   PhotosAuthorizationSnapshot,
@@ -144,6 +147,28 @@ export async function contextExtractSource(sourceId: string, budget?: number): P
 export async function contextGetExtractStatus(sourceId: string): Promise<ExtractRunState | null> {
   ensureTauri("Context Fabric extraction status is available only inside the Tauri desktop runtime.");
   return invoke<ExtractRunState | null>("context_get_extract_status", { sourceId });
+}
+
+export async function contextGetOcrStatus(): Promise<OcrLayerStatus> {
+  ensureTauri("Local OCR status is available only inside the Tauri desktop runtime.");
+  return invoke<OcrLayerStatus>("context_get_ocr_status");
+}
+
+export async function contextSetOcrProvider(
+  provider: OcrProviderSelection,
+): Promise<OcrLayerStatus> {
+  ensureTauri("Local OCR settings are available only inside the Tauri desktop runtime.");
+  return invoke<OcrLayerStatus>("context_set_ocr_provider", { provider });
+}
+
+export async function contextOcrSource(sourceId: string, budget?: number): Promise<string> {
+  ensureTauri("Local OCR is available only inside the Tauri desktop runtime.");
+  return invoke<string>("context_ocr_source", { sourceId, budget: budget ?? null });
+}
+
+export async function contextGetOcrRunStatus(sourceId: string): Promise<OcrRunState | null> {
+  ensureTauri("Local OCR run status is available only inside the Tauri desktop runtime.");
+  return invoke<OcrRunState | null>("context_get_ocr_run_status", { sourceId });
 }
 
 export async function contextEmbedSource(sourceId: string, budget?: number): Promise<string> {

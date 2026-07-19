@@ -10,8 +10,12 @@
   <string>Adaptive Surface uses the camera only when you enable gaze or hand input, to estimate which surface you are looking at and recognize deliberate gestures. Video stays on this Mac and is not recorded or uploaded.</string>
   <key>NSAppleEventsUsageDescription</key>
   <string>Adaptive Surface uses AppleScript only as an optional fallback when an Apple app is already running.</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>Adaptive Surface reads and creates calendar events inside the workspace without opening Calendar.</string>
   <key>NSCalendarsFullAccessUsageDescription</key>
   <string>Adaptive Surface reads and creates calendar events inside the workspace without opening Calendar.</string>
+  <key>NSRemindersUsageDescription</key>
+  <string>Adaptive Surface reads and manages reminders inside the workspace without opening Reminders.</string>
   <key>NSRemindersFullAccessUsageDescription</key>
   <string>Adaptive Surface reads and manages reminders inside the workspace without opening Reminders.</string>
   <key>NSContactsUsageDescription</key>

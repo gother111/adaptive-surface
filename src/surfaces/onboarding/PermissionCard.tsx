@@ -6,12 +6,14 @@ import { StaggerItem } from "@/components/motion/StaggerItem";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { ContextPack } from "@/context-fabric/context-packs";
+import { PermissionLevel } from "@/context-fabric/types";
 
 interface PermissionCardProps {
   pack: ContextPack;
   matchedSourceCount: number;
   grantedSourceCount: number;
   eligibleSourceCount: number;
+  requiredPermissionLevel: PermissionLevel;
   busy: boolean;
   onEnable: () => void;
   staggerIndex?: number;
@@ -22,6 +24,7 @@ export function PermissionCard({
   matchedSourceCount,
   grantedSourceCount,
   eligibleSourceCount,
+  requiredPermissionLevel,
   busy,
   onEnable,
   staggerIndex,
@@ -53,7 +56,7 @@ export function PermissionCard({
             onAnimationComplete={statusWillChange.onAnimationComplete}
           >
             <Badge variant={enabled ? "secondary" : "outline"}>{status}</Badge>
-            <Badge variant="outline">Level 1 Metadata</Badge>
+            <Badge variant="outline">{permissionLevelBadge(requiredPermissionLevel)}</Badge>
           </m.div>
         </Presence>
 
@@ -110,6 +113,23 @@ export function PermissionCard({
       </div>
     </StaggerItem>
   );
+}
+
+function permissionLevelBadge(level: PermissionLevel) {
+  switch (level) {
+    case PermissionLevel.Detected:
+      return "Level 0 Detected";
+    case PermissionLevel.Metadata:
+      return "Level 1 Metadata";
+    case PermissionLevel.Preview:
+      return "Level 2 Preview";
+    case PermissionLevel.Content:
+      return "Level 3 Content";
+    case PermissionLevel.LiveContext:
+      return "Level 4 Live context";
+    case PermissionLevel.Action:
+      return "Level 5 Action";
+  }
 }
 
 function actionLabelForPack(

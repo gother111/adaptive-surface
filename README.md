@@ -240,6 +240,25 @@ uses the exact general tag `qwen3.5:27b` under a separate closed contract; it
 can classify at most one isolated unresolved thread and cannot set copy, themes,
 actions, counts, scope, coverage, priority, or layout.
 
+## Set up local document OCR
+
+Adaptive Surface can index text from user-approved images and scanned PDFs with
+the 3B `baidu/Unlimited-OCR` model on Apple silicon. The pinned MLX worker is
+loopback-only, uses a closed `ocr.v1` contract, and falls back to in-process
+Apple Vision. OCR text is searchable context only and can never invoke an
+action. Install the isolated runtime and exact verified model snapshot with:
+
+```bash
+./scripts/install-unlimited-ocr.sh
+```
+
+Settings → Context & privacy shows provider identity, fallback state, and a
+bounded “Read next 10 files” control for folders that already have Level 3
+Content access. PDFs run page by page; one-shot multi-page inference remains
+disabled pending a separate qualification gate. See
+`docs/architecture/local-ocr.md` for the privacy boundary, qualification, and
+recoverable uninstall path.
+
 Local and Apple context previews are explicit user actions. Opening Settings
 does not scan configured folders. Apple previews additionally require the
 `Apple app bridge` toggle; disabling it clears Apple-derived cached context and

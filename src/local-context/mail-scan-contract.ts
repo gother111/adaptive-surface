@@ -67,6 +67,15 @@ export function validateMailSearchPageContract(
   if (!Number.isSafeInteger(page.upperReceivedAtSeconds)) {
     throw new Error("mail_search_contract_mismatch: The native provider returned an invalid search snapshot boundary.");
   }
+  if (
+    !page.sourceSnapshot
+    || !Number.isSafeInteger(page.sourceSnapshot.observedAtSeconds)
+    || page.sourceSnapshot.observedAtSeconds <= 0
+    || !optionalPositiveSafeInteger(page.sourceSnapshot.storeUpdatedAtSeconds)
+    || !optionalPositiveSafeInteger(page.sourceSnapshot.newestMessageReceivedAtSeconds)
+  ) {
+    throw new Error("mail_search_contract_mismatch: The native provider returned invalid Mail source freshness evidence.");
+  }
   if (!Number.isSafeInteger(page.coverage?.discoveredInScope) || page.coverage.discoveredInScope < 0) {
     throw new Error("mail_search_contract_mismatch: The native provider returned invalid search coverage.");
   }
@@ -134,4 +143,8 @@ function sameMailboxRoleSet(actual: readonly MailboxRole[], expected: readonly M
   if (!Array.isArray(actual) || actual.length !== expected.length) return false;
   const actualSet = new Set(actual);
   return actualSet.size === expected.length && expected.every((role) => actualSet.has(role));
+}
+
+function optionalPositiveSafeInteger(value: number | null) {
+  return value === null || (Number.isSafeInteger(value) && value > 0);
 }

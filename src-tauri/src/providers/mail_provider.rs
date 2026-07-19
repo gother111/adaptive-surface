@@ -7,7 +7,7 @@ use crate::apple::models::{
     AppleMailMessageDetail, MailBodyFetchItemV1, MailBodyFetchRequestV1,
     MailBodyFetchResponseV1, MailBodyStatus, MailIdentityStatusV1, MailQuery,
     MailScanCoverageV1, MailScanCursorV1, MailScanMessageV1, MailScanPageV1,
-    MailScanRequestV1, MailScanSchemaCapabilitiesV1, MailboxRole,
+    MailScanRequestV1, MailScanSchemaCapabilitiesV1, MailSourceSnapshotV1, MailboxRole,
     MailboxScanCoverageV1,
 };
 use crate::providers::provider_status::{ProviderError, ProviderErrorKind, ProviderStatus};
@@ -196,6 +196,7 @@ fn scan_page_from_index(
     mail_root: Option<&Path>,
     request: MailScanRequestV1,
 ) -> Result<MailScanPageV1, String> {
+    let source_snapshot = load_mail_source_snapshot(index_path)?;
     let capabilities = probe_mail_index_schema(index_path)?;
     let subject_sender_keyword = normalize_subject_sender_keyword(request.subject_sender_keyword.clone())?;
     let applied_since_received_at_seconds = request.since_received_at_seconds;
@@ -410,12 +411,53 @@ fn scan_page_from_index(
         messages,
         coverage,
         schema_capabilities: capabilities.into(),
+        source_snapshot,
         raw_mail_content_persisted: false,
         writes_to_mailbox: false,
         applied_subject_sender_keyword: subject_sender_keyword,
         applied_since_received_at_seconds,
         applied_before_received_at_seconds,
     })
+}
+
+fn load_mail_source_snapshot(index_path: &Path) -> Result<MailSourceSnapshotV1, String> {
+    let observed_at_seconds = system_time_seconds(std::time::SystemTime::now())
+        .ok_or_else(|| "mail_snapshot_clock_invalid: system clock predates the Unix epoch".to_string())?;
+    let store_updated_at_seconds = [
+        index_path.to_path_buf(),
+        adjacent_sqlite_path(index_path, "-wal"),
+    ]
+    .into_iter()
+    .filter_map(|path| fs::metadata(path).ok())
+    .filter_map(|metadata| metadata.modified().ok())
+    .filter_map(system_time_seconds)
+    .max();
+    let newest_message_received_at_seconds = query_snapshot_bounds(
+        index_path,
+        "select coalesce(max(m.date_received),0), coalesce(max(m.ROWID),0) \
+         from messages m where m.deleted=0;",
+    )?
+    .0;
+
+    Ok(MailSourceSnapshotV1 {
+        observed_at_seconds,
+        store_updated_at_seconds,
+        newest_message_received_at_seconds: (newest_message_received_at_seconds > 0)
+            .then_some(newest_message_received_at_seconds),
+    })
+}
+
+fn adjacent_sqlite_path(index_path: &Path, suffix: &str) -> PathBuf {
+    let mut value = index_path.as_os_str().to_os_string();
+    value.push(suffix);
+    PathBuf::from(value)
+}
+
+fn system_time_seconds(value: std::time::SystemTime) -> Option<i64> {
+    value
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| i64::try_from(duration.as_secs()).ok())
 }
 
 pub fn read(id: String) -> Result<AppleMailMessageDetail, ProviderError> {
@@ -1785,6 +1827,12 @@ mod tests {
         assert!(page.schema_capabilities.conversation_identity_available);
         assert!(page.schema_capabilities.exact_duplicate_identity_available);
         assert!(page.schema_capabilities.mailbox_source_fallback_available);
+        assert_eq!(
+            page.source_snapshot.newest_message_received_at_seconds,
+            Some(300)
+        );
+        assert!(page.source_snapshot.store_updated_at_seconds.is_some());
+        assert!(page.source_snapshot.observed_at_seconds > 0);
 
         let duplicate_messages = page
             .messages
@@ -1851,6 +1899,10 @@ mod tests {
         assert!(serialized.contains("threadIdentityStatus"));
         assert!(serialized.contains("exactDuplicateGroupId"));
         assert!(serialized.contains("accountRoles"));
+        assert!(serialized.contains("sourceSnapshot"));
+        assert!(serialized.contains("storeUpdatedAtSeconds"));
+        assert!(!serialized.contains("Envelope Index"));
+        assert!(!serialized.contains(root.to_string_lossy().as_ref()));
 
         drop(connection);
         let _ = fs::remove_dir_all(root);

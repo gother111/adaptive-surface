@@ -25,6 +25,7 @@ import {
   selectStructurallyAcceptedWorkspaceSnapshot,
   shouldAnimateWorkspaceRelocation,
   shouldEnableWorkspaceLayoutAnimations,
+  shouldRevealCapabilityInspector,
   workspaceSurfaceIdForEventTarget,
 } from "@/components/workspace/WorkspaceGrid";
 import { getFloatingMicPresentation } from "@/components/voice/FloatingMicButton";
@@ -141,6 +142,12 @@ describe("fluid motion workspace gates", () => {
       context: "closed",
       inspector: "open",
     });
+  });
+
+  it("reveals a newly refreshed capability inspector without reopening persisted results on mount", () => {
+    expect(shouldRevealCapabilityInspector(null, null)).toBe(false);
+    expect(shouldRevealCapabilityInspector("foundation-capability_status:1", "foundation-capability_status:1")).toBe(false);
+    expect(shouldRevealCapabilityInspector("foundation-capability_status:1", "foundation-capability_status:2")).toBe(true);
   });
 
   it("keys rail scroll to the accepted session and cognitive scope", () => {
@@ -1172,6 +1179,16 @@ describe("fluid motion workspace gates", () => {
       reviewAction: null,
       orderedVisible: [],
     });
+
+    const localReadPlan = {
+      ...reviewOnlyPlan,
+      focalObjectId: "foundation-notes_list",
+    } as CompiledSurfacePlanV1;
+    expect(getActionDockPresentation([], localReadPlan)).toMatchObject({
+      primary: null,
+      reviewAction: null,
+      orderedVisible: [],
+    });
   });
 
   it("reports stable-id deltas and accepts only the three density modes", () => {
@@ -1242,6 +1259,21 @@ describe("floating mic presentation mapping", () => {
     expect(second.announcement).toBe(first.announcement);
   });
 
+  it("does not claim to be listening before the native session starts", () => {
+    expect(getFloatingMicPresentation({
+      activeIntent: null,
+      error: null,
+      firstPartialLatencyMs: null,
+      listening: false,
+      listeningRequested: true,
+      partialTranscript: "",
+    })).toMatchObject({
+      announcement: "Starting microphone.",
+      buttonLabel: "Starting microphone…",
+      showWaveform: false,
+    });
+  });
+
   it("includes error content without changing voice-state semantics", () => {
     expect(
       getFloatingMicPresentation({
@@ -1255,7 +1287,7 @@ describe("floating mic presentation mapping", () => {
     ).toMatchObject({
       announcement: "Dictation needs attention.",
       bubbleVisible: true,
-      buttonLabel: "Listening",
+      buttonLabel: "Starting microphone…",
       contentKey: "no-intent:no-transcript:error",
       error: "Microphone unavailable",
       showWaveform: false,

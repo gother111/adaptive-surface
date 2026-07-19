@@ -17,16 +17,24 @@ fn main() {
             .file("src/native_helpers/speech_bridge.m")
             .flag("-fobjc-arc")
             .compile("speech_bridge");
+        cc::Build::new()
+            .file("src/native_helpers/vision_ocr_bridge.m")
+            .flag("-fobjc-arc")
+            .compile("vision_ocr_bridge");
         println!("cargo:rerun-if-changed=src/native_helpers/eventkit_bridge.m");
         println!("cargo:rerun-if-changed=src/native_helpers/contacts_bridge.m");
         println!("cargo:rerun-if-changed=src/native_helpers/photokit_bridge.m");
         println!("cargo:rerun-if-changed=src/native_helpers/speech_bridge.m");
+        println!("cargo:rerun-if-changed=src/native_helpers/vision_ocr_bridge.m");
         println!("cargo:rustc-link-lib=framework=Contacts");
         println!("cargo:rustc-link-lib=framework=EventKit");
         println!("cargo:rustc-link-lib=framework=Foundation");
         println!("cargo:rustc-link-lib=framework=Photos");
         println!("cargo:rustc-link-lib=framework=Speech");
         println!("cargo:rustc-link-lib=framework=AVFoundation");
+        println!("cargo:rustc-link-lib=framework=CoreGraphics");
+        println!("cargo:rustc-link-lib=framework=ImageIO");
+        println!("cargo:rustc-link-lib=framework=Vision");
     }
 
     tauri_build::build()

@@ -1534,7 +1534,7 @@ function errorProps(command: Pick<FoundationCommand, "utterance" | "adapter">, e
   const guidance = providerFailureGuidance(command.adapter, metadata.provider, message);
   const errorKind = guidance.errorKind ?? metadata.errorKind;
   return {
-    title: "Command failed",
+    title: providerFailureTitle(command.adapter),
     status: errorKind === "unsupported"
       ? "not_implemented"
       : errorKind === "permission" || message.toLowerCase().includes("not authorized") || message.toLowerCase().includes("permission")
@@ -1550,6 +1550,17 @@ function errorProps(command: Pick<FoundationCommand, "utterance" | "adapter">, e
     suggestedNextAction: guidance.suggestedNextAction,
     permissionHint: errorKind === "permission" ? guidance.suggestedNextAction : undefined,
   };
+}
+
+function providerFailureTitle(adapter: string) {
+  const normalized = adapter.toLowerCase();
+  if (normalized.includes("mail")) return "Mail needs attention";
+  if (normalized.includes("calendar")) return "Calendar needs attention";
+  if (normalized.includes("reminder")) return "Reminders need attention";
+  if (normalized.includes("notes")) return "Notes needs attention";
+  if (normalized.includes("contact")) return "Contacts need attention";
+  if (normalized.includes("file")) return "Files need attention";
+  return "This request needs attention";
 }
 
 function providerFailureGuidance(
@@ -1636,8 +1647,8 @@ function providerFailureGuidance(
   if (target.includes("notes")) {
     if (lower.includes("fallback_requires_notes_running")) {
       return {
-        summary: "Local Notes database decoding is not implemented, and the fallback requires Notes to already be running.",
-        suggestedNextAction: "Open Notes yourself before retrying if you want the AppleScript fallback. Adaptive Surface will not open Notes automatically.",
+        summary: "Notes can be read in this build only while the Notes app is already open.",
+        suggestedNextAction: "Open Notes, return to Adaptive Surface, and try again.",
         errorKind: "unavailable",
       };
     }
@@ -1656,8 +1667,8 @@ function providerFailureGuidance(
       };
     }
     return {
-      summary: "Local Notes database decoding is not implemented in this app yet.",
-      suggestedNextAction: "Use the Notes AppleScript fallback only when Notes is already running and Automation is allowed.",
+      summary: "Notes reading is limited in this build.",
+      suggestedNextAction: "Open Notes, allow Automation if macOS asks, then try again.",
       errorKind: "unsupported",
     };
   }

@@ -340,6 +340,8 @@ export function WorkspaceGrid({
     const surface = activeSurfaceById.get(surfaceId);
     return surface ? [surface] : [];
   });
+  const capabilityInspectorRevision = latestCapabilityInspectorRevision(rightRail);
+  const observedCapabilityInspectorRevisionRef = useRef(capabilityInspectorRevision);
   const contextRailScrollKey = resolveWorkspaceRailScrollKey({
     sessionId: structuralWorkspaceSnapshot.sessionId,
     goalId: structuralCompilerPlan?.goal.id,
@@ -383,11 +385,11 @@ export function WorkspaceGrid({
   );
   const structuralPrimaryAction = structuralCompilerPlan?.actions.find((action) => action.role === "primary")
     ?? null;
-  const suppressResumeDefaultAction = isResumeSummaryDefaultAction(
+  const suppressUnboundDefaultAction = isNonActionableDefaultAction(
     structuralCompilerPlan,
     structuralPrimaryAction,
   );
-  const primaryActionConsequence = suppressResumeDefaultAction
+  const primaryActionConsequence = suppressUnboundDefaultAction
     ? null
     : disclosureRuntime.primaryActionConsequence;
   const acceptedContinuityHints = resolveWorkspaceTransitionContinuityHints(
@@ -403,7 +405,7 @@ export function WorkspaceGrid({
         unresolvedCount: structuralCompilerPlan.reasoningState
           ? structuralCompilerPlan.reasoningState.unresolvedQuestions.length || null
           : acceptedContinuityHints?.unresolvedCount,
-        primaryActionLabel: structuralPrimaryAction && !suppressResumeDefaultAction
+        primaryActionLabel: structuralPrimaryAction && !suppressUnboundDefaultAction
           ? structuralPrimaryAction.controlSurfaceId === null
             ? formatReviewOnlyPrimaryActionLabel(structuralPrimaryAction.label)
             : structuralPrimaryAction.label
@@ -496,6 +498,23 @@ export function WorkspaceGrid({
     }
     setInspectorOpen(false);
   }, [contextOpen, inspectorOpen, setInspectorOpen, wideWorkspace]);
+
+  useEffect(() => {
+    const previousRevision = observedCapabilityInspectorRevisionRef.current;
+    observedCapabilityInspectorRevisionRef.current = capabilityInspectorRevision;
+    if (!shouldRevealCapabilityInspector(previousRevision, capabilityInspectorRevision)) {
+      return;
+    }
+    if (!wideWorkspace) {
+      setContextOpen(false);
+    }
+    setInspectorOpen(true);
+  }, [
+    capabilityInspectorRevision,
+    setContextOpen,
+    setInspectorOpen,
+    wideWorkspace,
+  ]);
 
   useEffect(() => {
     if (!judgeMode) {
@@ -2038,6 +2057,20 @@ export function getWorkspaceRailState(input: WorkspaceRailStateInput) {
   } as const;
 }
 
+export function shouldRevealCapabilityInspector(
+  previousRevision: string | null,
+  nextRevision: string | null,
+) {
+  return nextRevision !== null && previousRevision !== nextRevision;
+}
+
+function latestCapabilityInspectorRevision(surfaces: SurfaceInstance[]) {
+  const surface = surfaces
+    .filter((candidate) => candidate.kind === "capability_status")
+    .sort((left, right) => right.updatedAt - left.updatedAt)[0];
+  return surface ? `${surface.id}:${surface.updatedAt}` : null;
+}
+
 export function resolveResponsiveRailToggle(input: WorkspaceRailStateInput & {
   target: "context" | "inspector";
   wideWorkspace: boolean;
@@ -2334,7 +2367,7 @@ export function getActionDockPresentation(
     hidden: surfaces.filter((surface) => !visibleSurfaceIds.has(surface.id)),
     reviewAction: compilerPlan
       && compiledPrimaryAction?.controlSurfaceId === null
-      && !isResumeSummaryDefaultAction(compilerPlan, compiledPrimaryAction)
+      && !isNonActionableDefaultAction(compilerPlan, compiledPrimaryAction)
       ? compiledPrimaryAction
       : null,
     bindingStatus: !compilerPlan
@@ -2352,6 +2385,16 @@ function isResumeSummaryDefaultAction(
   return plan?.representation?.kind === "resume_summary"
     && action?.id === "action:default:orient"
     && action.controlSurfaceId === null;
+}
+
+function isNonActionableDefaultAction(
+  plan: CompiledSurfacePlanV1 | null | undefined,
+  action: CompiledSurfacePlanV1["actions"][number] | null | undefined,
+) {
+  if (isResumeSummaryDefaultAction(plan, action)) return true;
+  if (!action?.id.startsWith("action:default:") || action.controlSurfaceId !== null) return false;
+  const focalObjectId = plan?.focalObjectId ?? "";
+  return focalObjectId.startsWith("foundation-") || focalObjectId.startsWith("control-plane-");
 }
 
 export function getImmediatelyVisibleApprovalSurfaceIds(

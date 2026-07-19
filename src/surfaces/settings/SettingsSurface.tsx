@@ -25,6 +25,8 @@ import { createMotionTransition, getMotionPresetVariants } from "@/components/mo
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IndexingProgress } from "@/components/context/IndexingProgress";
+import { ApplePermissionCenter } from "@/components/context/ApplePermissionCenter";
+import { OcrSettingsCard } from "@/components/context/OcrSettingsCard";
 import { SourceHealthPanel } from "@/components/context/SourceHealthPanel";
 import type { SourceHealthSettingsTargetId } from "@/components/context/source-health";
 import { Input } from "@/components/ui/input";
@@ -957,7 +959,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
           aria-label={`${activeCategoryLabel} settings`}
           className="grid gap-4 xl:grid-cols-2"
         >
-          <section className="surface-panel p-5">
+          <section className="surface-panel p-5 xl:col-span-2">
           <div className="flex items-center gap-3">
             <KeyRound className="size-5 text-primary" />
             <h4 className="text-sm font-semibold">Permissions</h4>
@@ -969,8 +971,8 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
             onCheckedChange={(checked) => updateSettings({ accessibilityEnabled: checked })}
           />
           <SettingToggle
-            label="Apple app bridge"
-            description="Required for local read-only Calendar, Notes, and Mail previews through a narrow allowlisted bridge. Enabling it also authorizes bounded Mail excerpts to be sent to the user-configured loopback Ollama listener for local classification. Treat that listener as a trusted local recipient: Adaptive Surface cannot authenticate it or verify whether it retains content."
+            label="Apple data access"
+            description="Enables explicitly requested local reads after each source's macOS permission. Bounded Mail excerpts may go only to your loopback Ollama model; Adaptive Surface cannot authenticate it or verify retention. Writes stay approval-gated."
             checked={settings.appleScriptEnabled}
             onCheckedChange={(checked) => {
               updateSettings({ appleScriptEnabled: checked });
@@ -993,6 +995,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
                 : "Synchronizing the native Apple bridge. Apple reads and saved-context recovery remain blocked until acknowledgement."}
             </p>
           ) : null}
+          <ApplePermissionCenter desktopRuntime={desktopRuntime} />
           </section>
 
           <section className="surface-panel p-5">
@@ -1131,6 +1134,8 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
             {localError ? <p className="mt-3 text-sm text-destructive">{localError}</p> : null}
           </div>
           </section>
+
+          <OcrSettingsCard desktopRuntime={desktopRuntime} />
 
           <section className="surface-panel p-5 xl:col-span-2">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -1374,13 +1379,13 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
           <div>
             <h4 className="text-sm font-semibold">Context source policy</h4>
             <p className="text-sm text-muted-foreground">
-              This reflects your current approval model, not a generic default.
+              Apple permissions above use live status. These remaining cards describe configured policy.
             </p>
           </div>
         </div>
 
         <div className="mt-5 grid gap-4 xl:grid-cols-2">
-          {settings.contextSources.map((source) => (
+          {settings.contextSources.filter((source) => !isApplePermissionManagedSource(source.id)).map((source) => (
             <ContextSourceCard key={source.id} source={source} />
           ))}
         </div>
@@ -1643,6 +1648,15 @@ function ContextSourceCard({ source }: { source: ContextSourceConfig }) {
         <p className="mt-3 text-sm leading-5 text-foreground/90">Configured value: {source.userValue}</p>
       ) : null}
     </article>
+  );
+}
+
+function isApplePermissionManagedSource(sourceId: ContextSourceConfig["id"]) {
+  return (
+    sourceId === "apple-calendar" ||
+    sourceId === "apple-reminders" ||
+    sourceId === "apple-notes" ||
+    sourceId === "apple-mail"
   );
 }
 

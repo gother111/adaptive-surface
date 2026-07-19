@@ -1,7 +1,8 @@
-import { ChartNoAxesCombined, Command, Eye, MoreHorizontal, Settings, SlidersHorizontal, Sparkles } from "lucide-react";
+import { ChartNoAxesCombined, Command, Eye, Menu, Settings, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ThemeControls } from "@/components/app/ThemeControls";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { SurfaceConfig } from "@/types/surface";
 import { useSurfaceStore } from "@/stores/useSurfaceStore";
 
@@ -21,6 +22,7 @@ export function FloatingSurfaceControls({
   onOpenDevDrawer,
 }: FloatingSurfaceControlsProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const setCommandOpen = useSurfaceStore((state) => state.setCommandOpen);
@@ -81,28 +83,38 @@ export function FloatingSurfaceControls({
 
   return (
     <div ref={menuRef} className="no-drag fixed right-4 top-4 z-40">
-      <Button
-        ref={menuTriggerRef}
-        id="app-menu-trigger"
-        variant="secondary"
-        size="icon"
-        className="surface-toolbar motion-control size-11 rounded-full"
-        aria-label={menuOpen ? "Close app menu" : "Open app menu"}
-        aria-controls="app-controls-popover"
-        aria-expanded={menuOpen}
-        onClick={() => setMenuOpen((open) => !open)}
-      >
-        <MoreHorizontal className="size-5" />
-      </Button>
+      <Tooltip open={tooltipOpen && !menuOpen} onOpenChange={setTooltipOpen}>
+        <TooltipTrigger asChild>
+          <Button
+            ref={menuTriggerRef}
+            id="app-menu-trigger"
+            variant="secondary"
+            size="icon"
+            className="surface-toolbar motion-control size-11 rounded-full"
+            aria-label={menuOpen ? "Close app menu" : "Open app menu"}
+            aria-controls="app-controls-popover"
+            aria-expanded={menuOpen}
+            onClick={() => {
+              setTooltipOpen(false);
+              setMenuOpen((open) => !open);
+            }}
+          >
+            <Menu className="size-5" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" align="end">
+          App menu
+        </TooltipContent>
+      </Tooltip>
 
       {menuOpen ? (
         <div
           id="app-controls-popover"
           role="group"
           aria-label="App controls"
-          className="surface-panel-elevated absolute right-0 top-14 w-64 overflow-hidden p-2"
+          className="surface-panel-elevated absolute right-0 top-14 w-56 sm:w-64 max-w-[calc(100vw-2rem)] overflow-hidden"
         >
-          <div className="px-3 py-2">
+          <div className="border-b border-border-subtle px-3 pt-3 pb-2">
             <p className="text-xs font-medium text-muted-foreground">Adaptive Surface</p>
             {activeSurface ? (
               <p className="mt-1 truncate text-sm font-medium text-foreground">{activeSurface.title}</p>
@@ -143,7 +155,7 @@ export function FloatingSurfaceControls({
             />
           ) : null}
 
-          <div className="mt-2 flex items-center justify-between gap-3 border-t border-border-subtle px-3 pt-3">
+          <div className="flex items-center justify-between gap-3 border-t border-border-subtle px-3 pt-3 pb-3">
             <span className="text-xs text-muted-foreground">Appearance</span>
             <ThemeControls />
           </div>

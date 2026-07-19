@@ -142,8 +142,9 @@ export function IndexingProgress({ variant = "full" }: IndexingProgressProps) {
               animate="animate"
               exit="exit"
             >
-              Index is quiet — watching {snapshot.watchingFolderCount.toLocaleString()}{" "}
-              {snapshot.watchingFolderCount === 1 ? "folder" : "folders"}
+              {snapshot.watchingFolderCount === 0
+                ? "No folders are being watched. Choose trusted folders in Files settings to build local context."
+                : `Index is up to date — watching ${snapshot.watchingFolderCount.toLocaleString()} ${snapshot.watchingFolderCount === 1 ? "folder" : "folders"}.`}
             </m.p>
           )
         ) : (

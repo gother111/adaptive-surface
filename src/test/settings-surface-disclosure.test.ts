@@ -52,10 +52,10 @@ describe("settings surface disclosure", () => {
 
   it("discloses the trusted loopback Mail recipient boundary", () => {
     expect(settingsSurface).toContain(
-      "Enabling it also authorizes bounded Mail excerpts to be sent to the user-configured loopback Ollama listener",
+      "Bounded Mail excerpts may go only to your loopback Ollama model",
     );
     expect(settingsSurface).toContain(
-      "Adaptive Surface cannot authenticate it or verify whether it retains content",
+      "Adaptive Surface cannot authenticate it or verify retention",
     );
     expect(settingsSurface).toContain(
       "Mail-content calls require loopback, bypass proxies, and reject redirects",

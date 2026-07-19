@@ -1,4 +1,5 @@
 import { rankMailCommandCenterActionGroups } from "@/email-intelligence/mail-action-ranking";
+import { isMailSourceSnapshotStale } from "@/local-context/mail-source-freshness";
 import type {
   EmailDashboardOutcomeKind,
   EmailDashboardSurfacePropsV1,
@@ -40,6 +41,17 @@ export interface MailCommandCenterViewModel {
   synthesisPartial: boolean;
   coverageComplete: boolean;
   coverageLabel: string;
+  trueEmpty: boolean;
+  sourceUpdatedAtSeconds: number | null;
+  missingRoleCoverage: Array<{
+    role: string;
+    accountCount: number;
+  }>;
+  diagnostics: Array<{
+    code: string;
+    message: string;
+    retryable: boolean;
+  }>;
 }
 
 export function buildMailCommandCenterViewModel(
@@ -83,17 +95,32 @@ export function buildMailCommandCenterViewModel(
     }))
     .filter((outcome) => outcome.messageCount > 0 && outcome.id !== "none" && outcome.id !== "unsure");
   const duplicateMessageIds = unique(commandCenter.duplicateGroups.flatMap((group) => group.messageIds));
+  const missingRoleCounts = new Map<string, number>();
+  props.coverage.accountRoles
+    .filter((entry) => entry.status === "not_discovered")
+    .forEach((entry) => missingRoleCounts.set(entry.role, (missingRoleCounts.get(entry.role) ?? 0) + 1));
+  const missingRoleCoverage = [...missingRoleCounts]
+    .map(([role, accountCount]) => ({ role, accountCount }))
+    .sort((left, right) => left.role.localeCompare(right.role));
   const hasCoverageGaps = props.coverage.unavailable + props.coverage.failed > 0
     || props.coverage.errors.length > 0
     || props.coverage.accountRoles.some((entry) => entry.status !== "present");
-  const coverageComplete = props.status === "complete"
+  const effectiveStatus = props.status === "complete"
+    && (!props.sourceSnapshot || isMailSourceSnapshotStale(props.sourceSnapshot))
+    ? "stale"
+    : props.status;
+  const coverageComplete = effectiveStatus === "complete"
     && accountIds.size > 0
     && !hasCoverageGaps
     && props.coverage.discovered === props.coverage.analyzed + props.coverage.explicitlyExcluded;
+  const sourceUpdatedAtSeconds = Math.max(
+    props.sourceSnapshot?.storeUpdatedAtSeconds ?? 0,
+    props.sourceSnapshot?.newestMessageReceivedAtSeconds ?? 0,
+  ) || null;
 
   return {
     dateLabel: props.scope.localDate ?? "Today",
-    status: props.status,
+    status: effectiveStatus,
     totalReceived: props.coverage.discovered,
     inboxCount: folderCount("inbox"),
     junkCount: folderCount("junk"),
@@ -117,16 +144,36 @@ export function buildMailCommandCenterViewModel(
     synthesisPartial: commandCenter.synthesis.status === "used"
       && commandCenter.synthesis.warnings.some((warning) => warning.startsWith("Qwen reviewed")),
     coverageComplete,
-    coverageLabel: props.status === "scanning"
+    trueEmpty: coverageComplete
+      && props.sourceSnapshot !== undefined
+      && !isMailSourceSnapshotStale(props.sourceSnapshot)
+      && props.coverage.discovered === 0,
+    sourceUpdatedAtSeconds,
+    missingRoleCoverage,
+    diagnostics: props.coverage.errors.map(({ code, message, retryable }) => ({ code, message, retryable })),
+    coverageLabel: effectiveStatus === "scanning"
       ? "Scanning all configured accounts across Inbox, Junk, and Trash."
-      : props.status === "failed"
+      : effectiveStatus === "failed"
         ? "The Mail scan failed before coverage could be proven."
+        : effectiveStatus === "stale"
+          ? "The local Mail snapshot is too old to prove that newly synchronized messages are included."
         : coverageComplete
           ? `${accountIds.size} account${accountIds.size === 1 ? "" : "s"}; Inbox, Junk, and Trash accounted for.`
           : accountIds.size === 0
             ? "No configured Mail account was discovered; coverage is not claimed."
-            : "Coverage has an unavailable, missing-role, or failed item. No gap is hidden.",
+            : missingRoleCoverage.length
+              ? `${missingRoleCoverage.map(({ role, accountCount }) => `${mailboxRoleLabel(role)} missing for ${accountCount} account${accountCount === 1 ? "" : "s"}`).join("; ")}.`
+              : "Coverage has an unavailable or failed item. No gap is hidden.",
   };
+}
+
+function mailboxRoleLabel(role: string) {
+  if (role === "inbox") return "Inbox";
+  if (role === "junk") return "Junk";
+  if (role === "trash") return "Trash";
+  if (role === "archive") return "Archive";
+  if (role === "sent") return "Sent";
+  return "Other mail";
 }
 
 const OUTCOME_ORDER: EmailDashboardOutcomeKind[] = [

@@ -307,17 +307,15 @@ fn apply_extraction(
         object.title = title.to_string();
     }
 
+    let previous_ocr_text = ocr_text_from_media(&object.media);
     object.text_preview = extraction
         .text
         .as_deref()
         .map(str::trim)
         .filter(|text| !text.is_empty())
-        .map(|text| truncate_chars(text, MAX_OBJECT_TEXT_PREVIEW_CHARS));
-    object.media = merge_json_object(
-        object.media,
-        "contentExtraction",
-        extraction.attributes.clone(),
-    );
+        .map(|text| truncate_chars(text, MAX_OBJECT_TEXT_PREVIEW_CHARS))
+        .or_else(|| previous_ocr_text.as_deref().map(|text| truncate_chars(text, MAX_OBJECT_TEXT_PREVIEW_CHARS)));
+    object.media = merge_content_extraction(object.media, extraction.attributes.clone());
     object.source.permission_scope =
         set_json_object_key(object.source.permission_scope, "level", json!("content"));
     if attributes_have_gps(&extraction.attributes) {
@@ -356,6 +354,13 @@ fn fts_payload_for_extraction(object: &ContextObject, extracted_text: Option<&st
     if let Some(text) = extracted_text.map(str::trim).filter(|text| !text.is_empty()) {
         // FTS intentionally stores up to 50k chars in its text_preview column,
         // while ContextObject.textPreview remains capped at 2k for UI payloads.
+        payload.push(truncate_chars(text, MAX_FTS_TEXT_CHARS));
+    }
+    if let Some(text) = ocr_text_from_media(&object.media)
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
         payload.push(truncate_chars(text, MAX_FTS_TEXT_CHARS));
     }
     payload
@@ -639,6 +644,34 @@ fn merge_json_object(base: Value, key: &str, value: Value) -> Value {
     };
     map.insert(key.to_string(), value);
     Value::Object(map)
+}
+
+fn merge_content_extraction(media: Value, attributes: Value) -> Value {
+    let mut media_map = match media {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
+    let mut extraction_map = match media_map.remove("contentExtraction") {
+        Some(Value::Object(map)) => map,
+        _ => Map::new(),
+    };
+    if let Value::Object(attributes) = attributes {
+        extraction_map.extend(attributes);
+    }
+    media_map.insert(
+        "contentExtraction".to_string(),
+        Value::Object(extraction_map),
+    );
+    Value::Object(media_map)
+}
+
+fn ocr_text_from_media(media: &Value) -> Option<String> {
+    media
+        .get("contentExtraction")
+        .and_then(|value| value.get("ocr"))
+        .and_then(|value| value.get("text"))
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
 }
 
 fn set_json_object_key(base: Value, key: &str, value: Value) -> Value {

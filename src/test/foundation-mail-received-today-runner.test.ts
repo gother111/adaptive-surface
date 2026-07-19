@@ -83,6 +83,11 @@ function page(messages: MailScanMessageV1[]): MailScanPageV1 {
       exactDuplicateIdentityAvailable: true,
       mailboxSourceFallbackAvailable: true,
     },
+    sourceSnapshot: {
+      observedAtSeconds: BEFORE,
+      storeUpdatedAtSeconds: BEFORE - 60,
+      newestMessageReceivedAtSeconds: messages.at(0)?.receivedAtSeconds ?? SINCE - 60,
+    },
     rawMailContentPersisted: false,
     writesToMailbox: false,
     appliedSubjectSenderKeyword: null,

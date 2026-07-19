@@ -1,10 +1,12 @@
 import { useId } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import type {
   CapabilityExceptionDashboardDiagnosticV1,
   CapabilityExceptionDashboardV1,
 } from "@/local-context/capability-exception-dashboard";
 import type { LocalCapabilityStatus } from "@/local-context/capability-registry";
+import { useSurfaceStore } from "@/stores/useSurfaceStore";
 
 type CapabilityExceptionStatus = Exclude<LocalCapabilityStatus, "available">;
 
@@ -33,28 +35,40 @@ export function CompiledCapabilityExceptionDashboard({
     >
       <header className="border-b border-border-subtle px-5 py-4">
         <p className="text-[11px] font-semibold uppercase tracking-[0.12em] surface-meta-text">
-          System monitor
+          Access check
         </p>
         <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id={headingId} className="text-base font-semibold text-foreground">
-              Capability exceptions
+              What Adaptive Surface can use
             </h2>
             <p className="mt-1 text-xs leading-5 surface-muted-text">
               {exceptions.length > 0
-                ? `${exceptions.length} of ${dashboard.diagnostics.length} capabilities need review.`
-                : `No exception was reported across ${dashboard.diagnostics.length} capabilities.`}
+                ? `${exceptions.length} of ${dashboard.diagnostics.length} sources need your attention.`
+                : `All ${dashboard.diagnostics.length} checked sources are available.`}
             </p>
           </div>
-          <Badge variant={exceptions.length > 0 ? "outline" : "secondary"}>
-            {exceptions.length} exception{exceptions.length === 1 ? "" : "s"}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={exceptions.length > 0 ? "outline" : "secondary"}>
+              {exceptions.length > 0 ? `${exceptions.length} need attention` : "All available"}
+            </Badge>
+            {exceptions.length > 0 ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => useSurfaceStore.getState().setActiveSurface("settings")}
+              >
+                Open Settings
+              </Button>
+            ) : null}
+          </div>
         </div>
       </header>
 
       <div className="space-y-5 p-4 sm:p-5">
         {exceptions.length > 0 ? (
-          <div className="space-y-5" aria-label="Capability exceptions, ordered by status">
+          <div className="space-y-5" aria-label="Sources needing attention, ordered by status">
             {exceptionStatusOrder.map((status) => {
               const diagnostics = exceptions.filter((diagnostic) => diagnostic.status === status);
               if (diagnostics.length === 0) return null;
@@ -80,7 +94,7 @@ export function CompiledCapabilityExceptionDashboard({
           </div>
         ) : (
           <div className="surface-row p-4 text-sm text-foreground" role="status">
-            All reported capability checks are available.
+            Every checked local capability is available.
           </div>
         )}
 
@@ -120,7 +134,7 @@ export function CompiledCapabilityExceptionDashboard({
       </div>
 
       <footer className="border-t border-border-subtle px-5 py-3 text-[11px] leading-5 surface-muted-text">
-        Read-only local diagnostics. No provider action runs from this view.
+        Read-only check. A permission prompt may follow an explicit source command or Settings action; external apps open only after an explicit action.
       </footer>
     </section>
   );
@@ -140,30 +154,28 @@ function ExceptionDiagnostic({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h4 className="text-sm font-semibold text-foreground">{diagnostic.label}</h4>
-          <p className="mt-1 break-words text-xs surface-muted-text">{diagnostic.provider}</p>
+          <p className="mt-1 break-words text-xs leading-5 surface-muted-text">
+            {diagnostic.permissionInstructions}
+          </p>
         </div>
         <Badge variant={diagnostic.status === "failed" ? "destructive" : "outline"}>
           {statusItemLabel(diagnostic.status)}
         </Badge>
       </div>
 
-      {diagnostic.lastError ? (
-        <p className="mt-3 break-words text-xs leading-5 text-foreground">
-          <span className="font-medium">Exact diagnostic:</span> {diagnostic.lastError}
-        </p>
-      ) : (
-        <p className="mt-3 text-xs leading-5 surface-muted-text">
-          No exact error was returned for this status.
-        </p>
-      )}
-
       <details className="mt-2 text-xs leading-5 surface-muted-text">
         <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">
-          Guidance and freshness
+          Technical details
         </summary>
         <dl className="mt-1 grid gap-2 sm:grid-cols-[max-content_minmax(0,1fr)]">
-          <dt className="font-medium text-foreground">Guidance</dt>
-          <dd className="break-words">{diagnostic.permissionInstructions}</dd>
+          <dt className="font-medium text-foreground">Provider</dt>
+          <dd className="break-words">{diagnostic.provider}</dd>
+          {diagnostic.lastError ? (
+            <>
+              <dt className="font-medium text-foreground">Diagnostic</dt>
+              <dd className="break-words">{diagnostic.lastError}</dd>
+            </>
+          ) : null}
           <dt className="font-medium text-foreground">Checked</dt>
           <dd>
             <time dateTime={timestampIso(diagnostic.lastCheckedAt)}>{timestampIso(diagnostic.lastCheckedAt)}</time>
@@ -183,15 +195,15 @@ function isException(
 function statusGroupLabel(status: CapabilityExceptionStatus) {
   if (status === "failed") return "Failed checks";
   if (status === "needs-permission") return "Permission needed";
-  if (status === "needs-configuration") return "Configuration needed";
-  return "Not implemented";
+  if (status === "needs-configuration") return "Developer setup needed";
+  return "Unavailable in this build";
 }
 
 function statusItemLabel(status: CapabilityExceptionStatus) {
   if (status === "failed") return "Failed";
   if (status === "needs-permission") return "Needs permission";
-  if (status === "needs-configuration") return "Needs configuration";
-  return "Not implemented";
+  if (status === "needs-configuration") return "Developer setup";
+  return "Unavailable";
 }
 
 function timestampIso(timestamp: number) {

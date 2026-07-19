@@ -323,6 +323,47 @@ export interface ExtractRunState {
   error: string | null;
 }
 
+export type OcrProviderSelection = "disabled" | "apple-vision" | "unlimited-ocr";
+
+export interface OcrLayerStatus {
+  configuredProvider: OcrProviderSelection;
+  activeProvider: string | null;
+  state: "ready" | "fallback" | "disabled" | "unavailable";
+  protocolVersion: "ocr.v1";
+  endpoint: string;
+  modelId: string | null;
+  modelRevision: string | null;
+  workerModelLoaded: boolean;
+  fallbackProvider: string | null;
+  oneShotMultiPageEnabled: boolean;
+  message: string;
+}
+
+export type OcrRunStatus = "queued" | "running" | "completed" | "failed";
+
+export interface OcrRunSummary {
+  selected: number;
+  processed: number;
+  succeeded: number;
+  failed: number;
+  fallbacks: number;
+  skippedExistingText: number;
+  skippedTooLarge: number;
+  skippedUntrusted: number;
+  remaining: number;
+  durationMs: number;
+}
+
+export interface OcrRunState {
+  runId: string;
+  sourceId: string;
+  status: OcrRunStatus;
+  startedAt: number;
+  completedAt: number | null;
+  lastSummary: OcrRunSummary | null;
+  error: string | null;
+}
+
 export type EmbedRunStatus = "queued" | "running" | "completed" | "failed";
 
 export interface EmbedRunSummary {

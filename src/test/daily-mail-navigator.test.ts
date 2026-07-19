@@ -21,6 +21,10 @@ import {
   applyMailBodyCharacterBudget,
   runLocalInboxNavigator,
 } from "@/email-intelligence/run-local-inbox-navigator";
+import {
+  isMailSourceSnapshotStale,
+  MAIL_SOURCE_STALE_AFTER_SECONDS,
+} from "@/local-context/mail-source-freshness";
 
 describe("daily Mail navigator integration", () => {
   beforeEach(() => {
@@ -44,6 +48,52 @@ describe("daily Mail navigator integration", () => {
     });
     expect(bounded.remainingCharacters).toBe(2);
     expect(bounded.omittedBodies).toBe(1);
+  });
+
+  it("requires recent privacy-safe source evidence before trusting an empty Mail window", () => {
+    const observedAtSeconds = 1_784_166_000;
+
+    expect(isMailSourceSnapshotStale({
+      observedAtSeconds,
+      storeUpdatedAtSeconds: observedAtSeconds - MAIL_SOURCE_STALE_AFTER_SECONDS,
+      newestMessageReceivedAtSeconds: null,
+    })).toBe(false);
+    expect(isMailSourceSnapshotStale({
+      observedAtSeconds,
+      storeUpdatedAtSeconds: observedAtSeconds - MAIL_SOURCE_STALE_AFTER_SECONDS - 1,
+      newestMessageReceivedAtSeconds: null,
+    })).toBe(true);
+    expect(isMailSourceSnapshotStale({
+      observedAtSeconds,
+      storeUpdatedAtSeconds: null,
+      newestMessageReceivedAtSeconds: null,
+    })).toBe(true);
+  });
+
+  it("marks an otherwise complete zero-result command center stale when the local Mail store is old", async () => {
+    const intent = extractDailyMailTriageIntent("What happened in today's mail?", {
+      now: localTestNow(),
+    });
+    if (!intent) throw new Error("Expected daily Mail intent.");
+    const scan = page([], true, null, intent.window, 0);
+    scan.sourceSnapshot = {
+      observedAtSeconds: intent.window.beforeReceivedAtSeconds - 1,
+      storeUpdatedAtSeconds: intent.window.sinceReceivedAtSeconds - 1,
+      newestMessageReceivedAtSeconds: intent.window.sinceReceivedAtSeconds - 60,
+    };
+    mocks.scanMailPage.mockResolvedValue(scan);
+
+    const props = await runLocalInboxNavigator({
+      utterance: "What happened in today's mail?",
+      intent,
+    });
+
+    expect(props.status).toBe("stale");
+    expect(props.sourceSnapshot).toEqual(scan.sourceSnapshot);
+    expect(props.coverage.errors).toContainEqual(expect.objectContaining({
+      code: "mail_source_stale",
+      retryable: true,
+    }));
   });
 
   it("scans the exact local day through every page and applies one guarded Qwen overlay", async () => {
@@ -425,7 +475,7 @@ function page(
       bodiesAvailableThisPage: normalizedMessages.length,
       bodiesUnavailableThisPage: 0,
       mailboxes: [
-        mailboxCoverage("account-a", "mailbox-a-inbox", "Inbox", "inbox", discovered === 1 ? 1 : 1),
+        mailboxCoverage("account-a", "mailbox-a-inbox", "Inbox", "inbox", discovered > 0 ? 1 : 0),
         mailboxCoverage("account-a", "mailbox-a-junk", "Junk", "junk", 0),
         mailboxCoverage("account-a", "mailbox-a-trash", "Trash", "trash", 0),
         mailboxCoverage("account-b", "mailbox-b-inbox", "Inbox", "inbox", 0),
@@ -435,7 +485,7 @@ function page(
       accountRoles: accounts.flatMap((accountId) => roles.map((mailboxRole) => {
         const mailbox = `${accountId.replace("account", "mailbox")}-${mailboxRole}`;
         const discoveredInScope = mailboxRole === "inbox" && accountId === "account-a"
-          ? 1
+          ? Math.min(1, discovered)
           : mailboxRole === "trash" && accountId === "account-b" && discovered > 1
             ? 1
             : 0;
@@ -453,6 +503,12 @@ function page(
       conversationIdentityAvailable: true,
       exactDuplicateIdentityAvailable: true,
       mailboxSourceFallbackAvailable: true,
+    },
+    sourceSnapshot: {
+      observedAtSeconds: window.beforeReceivedAtSeconds,
+      storeUpdatedAtSeconds: window.beforeReceivedAtSeconds - 60,
+      newestMessageReceivedAtSeconds: normalizedMessages.at(0)?.receivedAtSeconds
+        ?? window.sinceReceivedAtSeconds - 60,
     },
     rawMailContentPersisted: false,
     writesToMailbox: false,

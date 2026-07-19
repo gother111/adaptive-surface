@@ -19,8 +19,10 @@ import { Button } from "@/components/ui/button";
 import {
   applyPack,
   contextPacks,
+  createContextPackStats,
   getSourceConnectorRecipe,
   METADATA_ONLY_PROMISE,
+  requiredPermissionLevelForSource,
   type ContextPack,
   type ContextPackId,
 } from "@/context-fabric/context-packs";
@@ -83,7 +85,7 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
     [readiness],
   );
   const packStats = useMemo(
-    () => contextPacks.map((pack) => createPackStats(pack, readiness?.sources ?? [])),
+    () => contextPacks.map((pack) => createContextPackStats(pack, readiness?.sources ?? [])),
     [readiness],
   );
   const contentUpdateVariants = getMotionPresetVariants("content-update");
@@ -130,7 +132,11 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
     }
 
     const matchedSources = (readiness?.sources ?? [])
-      .filter((item) => item.effectiveLevel < PermissionLevel.Metadata)
+      .filter(
+        (item) =>
+          pack.matcher(item.source) &&
+          item.effectiveLevel < requiredPermissionLevelForSource(item.source),
+      )
       .map((item) => item.source);
     const requests = applyPack(pack, matchedSources);
 
@@ -158,7 +164,11 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
         }
       }
       await refreshReadiness();
-      notifySuccess(`${pack.name} is ready at metadata level.`);
+      const grantedLevel = requests.reduce(
+        (level, request) => Math.max(level, request.level),
+        PermissionLevel.Metadata,
+      ) as PermissionLevel;
+      notifySuccess(`${pack.name} is ready at ${permissionLevelLabel(grantedLevel).toLowerCase()} level.`);
     } catch (caught) {
       setError(productErrorMessage(`context pack: ${pack.name}`, caught, `${pack.name} could not be enabled. Try again.`));
     } finally {
@@ -262,7 +272,8 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
             <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">What the next steps do</summary>
             <ul className="mt-3 space-y-2 leading-6">
               <li>Finding sources records what is available. It does not read file contents or grant access.</li>
-              <li>Choosing access grants metadata only: {METADATA_ONLY_PROMISE}.</li>
+              <li>Most access starts at Level 1 Metadata: {METADATA_ONLY_PROMISE}.</li>
+              <li>Event Memory clearly asks for Level 2 Preview before reading Calendar event details or PhotoKit library metadata.</li>
             </ul>
           </details>
         </section>
@@ -434,13 +445,14 @@ export function OnboardingContextMap({ config }: OnboardingContextMapProps) {
             </div>
 
             <StaggerGroup className="mt-5 grid gap-4 xl:grid-cols-2">
-              {packStats.map(({ pack, matchedSourceCount, grantedSourceCount, eligibleSourceCount }) => (
+              {packStats.map(({ pack, matchedSourceCount, grantedSourceCount, eligibleSourceCount, requiredPermissionLevel }) => (
                 <PermissionCard
                   key={pack.id}
                   pack={pack}
                   matchedSourceCount={matchedSourceCount}
                   grantedSourceCount={grantedSourceCount}
                   eligibleSourceCount={eligibleSourceCount}
+                  requiredPermissionLevel={requiredPermissionLevel}
                   busy={grantingPackId === pack.id}
                   onEnable={() => void enablePack(pack)}
                 />
@@ -529,18 +541,6 @@ function nextOnboardingStep(step: OnboardingStep): OnboardingStep {
 
 function previousOnboardingStep(step: OnboardingStep): OnboardingStep {
   return step === 3 ? 2 : 1;
-}
-
-function createPackStats(pack: ContextPack, sources: SourceReadiness[]) {
-  const matchedSources = sources.filter((item) => pack.matcher(item.source));
-  const grantedSources = matchedSources.filter((item) => item.effectiveLevel >= PermissionLevel.Metadata);
-
-  return {
-    pack,
-    matchedSourceCount: matchedSources.length,
-    grantedSourceCount: grantedSources.length,
-    eligibleSourceCount: matchedSources.length - grantedSources.length,
-  };
 }
 
 function DetectedSourceGroup({

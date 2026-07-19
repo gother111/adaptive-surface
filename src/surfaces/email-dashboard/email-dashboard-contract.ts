@@ -5,6 +5,7 @@ import type {
   InboxLaneId,
   MailboxRole,
 } from "@/email-intelligence";
+import type { MailSourceSnapshotV1 } from "@/types/context";
 import {
   readWorkspaceSurfaceSemanticMetadata,
   type WorkspaceSurfaceSemanticMetadataV1,
@@ -176,6 +177,7 @@ export interface EmailDashboardSurfacePropsV1 {
   revision: number;
   generatedAtMs: number;
   status: EmailDashboardStatus;
+  sourceSnapshot?: MailSourceSnapshotV1;
   scope: EmailDashboardScopeV1;
   coverage: EmailDashboardCoverageV1;
   presentation: {
@@ -369,6 +371,9 @@ export function validateEmailDashboardSurfaceProps(
   } else if (props.coverage.mailboxes.reduce((sum, mailbox) => sum + mailbox.discovered, 0) !== props.coverage.discovered) {
     errors.push("Mailbox coverage must sum to the authoritative discovered total.");
   }
+  if (props.sourceSnapshot && !isValidMailSourceSnapshot(props.sourceSnapshot)) {
+    errors.push("Mail source freshness evidence is invalid.");
+  }
   if (
     !props.scope
     || !["all_configured", "selected"].includes(props.scope.accountScope)
@@ -461,6 +466,17 @@ export function validateEmailDashboardSurfaceProps(
   }
 
   return { ok: errors.length === 0, errors };
+}
+
+function isValidMailSourceSnapshot(value: MailSourceSnapshotV1) {
+  return Number.isSafeInteger(value.observedAtSeconds)
+    && value.observedAtSeconds > 0
+    && optionalPositiveSafeInteger(value.storeUpdatedAtSeconds)
+    && optionalPositiveSafeInteger(value.newestMessageReceivedAtSeconds);
+}
+
+function optionalPositiveSafeInteger(value: number | null) {
+  return value === null || (Number.isSafeInteger(value) && value > 0);
 }
 
 function augmentedEvidence(

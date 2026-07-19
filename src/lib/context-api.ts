@@ -9,6 +9,7 @@ import type {
   AppleMailMessageDetail,
   AppleNoteDetail,
   AppleNotePreview,
+  ApplePermissionSnapshot,
   AppleReminder,
   CalendarQuery,
   CapabilityDiagnostic,
@@ -28,8 +29,10 @@ import type {
   MailScanPageV1,
   MailScanRequestV1,
   NativePermissionDebug,
+  MacosPrivacyTarget,
   NotesQuery,
   ReminderQuery,
+  RequestableApplePermission,
   UpdateReminderRequest,
   WorkFileRecord,
 } from "@/types/context";
@@ -316,6 +319,23 @@ export async function loadAppleContextBundle(): Promise<AppleContextBundle> {
 export async function loadNativePermissionDebug(): Promise<NativePermissionDebug> {
   ensureTauri("Native permission diagnostics are available only inside the Tauri desktop runtime.");
   return invoke<NativePermissionDebug>("load_native_permission_debug");
+}
+
+export async function loadApplePermissionSnapshot(): Promise<ApplePermissionSnapshot> {
+  ensureTauri("Apple permission status is available only inside the Tauri desktop runtime.");
+  return invoke<ApplePermissionSnapshot>("load_apple_permission_snapshot");
+}
+
+export async function requestApplePermission(
+  permission: RequestableApplePermission,
+): Promise<void> {
+  ensureTauri("Apple permission requests are available only inside the Tauri desktop runtime.");
+  return invoke<void>("request_apple_permission", { permission });
+}
+
+export async function openMacosPrivacySettings(target: MacosPrivacyTarget): Promise<void> {
+  ensureTauri("Apple privacy settings are available only inside the Tauri desktop runtime.");
+  return invoke<void>("open_macos_privacy_settings", { target });
 }
 
 function ensureTauri(message: string) {

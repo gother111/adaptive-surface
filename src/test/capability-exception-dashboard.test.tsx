@@ -132,12 +132,13 @@ describe("compiled capability exception dashboard", () => {
     expect(html).toContain('data-workspace-representation-renderer="compiled_exception_dashboard"');
     expect(html).toContain('data-capability-id="apple.mail"');
     expect(html).toContain('data-capability-status="failed"');
-    expect(html).toContain("Read-only local diagnostics. No provider action runs from this view.");
-    expect(html).not.toContain("<button");
+    expect(html).toContain("A permission prompt may follow an explicit source command or Settings action");
+    expect(html).toContain("Open Settings");
+    expect(html).toContain("Technical details");
     expect(html.indexOf("Failed checks")).toBeLessThan(html.indexOf("Permission needed"));
-    expect(html.indexOf("Permission needed")).toBeLessThan(html.indexOf("Configuration needed"));
-    expect(html.indexOf("Configuration needed")).toBeLessThan(html.indexOf("Not implemented"));
-    expect(html.indexOf("Not implemented")).toBeLessThan(html.indexOf("Available capabilities"));
+    expect(html.indexOf("Permission needed")).toBeLessThan(html.indexOf("Developer setup needed"));
+    expect(html.indexOf("Developer setup needed")).toBeLessThan(html.indexOf("Unavailable in this build"));
+    expect(html.indexOf("Unavailable in this build")).toBeLessThan(html.indexOf("Available capabilities"));
     expect(html).toContain('data-normal-capabilities="true"');
   });
 

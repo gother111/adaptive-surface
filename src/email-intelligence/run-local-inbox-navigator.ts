@@ -24,6 +24,7 @@ import {
   type EmailDashboardSurfacePropsV1,
 } from "@/surfaces/email-dashboard/email-dashboard-contract";
 import type { MailScanMessageV1, MailScanPageV1, MailboxRole } from "@/types/context";
+import { isMailSourceSnapshotStale } from "@/local-context/mail-source-freshness";
 import type { AssessEmailBatchRequestV1, EmailAssessmentLane } from "@/types/model-intent";
 import type { LocalModelStatus } from "@/types/model-intent";
 
@@ -489,6 +490,7 @@ function mergeNativeCoverage(
   bodyBudgetOmissions: number,
 ) {
   if (!firstPage) return;
+  props.sourceSnapshot = firstPage.sourceSnapshot;
   const discovered = firstPage.coverage.discoveredInScope;
   const loaded = messages.length;
   const excluded = Math.max(0, discovered - loaded);
@@ -533,15 +535,20 @@ function mergeNativeCoverage(
     ...firstPage.coverage.accountRoles.map((entry) => entry.accountId),
     ...firstPage.coverage.mailboxes.map((mailbox) => mailbox.accountId),
   ])];
-  if (firstPage.coverage.accountRoles.some((entry) => entry.status === "role_not_discovered")) {
-    props.coverage.errors.push({
-      id: "mailbox-role-not-discovered",
-      mailboxId: null,
-      code: "mailbox_role_not_discovered",
-      message: "At least one configured Mail account did not expose one of Inbox, Junk, or Trash; the missing role remains explicit in coverage.",
-      retryable: true,
-    });
-  }
+  const missingRoleCounts = new Map<MailboxRole, number>();
+  firstPage.coverage.accountRoles
+    .filter((entry) => entry.status === "role_not_discovered")
+    .forEach((entry) => missingRoleCounts.set(
+      entry.mailboxRole,
+      (missingRoleCounts.get(entry.mailboxRole) ?? 0) + 1,
+    ));
+  missingRoleCounts.forEach((accountCount, role) => props.coverage.errors.push({
+    id: `mailbox-role-not-discovered:${role}`,
+    mailboxId: null,
+    code: "mailbox_role_not_discovered",
+    message: `${mailboxRoleLabel(role)} was not discovered for ${accountCount} configured Mail account${accountCount === 1 ? "" : "s"}.`,
+    retryable: true,
+  }));
   const capabilities = firstPage.schemaCapabilities;
   if (!capabilities.conversationIdentityAvailable || !capabilities.exactDuplicateIdentityAvailable) {
     props.coverage.errors.push({
@@ -586,7 +593,30 @@ function mergeNativeCoverage(
       retryable: true,
     });
   }
-  props.status = props.coverage.errors.length || excluded > 0 || props.coverage.unavailable || props.coverage.failed
-    ? "complete_with_gaps"
-    : "complete";
+  const sourceIsStale = isMailSourceSnapshotStale(firstPage.sourceSnapshot);
+  if (sourceIsStale) {
+    props.coverage.errors.push({
+      id: "mail-source-stale",
+      mailboxId: null,
+      code: "mail_source_stale",
+      message: "The local Mail store has not updated recently enough to prove that this result includes newly synchronized mail.",
+      retryable: true,
+    });
+  }
+  props.status = sourceIsStale
+    ? "stale"
+    : props.coverage.errors.length || excluded > 0 || props.coverage.unavailable || props.coverage.failed
+      ? "complete_with_gaps"
+      : "complete";
+}
+
+function mailboxRoleLabel(role: MailboxRole) {
+  switch (role) {
+    case "inbox": return "Inbox";
+    case "junk": return "Junk";
+    case "trash": return "Trash";
+    case "archive": return "Archive";
+    case "sent": return "Sent";
+    case "other": return "Other mail";
+  }
 }

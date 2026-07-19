@@ -13,6 +13,7 @@ extern "C" {
     ) -> *mut c_char;
     fn adaptive_reminders_json(include_completed: bool, limit: c_ulong, error_out: *mut *mut c_char) -> *mut c_char;
     fn adaptive_eventkit_status_json(reminders: bool, error_out: *mut *mut c_char) -> *mut c_char;
+    fn adaptive_eventkit_request_access_json(reminders: bool, error_out: *mut *mut c_char) -> *mut c_char;
     fn adaptive_calendar_create_event_json(
         title: *const c_char,
         start_at: *const c_char,
@@ -75,6 +76,12 @@ pub fn eventkit_status(reminders: bool, provider_name: &str) -> ProviderStatus {
 
 pub fn eventkit_status_json(reminders: bool, provider_name: &str) -> Result<String, ProviderError> {
     call_eventkit_json(provider_name, |error| unsafe { adaptive_eventkit_status_json(reminders, error) })
+}
+
+pub fn eventkit_request_access_json(reminders: bool, provider_name: &str) -> Result<String, ProviderError> {
+    call_eventkit_json(provider_name, |error| unsafe {
+        adaptive_eventkit_request_access_json(reminders, error)
+    })
 }
 
 fn to_cstring(provider_name: &str, label: &str, value: &str) -> Result<CString, ProviderError> {

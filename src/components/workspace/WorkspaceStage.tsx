@@ -1,10 +1,15 @@
 import {
+  AlertTriangle,
   BarChart3,
   CalendarDays,
+  CheckCircle2,
   FileSpreadsheet,
+  Loader2,
   Mail,
   NotebookText,
   PanelLeftClose,
+  RotateCcw,
+  Settings2,
   Sparkles,
 } from "lucide-react";
 import { useReducedMotion } from "motion/react";
@@ -713,6 +718,15 @@ export function renderWorkspaceSurfaceForPlan(
     return fallback;
   }
 
+  // Foundation result surfaces are already typed, bounded renderers. Compiler
+  // representation misses are implementation detail, not user-facing errors.
+  if (
+    isFoundationSurface(surface.kind)
+    && surface.props.adapter !== "voice_workspace_projection_v1"
+  ) {
+    return fallback;
+  }
+
   const requestedLabel = resolution.requestedKind.replaceAll("_", " ");
   const currentLabel = surface.kind.replaceAll("_", " ");
   const fallbackMessage = surface.props.adapter === "voice_workspace_projection_v1"
@@ -1187,8 +1201,12 @@ function FoundationPanel({
   props: FoundationSurfaceProps;
 }) {
   const judgeMode = isProjectCatchUpJudgeMode();
+  const receiveVoiceFinal = useSurfaceStore((state) => state.receiveVoiceFinal);
+  const setActiveSurface = useSurfaceStore((state) => state.setActiveSurface);
   const items = props.items ?? [];
   const detailEntries = props.detail ? Object.entries(props.detail).filter(([, value]) => value !== undefined && value !== null && value !== "") : [];
+  const guidance = props.suggestedNextAction ?? props.permissionHint;
+  const failed = ["permission_error", "adapter_error", "not_implemented", "needs-configuration"].includes(props.status);
   const approvalPreview = readProjectCatchUpJudgeApprovalPreview(surfaceId, props);
   const isJudgeReceipt = isProjectCatchUpJudgeReceiptSurface(surfaceId, props);
   const receiptRef = useRef<HTMLDivElement>(null);
@@ -1214,16 +1232,25 @@ function FoundationPanel({
       ref={receiptRef}
       tabIndex={isJudgeReceipt ? -1 : undefined}
       aria-label={isJudgeReceipt ? props.title : undefined}
+      aria-busy={props.status === "loading"}
       className={isJudgeReceipt ? "rounded-md focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" : undefined}
     >
-      <PanelShell icon={<Sparkles className="size-4 text-primary" />} title={props.title} badge={props.status}>
+      <PanelShell icon={<FoundationStatusIcon status={props.status} />} title={props.title} badge={props.status}>
         <div className="space-y-3">
           {approvalPreview ? <ProjectCatchUpJudgeApprovalCard preview={approvalPreview} /> : null}
           {!judgeMode && props.summary ? (
-            <div className="surface-row p-3 text-sm leading-6 text-foreground">{props.summary}</div>
+            <div
+              role={props.status === "loading" || failed ? "status" : undefined}
+              className={failed
+                ? "rounded-md border border-warning/30 bg-warning/10 p-3 text-sm leading-6 text-foreground"
+                : "surface-row p-3 text-sm leading-6 text-foreground"}
+            >
+              {props.summary}
+            </div>
           ) : null}
           <FoundationMetadata
             props={props}
+            detailEntries={detailEntries}
             collapsed={!judgeMode || Boolean(approvalPreview) || isJudgeReceipt}
             includeSummary={judgeMode}
           />
@@ -1249,12 +1276,8 @@ function FoundationPanel({
             </div>
           ) : props.status === "loading" ? (
             <FoundationLoadingState />
-          ) : props.status === "empty" ? (
-            <EmptyPanelText status={props.status} label="The adapter returned no matching data." />
-          ) : null}
-
-          {detailEntries.length ? (
-            <FoundationDetailEntries entries={detailEntries} collapsed={!judgeMode} />
+          ) : props.status === "empty" && !props.summary ? (
+            <EmptyPanelText status={props.status} label="Nothing matched this request." />
           ) : null}
 
           {props.body ? (
@@ -1263,17 +1286,24 @@ function FoundationPanel({
             </div>
           ) : null}
 
-          {props.error ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs leading-5 text-destructive-foreground">
-              <div className="font-medium">Exact error</div>
-              <div className="mt-1 break-words">{props.error}</div>
-            </div>
-          ) : null}
-
-          {props.permissionHint || props.suggestedNextAction ? (
+          {guidance ? (
             <div className="rounded-md border border-warning/30 bg-warning/10 p-3 text-xs leading-5 text-muted-foreground">
-              {props.permissionHint ? <p>{props.permissionHint}</p> : null}
-              {props.suggestedNextAction ? <p className="mt-1">{props.suggestedNextAction}</p> : null}
+              <p className="font-medium text-foreground">What to do</p>
+              <p className="mt-1">{guidance}</p>
+              {failed ? (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button type="button" size="sm" variant="outline" onClick={() => receiveVoiceFinal(props.command)}>
+                    <RotateCcw aria-hidden className="size-3.5" />
+                    Try again
+                  </Button>
+                  {props.status === "permission_error" || props.status === "needs-configuration" ? (
+                    <Button type="button" size="sm" variant="outline" onClick={() => setActiveSurface("settings")}>
+                      <Settings2 aria-hidden className="size-3.5" />
+                      Open Settings
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -1284,10 +1314,12 @@ function FoundationPanel({
 
 function FoundationMetadata({
   props,
+  detailEntries,
   collapsed,
   includeSummary,
 }: {
   props: FoundationSurfaceProps;
+  detailEntries: Array<[string, unknown]>;
   collapsed: boolean;
   includeSummary: boolean;
 }) {
@@ -1301,13 +1333,22 @@ function FoundationMetadata({
         <div><span className="text-foreground">External app opened:</span> {props.didOpenExternalApp ? "yes" : "no"}</div>
       ) : null}
       {includeSummary && props.summary ? <div className="mt-2 text-foreground">{props.summary}</div> : null}
+      {props.error ? (
+        <div className="mt-2 break-words"><span className="text-foreground">Diagnostic:</span> {props.error}</div>
+      ) : null}
+      {detailEntries.map(([key, value]) => (
+        <div key={key} className="mt-1 grid grid-cols-[120px_minmax(0,1fr)] gap-2">
+          <span className="text-foreground">{key}</span>
+          <span className="min-w-0 break-words">{String(value)}</span>
+        </div>
+      ))}
     </>
   );
 
   if (collapsed) {
     return (
       <details className="surface-row p-3 text-xs leading-5 text-muted-foreground">
-        <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">Implementation details</summary>
+        <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">Technical details</summary>
         <div className="mt-2">{content}</div>
       </details>
     );
@@ -1316,30 +1357,17 @@ function FoundationMetadata({
   return <div className="surface-row p-3 text-xs leading-5 text-muted-foreground">{content}</div>;
 }
 
-function FoundationDetailEntries({
-  entries,
-  collapsed,
-}: {
-  entries: Array<[string, unknown]>;
-  collapsed: boolean;
-}) {
-  const content = entries.map(([key, value]) => (
-    <div key={key} className="grid grid-cols-[120px_minmax(0,1fr)] gap-2">
-      <span className="text-foreground">{key}</span>
-      <span className="min-w-0 break-words">{String(value)}</span>
-    </div>
-  ));
-
-  if (collapsed) {
-    return (
-      <details className="surface-row p-3 text-xs leading-5 text-muted-foreground">
-        <summary className="flex min-h-11 cursor-pointer items-center font-medium text-foreground">Details</summary>
-        <div className="mt-2">{content}</div>
-      </details>
-    );
+function FoundationStatusIcon({ status }: { status: FoundationSurfaceProps["status"] }) {
+  if (status === "loading") {
+    return <Loader2 aria-hidden className="size-4 animate-spin text-primary motion-reduce:animate-none" />;
   }
-
-  return <div className="surface-row p-3 text-xs leading-5 text-muted-foreground">{content}</div>;
+  if (["permission_error", "adapter_error", "not_implemented", "needs-configuration"].includes(status)) {
+    return <AlertTriangle aria-hidden className="size-4 text-warning" />;
+  }
+  if (status === "available" || status === "empty") {
+    return <CheckCircle2 aria-hidden className="size-4 text-success" />;
+  }
+  return <Sparkles aria-hidden className="size-4 text-primary" />;
 }
 
 function ProjectCatchUpJudgeApprovalCard({
@@ -1402,15 +1430,20 @@ function ProjectCatchUpJudgeApprovalCard({
 function FoundationLoadingState() {
   return (
     <div
-      aria-hidden="true"
       className="surface-subpanel space-y-3 p-4"
     >
-      {FOUNDATION_LOADING_ROW_WIDTHS.map((width) => (
-        <div key={width} className="space-y-2 motion-safe:animate-pulse">
+      <p role="status" className="flex items-center gap-2 text-xs font-medium text-foreground">
+        <Loader2 aria-hidden className="size-3.5 animate-spin text-primary motion-reduce:animate-none" />
+        Reading local context…
+      </p>
+      <div aria-hidden="true" className="space-y-3">
+        {FOUNDATION_LOADING_ROW_WIDTHS.map((width) => (
+          <div key={width} className="space-y-2 motion-safe:animate-pulse">
           <div className="h-3 rounded-sm bg-surface-selected" style={{ width }} />
           <div className="h-2 rounded-sm bg-surface-2" style={{ width: "88%" }} />
-        </div>
-      ))}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

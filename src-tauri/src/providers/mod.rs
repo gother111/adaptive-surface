@@ -7,6 +7,7 @@ pub mod notes_provider;
 pub mod photos_provider;
 pub mod provider_status;
 pub mod reminders_provider;
+pub mod vision_ocr_bridge;
 
 // The former /usr/bin/swift helper runner was removed on 2026-07-02: macOS
 // privacy grants do not reliably extend to out-of-process helpers, so all

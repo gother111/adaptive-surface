@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   applyPack,
   contextPacks,
+  createContextPackStats,
+  requiredPermissionLevelForSource,
   sourceBelongsToPack,
   type ContextPackId,
 } from "@/context-fabric/context-packs";
@@ -104,7 +106,14 @@ describe("context packs", () => {
     expect(sourceBelongsToPack(source({ label: "Slack", kind: "app" }), "communication-context")).toBe(true);
   });
 
-  it("emits Level 1 metadata grant requests only", () => {
+  it("keeps ordinary file and browser sources at Level 1 Metadata", () => {
+    const browser = recipeSource({
+      id: "app:com.google.Chrome",
+      label: "Google Chrome",
+      adapter: "browser.chrome",
+      kind: "browser",
+      recommendedPack: "Web Work",
+    });
     const requests = applyPack(pack("essential-local-context"), [
       recipeSource({
         id: "finder:~/Desktop",
@@ -129,6 +138,60 @@ describe("context packs", () => {
       { pack: "essential-local-context" },
       { pack: "essential-local-context" },
     ]);
+    expect(requiredPermissionLevelForSource(browser)).toBe(PermissionLevel.Metadata);
+  });
+
+  it("requires explicit Level 2 Preview grants for EventKit Calendar and PhotoKit", () => {
+    const calendar = recipeSource({
+      id: "app:com.apple.iCal",
+      label: "Calendar",
+      adapter: "calendar.eventkit",
+      kind: "app",
+      recommendedPack: "Event Memory",
+    });
+    const photos = recipeSource({
+      id: "app:com.apple.Photos",
+      label: "Photos",
+      adapter: "photos.photokit",
+      kind: "app",
+      recommendedPack: "Event Memory",
+    });
+
+    expect(requiredPermissionLevelForSource(calendar)).toBe(PermissionLevel.Preview);
+    expect(requiredPermissionLevelForSource(photos)).toBe(PermissionLevel.Preview);
+    expect(applyPack(pack("event-memory"), [calendar, photos])).toEqual([
+      expect.objectContaining({ sourceId: calendar.id, level: PermissionLevel.Preview }),
+      expect.objectContaining({ sourceId: photos.id, level: PermissionLevel.Preview }),
+    ]);
+  });
+
+  it("keeps existing Event Memory Metadata grants eligible for an explicit upgrade", () => {
+    const calendar = recipeSource({
+      id: "app:com.apple.iCal",
+      label: "Calendar",
+      adapter: "calendar.eventkit",
+      kind: "app",
+      recommendedPack: "Event Memory",
+    });
+    const photos = recipeSource({
+      id: "app:com.apple.Photos",
+      label: "Photos",
+      adapter: "photos.photokit",
+      kind: "app",
+      recommendedPack: "Event Memory",
+    });
+
+    const stats = createContextPackStats(pack("event-memory"), [
+      { source: calendar, effectiveLevel: PermissionLevel.Metadata, status: "granted", recommendedNextStep: "" },
+      { source: photos, effectiveLevel: PermissionLevel.Preview, status: "granted", recommendedNextStep: "" },
+    ]);
+
+    expect(stats).toMatchObject({
+      matchedSourceCount: 2,
+      grantedSourceCount: 1,
+      eligibleSourceCount: 1,
+      requiredPermissionLevel: PermissionLevel.Preview,
+    });
   });
 
   it("does not emit grants for the Communication pack", () => {

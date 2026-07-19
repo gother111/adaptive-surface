@@ -9,6 +9,7 @@ pub mod extractors;
 pub mod file_indexer;
 pub mod fs_events;
 pub mod metadata_spotlight;
+pub mod ocr;
 pub mod permission_ledger;
 pub mod photos_adapter;
 pub mod retrieval;
@@ -30,6 +31,7 @@ pub use extractors::{ExtractRunState, ExtractRunStatus, ExtractRunSummary};
 pub use file_indexer::{IndexRunState, IndexRunStatus, IndexRunSummary};
 pub use fs_events::{WatchApplySummary, WatchLifecycleState, WatchStatus};
 pub use metadata_spotlight::{EnrichRunState, EnrichRunStatus, EnrichRunSummary};
+pub use ocr::{OcrLayerStatus, OcrProviderSelection, OcrRunState, OcrRunStatus, OcrRunSummary};
 pub use permission_ledger::{PermissionGrantRecord, PermissionGrantRequest, PermissionLevel};
 pub use photos_adapter::{PhotosSyncRunState, PhotosSyncRunStatus, PhotosSyncSummary};
 pub use retrieval::{ContextQuery, RankedResult};
@@ -90,6 +92,7 @@ pub struct ContextdService {
     extract_run_registry: extractors::ExtractRunRegistry,
     embed_run_registry: embeddings::EmbedRunRegistry,
     enrich_run_registry: metadata_spotlight::EnrichRunRegistry,
+    ocr_run_registry: ocr::OcrRunRegistry,
     watcher_manager: fs_events::WatcherManager,
 }
 
@@ -123,6 +126,7 @@ impl ContextdService {
             extract_run_registry: extractors::new_run_registry(),
             embed_run_registry: embeddings::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),
+            ocr_run_registry: ocr::new_run_registry(),
             watcher_manager: fs_events::WatcherManager::new(),
         })
     }
@@ -142,6 +146,7 @@ impl ContextdService {
             extract_run_registry: extractors::new_run_registry(),
             embed_run_registry: embeddings::new_run_registry(),
             enrich_run_registry: metadata_spotlight::new_run_registry(),
+            ocr_run_registry: ocr::new_run_registry(),
             watcher_manager: fs_events::WatcherManager::new(),
         }
     }

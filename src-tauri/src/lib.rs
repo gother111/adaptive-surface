@@ -1,6 +1,7 @@
 pub mod control_plane;
 pub mod contextd;
 mod apple;
+mod apple_permissions;
 mod context_capsules;
 mod desktop_control;
 mod local_files;
@@ -293,6 +294,29 @@ fn load_native_permission_debug(app: tauri::AppHandle) -> Result<serde_json::Val
         "notes": notes,
         "didOpenExternalApp": false
     }))
+}
+
+#[tauri::command]
+fn load_apple_permission_snapshot(
+    app: tauri::AppHandle,
+) -> Result<apple_permissions::ApplePermissionSnapshot, String> {
+    apple_permissions::load_snapshot(app.config().identifier.clone())
+}
+
+#[tauri::command]
+async fn request_apple_permission(
+    permission: apple_permissions::RequestableApplePermission,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || apple_permissions::request_permission(permission))
+        .await
+        .map_err(|_| "The Apple permission request could not complete.".to_string())?
+}
+
+#[tauri::command]
+fn open_macos_privacy_settings(
+    target: apple_permissions::MacosPrivacyTarget,
+) -> Result<(), String> {
+    apple_permissions::open_privacy_settings(target)
 }
 
 fn system_time_to_epoch_ms(value: SystemTime) -> u64 {
@@ -618,6 +642,44 @@ fn context_get_extract_status(
 }
 
 #[tauri::command]
+fn context_get_ocr_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+) -> Result<contextd::OcrLayerStatus, String> {
+    state.get_ocr_status().map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_set_ocr_provider(
+    state: tauri::State<'_, contextd::ContextdService>,
+    provider: contextd::OcrProviderSelection,
+) -> Result<contextd::OcrLayerStatus, String> {
+    state
+        .set_ocr_provider(provider)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_ocr_source(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+    budget: Option<usize>,
+) -> Result<String, String> {
+    state
+        .start_ocr_source(source_id, budget)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
+fn context_get_ocr_run_status(
+    state: tauri::State<'_, contextd::ContextdService>,
+    source_id: String,
+) -> Result<Option<contextd::OcrRunState>, String> {
+    state
+        .get_ocr_run_status(source_id)
+        .map_err(|error| error.message)
+}
+
+#[tauri::command]
 fn context_embed_source(
     state: tauri::State<'_, contextd::ContextdService>,
     source_id: String,
@@ -771,6 +833,9 @@ pub fn run() {
             load_apple_context_bundle,
             load_external_auth_requirements,
             load_native_permission_debug,
+            load_apple_permission_snapshot,
+            request_apple_permission,
+            open_macos_privacy_settings,
             load_local_model_status,
             assess_email_batch_local,
             classify_mail_topics_local,
@@ -822,6 +887,10 @@ pub fn run() {
             context_get_enrich_status,
             context_extract_source,
             context_get_extract_status,
+            context_get_ocr_status,
+            context_set_ocr_provider,
+            context_ocr_source,
+            context_get_ocr_run_status,
             context_embed_source,
             context_get_embed_status,
             context_get_semantic_status,
