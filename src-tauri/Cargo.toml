@@ -15,6 +15,10 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "adaptive-surface-nm-host"
 path = "src/bin/nm_host.rs"
 
+[features]
+default = []
+chatgpt-context-import = []
+
 [build-dependencies]
 cc = "1"
 tauri-build = { version = "2", features = [] }

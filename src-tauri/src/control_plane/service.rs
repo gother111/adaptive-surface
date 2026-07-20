@@ -531,13 +531,7 @@ pub(crate) fn default_sqlite_path() -> PathBuf {
     if let Some(root) = std::env::var_os("ADAPTIVE_SURFACE_TEST_DATA_DIR") {
         return PathBuf::from(root).join("control-plane.sqlite3");
     }
-    std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join("Library")
-        .join("Application Support")
-        .join("Adaptive Surface")
-        .join("control-plane.sqlite3")
+    crate::app_flavor::application_support_path("control-plane.sqlite3")
 }
 
 fn request_fingerprint(utterance: &str) -> String {

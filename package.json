@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:context-lab": "node scripts/assert-context-lab-build.mjs && tsc && vite build",
     "preview": "vite preview",
     "m3:tokens": "node scripts/generate-m3-tokens.mjs",
     "atlas:build": "node scripts/build-workflow-atlas-catalog.mjs",
@@ -29,8 +30,10 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:app": "tauri build --bundles app",
+    "tauri:context-lab": "node scripts/build-context-lab.mjs",
     "dmg": "bash scripts/create-dmg.sh",
     "tauri:build": "npm run tauri:app && npm run dmg",
+    "verify:context-lab-build": "node scripts/verify-context-lab-build-config.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

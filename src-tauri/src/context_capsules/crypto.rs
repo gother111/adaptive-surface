@@ -25,9 +25,10 @@ const FINGERPRINT_INFO: &[u8] =
 const AAD_DOMAIN: &[u8] = b"AdaptiveSurface.ContextCapsuleEnvelope.AAD.v1";
 const PERMISSION_DOMAIN: &[u8] = b"AdaptiveSurface.ContextCapsulePermissions.v1";
 
-/// Production constants are deliberately stable: changing either would orphan
-/// encrypted capsules. Tests inject a fake provider and never touch Keychain.
-pub const KEYCHAIN_SERVICE: &str = "com.adaptivesurface.desktop.context-capsules";
+/// Each build flavor has a deliberately stable service namespace; changing it
+/// would orphan that flavor's encrypted capsules. Tests inject a fake provider
+/// and never touch Keychain.
+pub const KEYCHAIN_SERVICE: &str = crate::app_flavor::CONTEXT_CAPSULE_KEYCHAIN_SERVICE;
 pub const KEYCHAIN_ACCOUNT: &str = "master-key-v1";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

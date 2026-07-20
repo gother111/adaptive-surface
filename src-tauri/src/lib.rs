@@ -1,6 +1,8 @@
 pub mod control_plane;
 pub mod contextd;
+mod app_flavor;
 mod apple;
+mod chatgpt_context_import;
 mod context_capsules;
 mod desktop_control;
 mod local_files;
@@ -16,6 +18,7 @@ use apple::{
     set_apple_app_bridge_enabled, update_reminder, AppleAppBridgeGate,
 };
 use control_plane::{OperationCommand, RuntimeEventsAfterInput, SubmitObjectiveInput};
+use chatgpt_context_import::ChatGptContextImportPreview;
 use contextd::PermissionGrantRequest;
 use context_capsules::{
     clear_context_capsules, delete_context_capsule, list_context_capsule_headers,
@@ -42,6 +45,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
+use tauri_plugin_dialog::DialogExt;
 
 const MAX_SCANNED_ENTRIES: usize = 12_000;
 const MAX_RECENT_FILES: usize = 6;
@@ -340,6 +344,28 @@ pub fn eventkit_smoke_report() -> String {
 #[tauri::command]
 fn search_local_files(query: FileSearchQuery) -> Result<Vec<WorkFileRecord>, String> {
     local_files::search_files(query)
+}
+
+#[tauri::command]
+async fn choose_and_inspect_chatgpt_context_export(
+    app: tauri::AppHandle,
+) -> Result<Option<ChatGptContextImportPreview>, String> {
+    chatgpt_context_import::ensure_import_enabled()?;
+
+    let Some(selected) = app
+        .dialog()
+        .file()
+        .set_title("Choose a ChatGPT export")
+        .add_filter("ChatGPT export", &["zip", "json"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = selected.into_path().map_err(|_| {
+        "CHATGPT_IMPORT_INVALID_PATH: the selected export is not a local file".to_string()
+    })?;
+
+    chatgpt_context_import::inspect_export(&path).map(Some)
 }
 
 #[tauri::command]
@@ -767,6 +793,7 @@ pub fn run() {
             search_contacts,
             load_capability_diagnostics,
             search_local_files,
+            choose_and_inspect_chatgpt_context_export,
             read_local_file,
             load_apple_context_bundle,
             load_external_auth_requirements,

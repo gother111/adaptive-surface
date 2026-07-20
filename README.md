@@ -127,6 +127,25 @@ inside the explicit judge URL, so a real project with the same name cannot be
 replaced by fixture data during normal use. Do not use `npm run tauri:dev` for
 the zero-permission judge path.
 
+## Build the ChatGPT Context Lab
+
+The ChatGPT memory-import experiment is available only in a separate,
+default-off macOS build flavor. It adds **Import memories** to Settings and
+creates a reviewable, session-only Context Passport from a user-selected
+ChatGPT export or pasted Memory Summary. It does not persist the archive,
+invoke a model, index messages, or add imported material to Context Capsules.
+
+```bash
+npm run verify:context-lab-build
+npm run tauri:context-lab
+```
+
+The command produces `Adaptive Surface Context Lab.app` with a distinct bundle
+identifier, application-data directory, and Keychain namespace. It does not
+install or launch the app. See
+`docs/architecture/chatgpt-context-import.md` for the trust boundary and
+`docs/qa/context-lab-build.md` for bundle verification.
+
 ### Build Week development provenance
 
 Adaptive Surface existed before the submission period. `BUILD_WEEK.md` records

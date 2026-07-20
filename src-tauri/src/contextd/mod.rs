@@ -555,13 +555,7 @@ pub fn default_context_db_path() -> PathBuf {
     if let Some(root) = std::env::var_os("ADAPTIVE_SURFACE_TEST_DATA_DIR") {
         return PathBuf::from(root).join("context.db");
     }
-    std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir())
-        .join("Library")
-        .join("Application Support")
-        .join("Adaptive Surface")
-        .join("context.db")
+    crate::app_flavor::application_support_path("context.db")
 }
 
 #[cfg(test)]

@@ -69,6 +69,9 @@ import { isTauriRuntime } from "@/lib/tauri";
 import { createLatestRequestGuard } from "@/lib/latest-request-guard";
 import { productErrorMessage } from "@/lib/product-feedback";
 import { useContextCapsulePersistenceLifecycle } from "@/context-capsules/tauri-lifecycle";
+import { ChatGptMemoryImportSettingsCard } from "@/experiments/chatgpt-context-import/ChatGptMemoryImportSettingsCard";
+import { CHATGPT_CONTEXT_IMPORT_ENABLED } from "@/experiments/chatgpt-context-import/feature-flag";
+import { useChatGptContextSessionStatus } from "@/experiments/chatgpt-context-import/session-store";
 import {
   LOCAL_INTELLIGENCE_PRESETS,
   isSelectableRoutingModelId,
@@ -148,6 +151,7 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const voiceProvider = useSurfaceStore((state) => state.voiceProvider);
   const voiceError = useSurfaceStore((state) => state.voiceError);
   const savedContext = useContextCapsulePersistenceLifecycle();
+  const chatGptContextSession = useChatGptContextSessionStatus();
   const desktopRuntime = isTauriRuntime();
   const reducedMotion = useReducedMotion() === true;
   const presetSelectionTransition = useMemo(() => createMotionTransition("local-expand"), []);
@@ -208,6 +212,12 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
   const [pendingContextTarget, setPendingContextTarget] = useState<SourceHealthSettingsTargetId | null>(null);
   const [savedContextClearConfirmationOpen, setSavedContextClearConfirmationOpen] = useState(false);
   const [savedContextClearState, setSavedContextClearState] = useState<LoadState>("idle");
+
+  useEffect(() => {
+    if (CHATGPT_CONTEXT_IMPORT_ENABLED && chatGptContextSession.openRequested) {
+      setActiveCategory("context-privacy");
+    }
+  }, [chatGptContextSession.openRequestRevision, chatGptContextSession.openRequested]);
 
   useEffect(() => {
     localPreviewRequests.invalidate();
@@ -957,6 +967,8 @@ export function SettingsSurface({ config }: SettingsSurfaceProps) {
           aria-label={`${activeCategoryLabel} settings`}
           className="grid gap-4 xl:grid-cols-2"
         >
+          {CHATGPT_CONTEXT_IMPORT_ENABLED ? <ChatGptMemoryImportSettingsCard /> : null}
+
           <section className="surface-panel p-5">
           <div className="flex items-center gap-3">
             <KeyRound className="size-5 text-primary" />
