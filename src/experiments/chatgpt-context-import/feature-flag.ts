@@ -2,11 +2,11 @@ export function isChatGptContextImportEnabled(
   env: Readonly<Record<string, unknown>> = import.meta.env,
 ): boolean {
   const value = env.VITE_CHATGPT_CONTEXT_IMPORT;
-  if (typeof value !== "string") {
-    return false;
-  }
+  if (typeof value === "undefined") return true;
+  if (typeof value !== "string") return false;
 
-  return value.trim().toLowerCase() === "true" || value.trim() === "1";
+  const normalized = value.trim().toLowerCase();
+  return normalized === "true" || normalized === "1";
 }
 
 export const CHATGPT_CONTEXT_IMPORT_ENABLED = isChatGptContextImportEnabled();

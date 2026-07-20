@@ -1,16 +1,7 @@
 use std::path::PathBuf;
 
-#[cfg(feature = "chatgpt-context-import")]
-pub(crate) const APP_SUPPORT_DIRECTORY_NAME: &str = "Adaptive Surface Context Lab";
-
-#[cfg(not(feature = "chatgpt-context-import"))]
 pub(crate) const APP_SUPPORT_DIRECTORY_NAME: &str = "Adaptive Surface";
 
-#[cfg(feature = "chatgpt-context-import")]
-pub(crate) const CONTEXT_CAPSULE_KEYCHAIN_SERVICE: &str =
-    "com.adaptivesurface.desktop.context-lab.context-capsules";
-
-#[cfg(not(feature = "chatgpt-context-import"))]
 pub(crate) const CONTEXT_CAPSULE_KEYCHAIN_SERVICE: &str =
     "com.adaptivesurface.desktop.context-capsules";
 
@@ -29,23 +20,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn app_support_and_keychain_namespaces_move_together() {
-        #[cfg(feature = "chatgpt-context-import")]
-        {
-            assert_eq!(APP_SUPPORT_DIRECTORY_NAME, "Adaptive Surface Context Lab");
-            assert_eq!(
-                CONTEXT_CAPSULE_KEYCHAIN_SERVICE,
-                "com.adaptivesurface.desktop.context-lab.context-capsules"
-            );
-        }
-
-        #[cfg(not(feature = "chatgpt-context-import"))]
-        {
-            assert_eq!(APP_SUPPORT_DIRECTORY_NAME, "Adaptive Surface");
-            assert_eq!(
-                CONTEXT_CAPSULE_KEYCHAIN_SERVICE,
-                "com.adaptivesurface.desktop.context-capsules"
-            );
-        }
+    fn canonical_app_owns_support_and_keychain_namespaces() {
+        assert_eq!(APP_SUPPORT_DIRECTORY_NAME, "Adaptive Surface");
+        assert_eq!(
+            CONTEXT_CAPSULE_KEYCHAIN_SERVICE,
+            "com.adaptivesurface.desktop.context-capsules"
+        );
     }
 }

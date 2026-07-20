@@ -131,7 +131,7 @@ export function ChatGptMemoryImportSettingsCard() {
       return;
     }
     if (browserFile && browserFile.size > MAX_BROWSER_JSON_BYTES) {
-      setError("This JSON file is too large for browser fallback. Open Context Lab as the desktop app and choose the export there.");
+      setError("This JSON file is too large for browser fallback. Open the Adaptive Surface desktop app and choose the export there.");
       return;
     }
 
@@ -204,7 +204,7 @@ export function ChatGptMemoryImportSettingsCard() {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h4 className="text-sm font-semibold">ChatGPT context</h4>
-              <Badge variant="outline">Context Lab</Badge>
+              <Badge variant="outline">Session only</Badge>
             </div>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
               Preview how a small set of reviewed ChatGPT memories could personalize assistance.
@@ -221,7 +221,7 @@ export function ChatGptMemoryImportSettingsCard() {
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" />
           <p>
             Review comes first. Raw export content stays local, accepted cards live only in memory,
-            and closing Context Lab clears them.
+            and closing Adaptive Surface clears them.
           </p>
         </div>
         <Dialog.Root open={open} onOpenChange={handleOpenChange}>
@@ -331,7 +331,7 @@ function SourceStep({
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
               {desktopRuntime
                 ? "Choose the ZIP downloaded from ChatGPT, or its extracted conversations.json. Inspection is local and bounded."
-                : "Browser preview supports conversations.json up to 32 MB. The desktop Context Lab also supports the export ZIP."}
+                : "Browser preview supports conversations.json up to 32 MB. The Adaptive Surface desktop app also supports the export ZIP."}
             </p>
             {desktopRuntime ? (
               <Button type="button" size="sm" variant="outline" className="mt-3" onClick={onChooseNative} disabled={busy}>

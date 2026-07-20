@@ -16,7 +16,7 @@ name = "adaptive-surface-nm-host"
 path = "src/bin/nm_host.rs"
 
 [features]
-default = []
+default = ["chatgpt-context-import"]
 chatgpt-context-import = []
 
 [build-dependencies]

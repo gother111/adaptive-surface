@@ -29,9 +29,11 @@ import {
 afterEach(() => clearChatGptContextSession());
 
 describe("ChatGPT context import experiment", () => {
-  it("stays disabled unless the dedicated Context Lab build flag is explicit", () => {
-    expect(isChatGptContextImportEnabled({})).toBe(false);
+  it("is included in the canonical build and still supports an explicit frontend opt-out", () => {
+    expect(isChatGptContextImportEnabled({})).toBe(true);
     expect(isChatGptContextImportEnabled({ VITE_CHATGPT_CONTEXT_IMPORT: "false" })).toBe(false);
+    expect(isChatGptContextImportEnabled({ VITE_CHATGPT_CONTEXT_IMPORT: "0" })).toBe(false);
+    expect(isChatGptContextImportEnabled({ VITE_CHATGPT_CONTEXT_IMPORT: "unexpected" })).toBe(false);
     expect(isChatGptContextImportEnabled({ VITE_CHATGPT_CONTEXT_IMPORT: "true" })).toBe(true);
     expect(isChatGptContextImportEnabled({ VITE_CHATGPT_CONTEXT_IMPORT: "1" })).toBe(true);
   });
@@ -326,6 +328,7 @@ describe("ChatGPT context import experiment", () => {
     expect(markup).toContain("Import memories");
     expect(markup).toContain("Review comes first");
     expect(markup).toContain("accepted cards live only in memory");
+    expect(markup).not.toContain("Context Lab");
   });
 
   it("keeps the ambient home prompt generic while exposing the active session passport", () => {

@@ -1,18 +1,19 @@
-# ChatGPT Context Lab import
+# ChatGPT context import
 
-Status: experimental, feature-gated, session-only.
+Status: integrated into the canonical app, feature-gated, session-only.
 
 ## Product outcome
 
-Context Lab lets a user deliberately select a ChatGPT export or paste a
+Adaptive Surface lets a user deliberately select a ChatGPT export or paste a
 ChatGPT Memory Summary, review a small set of candidate memories, and activate
 only the items they accept. The result is a bounded Context Passport that can
 preview how accepted context could personalize assistance without copying a
 full conversation archive into Adaptive Surface storage. This experiment does
 not inject imported cards into general assistant or control-plane prompts.
 
-The Settings action is named **Import memories**. It is available only in the
-`Adaptive Surface Context Lab` build. The normal app remains unchanged.
+The Settings action is named **Import memories**. It is included in the
+canonical `Adaptive Surface` build and can be disabled only through an explicit
+frontend build flag.
 
 ## Import and review flow
 
@@ -27,7 +28,7 @@ The Settings action is named **Import memories**. It is available only in the
    eligible to become a memory by default.
 5. The user selects, deselects, and reviews the final cards.
 6. The active Context Passport is available only for the current process and is
-   cleared when Context Lab quits.
+   cleared when Adaptive Surface quits.
 
 The importer does not attempt to recreate ChatGPT, restore chat threads, or
 claim that an old export is current truth. Imported facts are historical
@@ -50,11 +51,12 @@ contract.
 
 ## Native archive boundary
 
-The native choose-and-inspect command is compiled for every build but fails
-closed unless Cargo feature `chatgpt-context-import` is enabled. It opens the
-file picker itself and never accepts a renderer-supplied filesystem path. The
-Context Lab build wrapper also requires `VITE_CHATGPT_CONTEXT_IMPORT=1` before
-the frontend import surface can be compiled as enabled.
+The native choose-and-inspect command opens the file picker itself and never
+accepts a renderer-supplied filesystem path. Cargo feature
+`chatgpt-context-import` is part of the canonical default feature set. The
+frontend surface is enabled by default and fails closed when
+`VITE_CHATGPT_CONTEXT_IMPORT` is explicitly set to an unsupported or false
+value.
 
 ZIP files are never extracted to disk. The parser accepts only expected
 conversation JSON entries, enforces fixed archive, entry, decompression,
@@ -64,21 +66,18 @@ codes instead of paths or private content in diagnostic messages.
 There are no network, Ollama, embedding, indexing, persistence, or telemetry
 calls in the import path.
 
-## Build and storage isolation
+## Canonical build and storage continuity
 
-The lab build uses:
+The memory import ships inside the one canonical app identity:
 
-- product name `Adaptive Surface Context Lab`;
-- bundle identifier `com.adaptivesurface.desktop.context-lab`;
-- application-support directory `Adaptive Surface Context Lab`;
-- Keychain service
-  `com.adaptivesurface.desktop.context-lab.context-capsules`.
+- product name `Adaptive Surface`;
+- bundle identifier `com.adaptivesurface.desktop`;
+- application-support directory `Adaptive Surface`;
+- Keychain service `com.adaptivesurface.desktop.context-capsules`.
 
-The default build retains the existing name, identifier, application-support
-directory, and Keychain service. This prevents the experimental process from
-opening the normal Contextd/control-plane databases or Context Capsule key.
-
-The imported Context Passport itself is never written to either namespace.
+Enabling the importer does not move Contextd, control-plane, or Context Capsule
+state to another namespace. The imported Context Passport itself is never
+written to the canonical namespace.
 
 ## Deliberate non-goals
 

@@ -6,7 +6,6 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "build:context-lab": "node scripts/assert-context-lab-build.mjs && tsc && vite build",
     "preview": "vite preview",
     "m3:tokens": "node scripts/generate-m3-tokens.mjs",
     "atlas:build": "node scripts/build-workflow-atlas-catalog.mjs",
@@ -26,14 +25,13 @@
     "security:verify-vendor": "node scripts/security-pack-verify-vendor.mjs",
     "security:verify-mediapipe": "node scripts/verify-mediapipe-vendor.mjs",
     "privacy:verify-release": "node scripts/verify-build-week-release-privacy.mjs",
-    "verify:release": "npm run privacy:verify-release && npm run security:verify-vendor && npm run security:verify-mediapipe && npm run typecheck && npm test && npm run eval:golden && npm run browser:build && npm run build",
+    "verify:release": "npm run privacy:verify-release && npm run security:verify-vendor && npm run security:verify-mediapipe && npm run verify:main-build && npm run typecheck && npm test && npm run eval:golden && npm run browser:build && npm run build",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:app": "tauri build --bundles app",
-    "tauri:context-lab": "node scripts/build-context-lab.mjs",
     "dmg": "bash scripts/create-dmg.sh",
     "tauri:build": "npm run tauri:app && npm run dmg",
-    "verify:context-lab-build": "node scripts/verify-context-lab-build-config.mjs",
+    "verify:main-build": "node scripts/verify-main-build-config.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

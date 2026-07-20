@@ -48,7 +48,7 @@ export interface EditableContextCandidate extends ChatGptContextCandidate {
 
 export function inspectChatGptConversationsJson(raw: string): ChatGptImportInspection {
   if (!isBrowserJsonWithinLimit(raw)) {
-    throw new Error("This conversations.json is too large for the browser fallback. Use the Context Lab desktop export picker instead.");
+    throw new Error("This conversations.json is too large for the browser fallback. Use the Adaptive Surface desktop export picker instead.");
   }
 
   let parsed: unknown;
